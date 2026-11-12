@@ -105,7 +105,8 @@ The home screen is a prioritized list of sessions.
   * **Session preview:** a "this session will have…" panel built by reading the files on disk (§5.6).
 * **Provisioning:**
   * `git worktree add -b <branch> <path> <base>`; default path `../<repo>-<sanitized-feature>`, configurable.
-  * Copy files matching `.worktreeinclude` (gitignore syntax; only files that are also gitignored, the same semantics as Claude Code's own worktree support).
+  * Copy files matching `.worktreeinclude` (gitignore syntax). Only files that are **also gitignored** are copied, matching Claude Code's own `--worktree` behavior (verified: a listed but untracked, non-ignored file is skipped).
+  * For reference, the CLI's own `--worktree <name>` puts worktrees in `<repo>/.claude/worktrees/<name>` on branch `worktree-<name>` and locks them. Using the same location is an option. It keeps worktrees out of the parent folder, at the cost of longer paths.
   * Files are **copied, not symlinked.** Edits an agent makes to `.claude/` inside its worktree stay there. A "sync back" action may come later (§10).
   * The list of copied files is stored with the session and shown in its Info tab.
 * **Keeping the repo clean:** the app keeps its own state in the app data directory. Local-only files the user doesn't want committed (`.worktreeinclude` itself, `.claude/`) go in `.git/info/exclude`, which is never committed and is shared by every worktree of the repo. The app can offer to add entries there.
@@ -116,28 +117,48 @@ One long-lived CLI process per active session:
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose \
-       --include-partial-messages --permission-prompts host \
-       --permission-mode <plan|default|acceptEdits> \
+       --include-partial-messages --permission-prompt-tool stdio \
+       --permission-mode <plan|manual|acceptEdits> \
        (--session-id <uuid> | --resume <uuid>)
 ```
 
+Verified against CLI 2.1.322 in the Phase 0 spike (§9):
+
+* **`--permission-prompt-tool stdio` is required** for approval cards. It is not listed in `--help`. Without it, prompts are denied automatically (`system/permission_denied`, decision source `config`) and nothing reaches the host, even with `--permission-prompts host` and an `initialize` handshake.
+* **Permission mode names:** the flag accepts `manual` (there is no `default`), but events report that mode as `"default"`. Other values: `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `plan`.
+* **Startup handshake:** the host sends `{"type":"control_request","request_id":…,"request":{"subtype":"initialize"}}` right after spawning. The `control_response` (≈1–2 s) already lists the session's slash commands and skills, before any user message. SessionStart hooks also run at startup (`system/hook_started`, `hook_response`).
+* **The `system/init` event arrives only after the first user message**, and again at the start of every turn. It carries `tools`, `mcp_servers`, `slash_commands`, `agents`, `skills`, `plugins`, `model`, `permissionMode`, `claude_code_version`, `cwd`, and more.
+* **User messages:** `{"type":"user","message":{"role":"user","content":"…"},"parent_tool_use_id":null,"session_id":"<uuid>"}`, one JSON object per line.
+* **Output while a turn runs:** `stream_event` wrappers around the API stream (`text_delta`, `thinking_delta`, `input_json_delta` for tool input), plus complete `assistant` / `user` (tool results) messages, `system/status` (`"requesting"`, and `permissionMode` when it changes), and `rate_limit_event`. A turn ends with one `result` event (`success` or `error_during_execution`) carrying `result` text, `total_cost_usd`, usage, and `permission_denials`.
+* **`--session-id` and `--resume`** both work as designed. A resumed process remembers earlier turns.
+
+Behavior:
+
 * Runs with the worktree as its working directory.
 * User messages (chat, reviews) are written to stdin as JSON messages. Output events are parsed and forwarded to the frontend:
-  * the `system` init event → session info (§5.6)
+  * the `initialize` response and the `system/init` event → session info (§5.6)
   * partial text and tool-use events → chat stream
-  * permission requests → approval cards (§5.4)
+  * `can_use_tool` control requests → approval cards (§5.4)
   * the result event → turn complete; status → `NEEDS_REVIEW`, `AWAITING_USER`, or `IDLE`
+  * the result event's `total_cost_usd` → per-session cost tracking (cheap to show; worth having)
 * **One writer per session.** The controller is the only thing allowed to send to a session. Reviews and chat messages sent while the agent is mid-turn are queued and sent in order.
-* **Plan mode:** new features start in plan mode by default. The user refines the plan in chat, then clicks **Approve plan & start**, which switches the permission mode and tells the agent to proceed.
-* **Stop / interrupt:** the user can interrupt the current turn or stop the process. Idle processes may be shut down after a timeout and restarted with `--resume` on the next message.
+* **Permission mode per session:**
+  * Each session has a **working mode** (`auto`, `manual`, `acceptEdits`, …). It defaults to the repository's setting if there is one, otherwise the user's `defaultMode` from `~/.claude/settings.json` (for most users of this app, `auto`). The New Feature dialog shows the default and lets you change it.
+  * The session header has a mode switcher that changes the running session with a `set_permission_mode` control request. No restart needed.
+  * The app always passes `--permission-mode` explicitly, so it knows the mode rather than inferring it from settings.
+  * Verified: `auto` works headless. Routine edits are accepted by the mode (`reason_type: "mode"`), and Bash commands go through auto mode's classifier (`reason_type: "classifier"`). In the spike, an explicitly requested `git push --force` was accepted by the classifier with no card. Whether the classifier ever escalates to the host as a `can_use_tool` request, or only denies, is unverified.
+* **Plan mode** is a separate "start with a plan" checkbox, not a working mode. When the agent finishes planning it calls the `ExitPlanMode` tool, which arrives as a `can_use_tool` request whose `input.plan` holds the plan text. That request **is** the "Approve plan & start" card. Denying it with a message keeps the agent planning, with the message as feedback. Allowing it switches the session to `default` (manual), and the agent starts implementing in the same turn. So **on approval the app immediately sends `set_permission_mode` with the session's working mode**, so an `auto` session doesn't fall back to manual prompts.
+* **Stop / interrupt:** the user can interrupt the current turn (control request `{"subtype":"interrupt"}`; the turn ends with a `result` of subtype `error_during_execution`, and the process keeps accepting messages) or stop the process. Idle processes may be shut down after a timeout and restarted with `--resume` on the next message.
 * **Crash recovery:** on app start, sessions that were `RUNNING` are marked `ERROR` with a "Resume" action. The session ID is stable, so resuming is just restarting the process with `--resume`.
-* **Windows:** resolve the actual `claude` executable (native install vs. an npm `.cmd` shim) before spawning; watch for long-path issues in worktree paths.
+* **Windows:** resolve the actual `claude` executable (the native install is `%USERPROFILE%\.local\bin\claude.exe`; an npm install would be a `.cmd` shim) before spawning; watch for long-path issues in worktree paths.
 
 ### 5.4 Approval Cards
 
-* Permission requests from the CLI become attention items and render as cards: the tool, its input (a command, a file path plus a diff preview for edits), and the agent's stated reason if there is one.
-* Actions: **Allow once**, **Allow for this session** (e.g. this command prefix), **Deny**, **Deny with message** (the message is sent back to the agent).
+* Permission requests arrive as `{"type":"control_request","request_id":…,"request":{"subtype":"can_use_tool","tool_name","display_name","input","description","permission_suggestions","tool_use_id"}}`. They become attention items and render as cards: the tool, its input (a command, a file path plus a diff preview for edits), and the description.
+* The host answers with `{"type":"control_response","response":{"subtype":"success","request_id":…,"response":{"behavior":"allow","updatedInput":{…}}}}` (verified), or `"behavior":"deny"` with a `message` (not yet verified).
+* Actions: **Allow once**, **Allow for this session**, **Deny**, **Deny with message** (the message is sent back to the agent). The CLI's `permission_suggestions` (e.g. `{"type":"setMode","mode":"acceptEdits","destination":"session"}` for a file write) are what "Allow for this session" should apply. How to return them in the response is still to be confirmed.
 * Cards appear inline in the session's chat and in the dashboard's "Needs you" group.
+* **Activity log of automatic approvals.** In `auto` (and `acceptEdits`), most actions are approved without a card, so the user would otherwise have no record of them. Each tool result carries `tool_result_meta[].permission_decision` (`decision`, `source`, `reason_type`). The app records these per session. The log is a filterable list in the session, and classifier-approved commands that look risky (force push, deletes, network calls) are flagged in the Review tab so they're seen before merging.
 * Per-repo defaults (pre-allowed tools) can be configured to cut down on routine prompts.
 
 ### 5.5 Review Studio (Diff & Comments)
@@ -181,10 +202,14 @@ type SessionStatus =
   | 'PROVISIONING' | 'PLANNING' | 'RUNNING' | 'AWAITING_USER'
   | 'NEEDS_REVIEW' | 'IDLE' | 'IN_TERMINAL' | 'MERGED' | 'ERROR';
 
+// CLI names. 'default' is reported by the CLI but passed as --permission-mode manual.
+type PermissionMode = 'auto' | 'default' | 'acceptEdits' | 'dontAsk' | 'bypassPermissions';
+
 interface Repository {
   id: string;
   path: string;              // main checkout
   defaultBase: string;       // e.g. "main"
+  defaultPermissionMode?: PermissionMode; // falls back to the user's defaultMode setting
   worktreeRoot?: string;     // override for where worktrees are created
 }
 
@@ -197,7 +222,8 @@ interface Session {
   worktreePath: string;
   claudeSessionId: string;   // UUID generated by the app, passed via --session-id
   status: SessionStatus;
-  permissionMode: 'plan' | 'default' | 'acceptEdits';
+  workingMode: PermissionMode;   // the mode to run in outside of planning
+  currentMode: PermissionMode | 'plan'; // as last reported by the CLI
   copiedFiles: string[];     // manifest from .worktreeinclude
   assignedPort?: number;     // reserved; not used yet (see §10)
   createdAt: string;
@@ -278,8 +304,8 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Command | `preview_worktree` | `{ repoId, branchName }` | Returns the copy list and the session preview. |
 | Command | `create_session` | `{ repoId, branchName, baseBranch, prompt, planMode }` | Provision the worktree, start the agent. |
 | Command | `send_message` | `{ sessionId, text }` | Chat message (queued if the agent is mid-turn). |
-| Command | `approve_plan` | `{ sessionId }` | Leave plan mode and start implementing. |
-| Command | `respond_permission` | `{ itemId, decision, scope?, message? }` | Answer an approval card. |
+| Command | `respond_permission` | `{ itemId, decision, scope?, message? }` | Answer an approval card. Plan approval is one of these (the `ExitPlanMode` request). |
+| Command | `set_permission_mode` | `{ sessionId, mode }` | Change the session's permission mode (`set_permission_mode` control request). |
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
 | Command | `submit_review` | `{ sessionId, summary? }` | Batch the drafts into one message. |
@@ -296,11 +322,17 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 
 ## 9. Roadmap
 
-### Phase 0: CLI Spike (de-risk)
-1. Confirm the stream-json input/output protocol end to end on Windows: spawning, sending messages, the partial-message event shape.
-2. Confirm the host permission protocol (`--permission-prompts host`): request shape and how responses are sent.
-3. Check when the init event arrives (at process start, or only after the first message).
-4. Confirm mid-session permission-mode switching (plan → edit) or the fallback (restart with `--resume`).
+### Phase 0: CLI Spike (de-risk) — done
+Verified on Windows against CLI 2.1.322 with a throwaway Node script and sandbox repo. Findings are in §5.2–5.4. Summary:
+1. Stream-json in/out works end to end; one long-lived process handles several turns.
+2. Approval cards need `--permission-prompt-tool stdio`; allow responses verified.
+3. `system/init` arrives only after the first message, but the `initialize` handshake response already lists commands and skills.
+4. Plan approval is the `ExitPlanMode` permission request; `set_permission_mode` and `interrupt` control requests both work.
+5. `.worktreeinclude` copies only files that are also gitignored.
+
+6. `auto` mode works headless; decisions are reported per tool result (mode vs. classifier).
+
+Still unverified: deny responses, returning `permission_suggestions` for "allow for this session", whether `auto`'s classifier ever escalates to the host, and agent questions (`AskUserQuestion`) in headless mode.
 
 ### Phase 1: Foundation
 1. Scaffold Tauri 2 + Vue 3 + Tailwind; SQLite store.
