@@ -1,0 +1,60 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Agent Studio is a local-first desktop app for running several Claude Code agents in parallel, each in its own Git worktree, and reviewing their work like a local PR: approval cards for agent permission prompts, a dashboard ordered by what needs the user next, batched line-comment reviews, and a chat panel per session. Stack: Tauri 2 (Rust) backend, Vue 3 + Vite + Tailwind frontend, Monaco for diffs, SQLite for app state.
+
+**Read [draft-design.md](draft-design.md) before starting work.** It holds the module design, data models, IPC surface, the phased roadmap and the open questions. Decisions in it are settled unless the user reopens them. Examples: reviews are batched into one message rather than sent per comment; `.worktreeinclude` files are copied, not symlinked; dev-server port management is deferred. If a task seems to require reversing one of these, stop and ask.
+
+The project is at the design stage: there is no code yet and the folder is not yet a git repository. Most of this file is invariants rather than conventions; conventions get added here as the code establishes them.
+
+## The constraint that shapes everything
+
+**The agent is an external CLI, and the app only knows what that CLI's streaming JSON protocol tells it.** Every feature (approval cards, session info, live chat, review replies) is built on `claude -p --input-format stream-json --output-format stream-json`, an interface this project doesn't own. It changes between CLI versions, and examples on the web or from memory are often out of date. That leads to these rules:
+
+- **Verify CLI flags and event shapes against the installed CLI** (`claude --help`, `claude --version`, and real captured output) before relying on them. Don't write parsing code from memory. The Phase 0 spike in the design doc exists for this reason.
+- **Parse defensively.** Unknown event types and fields are logged and skipped, never fatal. Keep the raw event available for debugging.
+- **One writer per Claude session.** Only the session controller sends to a session. A second process resuming the same session (the terminal handoff, a retry, a test) corrupts the conversation. Any new path that talks to a session must go through the controller's lock.
+- **Nothing blocks silently.** Anything that leaves an agent waiting on the user must create an attention item. A stalled headless process with nothing in the UI is the main failure this app exists to prevent.
+
+## Commands
+
+None yet. Add them here, copied from `package.json` / `Cargo.toml`, once Phase 1 scaffolding exists.
+
+## Working agreement
+
+- **Committing:** You may commit, but only after explicitly asking "OK to commit?" and
+  receiving explicit approval. Never commit without that back-and-forth. This applies to
+  **every** commit — approval for one is not approval for the next, and small follow-up
+  fixes during a debugging loop are exactly where this gets forgotten.
+- **Commit messages:** Conventional Commits format, by convention. Nothing parses them today, but keep them consistent so adopting release tooling later doesn't need a rewrite. Body is one paragraph at most (omit it
+  when the subject says enough). Do NOT append "Co-Authored-By: Claude" or any trailer.
+- **The message describes everything in the commit.** Run `git status` and `git diff`
+  first and account for all of it, not just the most recent edit.
+- **Don't sweep up unrelated work.** If the tree holds changes outside what was asked
+  for, name them and ask whether they belong in this commit. Staging is part of what
+  you're asking approval for, so it gets stated, never assumed.
+- **Iteration size:** Keep changes small and committable. Get approval, commit, keep moving.
+- **Larger changes:** Plan in slices/phases and work through them together — no big-bang diffs.
+  The roadmap phases in the design doc are the outer slices; break each into committable steps.
+- **Match here-string syntax to the shell.** The PowerShell tool uses `@'` … `'@` with
+  the terminator at column 0; the Bash tool uses a heredoc. `@'` under Bash lands a
+  literal `@` in the commit subject. If the message contains double quotes, write it to
+  a temp file and use `git commit -F <file>`. Verify with `git log -1 --format=%s`.
+- **Never push.** Leave the branch ahead of origin and say so — the user pushes when
+  they're ready. Don't ask for permission to push either. If a push is ever rejected, stop and report it rather than resolving the divergence.
+- **Branching:** Commit directly to `main`. Don't create branches or open PRs unless asked. This is a solo project with a linear history.
+- **Never publish or release** an app build, installer or package. The user does all releases. Stay out of CI configuration unless the task is about CI.
+- **Tests:** New behavior ships with a test (Rust unit tests in the backend, Vitest on the frontend once configured). Bug fixes get a regression test that fails before the fix. UI changes are also checked in the running app. Type-checking alone isn't verification.
+- **Never point the app's git operations at a real repository during development or tests.** Worktree creation, rebase, merge, teardown and branch deletion are destructive. Use throwaway repos created by the test itself (in a temp directory). Tests should use recorded CLI stream fixtures rather than spawning a real `claude` process, which costs money and isn't deterministic.
+- **Prefer the simplest viable change.** Don't add machinery for cases the design doc defers (ports, symlinks, merge strategies) until the user picks them up.
+
+## Architecture
+
+The design doc covers the modules. These boundaries are easy to break by accident:
+
+- **The `git` command does everything that changes a repository** (worktree add/remove/prune, rebase, merge). `git2` is only for reading diffs and status, because its worktree support is limited.
+- **The app never commits its own state to the user's repository.** App state lives in SQLite in the app data directory. Local-only repo files go in `.git/info/exclude`, never `.gitignore`.
+- **Windows is the primary platform.** Resolve the real `claude` executable (native install vs. an npm `.cmd` shim) before spawning, and watch path lengths for worktrees created next to the repo.
