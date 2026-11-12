@@ -1,0 +1,143 @@
+//! Thin wrapper around the `git` command line.
+//!
+//! The git CLI is the source of truth for every operation that changes a repository
+//! (see CLAUDE.md). This module only spawns `git` and interprets its output.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::error::{AppError, AppResult};
+
+/// Runs `git -C <dir> <args>` and returns trimmed stdout, or an error carrying stderr.
+pub fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(args);
+    hide_console_window(&mut cmd);
+
+    let output = cmd
+        .output()
+        .map_err(|e| AppError::Git(format!("could not run git: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(AppError::Git(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            stderr.trim()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Returns the top-level directory of the repository containing `path`.
+pub fn toplevel(path: &Path) -> AppResult<PathBuf> {
+    if !path.is_dir() {
+        return Err(AppError::Invalid(format!(
+            "{} is not a directory",
+            path.display()
+        )));
+    }
+    let out = run(path, &["rev-parse", "--show-toplevel"]).map_err(|_| {
+        AppError::Invalid(format!("{} is not inside a git repository", path.display()))
+    })?;
+    // git prints forward slashes on Windows; normalize to the platform separator.
+    Ok(PathBuf::from(out.replace('/', std::path::MAIN_SEPARATOR_STR)))
+}
+
+/// Picks the branch new worktrees should start from: `main`, then `master`,
+/// otherwise whatever branch the main checkout is on.
+pub fn detect_default_base(repo: &Path) -> AppResult<String> {
+    for candidate in ["main", "master"] {
+        let refname = format!("refs/heads/{candidate}");
+        if run(repo, &["show-ref", "--verify", "--quiet", &refname]).is_ok() {
+            return Ok(candidate.to_string());
+        }
+    }
+    run(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+}
+
+/// A GUI app on Windows would otherwise flash a console window for every git call.
+#[cfg(windows)]
+fn hide_console_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_console_window(_cmd: &mut Command) {}
+
+#[cfg(test)]
+pub mod test_support {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// Creates a throwaway repository with one commit on `branch`.
+    pub fn temp_repo(branch: &str) -> TempDir {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let p = dir.path();
+        run(p, &["init", "-q", "-b", branch]).unwrap();
+        std::fs::write(p.join("README.md"), "test\n").unwrap();
+        run(p, &["add", "."]).unwrap();
+        run(
+            p,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        )
+        .unwrap();
+        dir
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::temp_repo;
+    use super::*;
+
+    #[test]
+    fn toplevel_resolves_from_a_subdirectory() {
+        let repo = temp_repo("main");
+        let sub = repo.path().join("nested");
+        std::fs::create_dir(&sub).unwrap();
+
+        let top = toplevel(&sub).unwrap();
+        assert_eq!(
+            top.canonicalize().unwrap(),
+            repo.path().canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn toplevel_rejects_a_plain_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = toplevel(dir.path()).unwrap_err();
+        assert!(matches!(err, AppError::Invalid(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn toplevel_rejects_a_missing_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = toplevel(&dir.path().join("nope")).unwrap_err();
+        assert!(matches!(err, AppError::Invalid(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn default_base_prefers_main_then_master_then_head() {
+        assert_eq!(detect_default_base(temp_repo("main").path()).unwrap(), "main");
+        assert_eq!(
+            detect_default_base(temp_repo("master").path()).unwrap(),
+            "master"
+        );
+        assert_eq!(
+            detect_default_base(temp_repo("trunk").path()).unwrap(),
+            "trunk"
+        );
+    }
+}

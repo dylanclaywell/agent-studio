@@ -21,7 +21,16 @@ The project is at the design stage: there is no code yet and the folder is not y
 
 ## Commands
 
-None yet. Add them here, copied from `package.json` / `Cargo.toml`, once Phase 1 scaffolding exists.
+Run from the repository root unless noted. The package manager is pnpm.
+
+```bash
+pnpm install                 # frontend dependencies
+pnpm tauri dev               # run the app: starts Vite on :1420, builds and launches the Rust backend
+pnpm build                   # frontend type-check (vue-tsc) + Vite build; must pass
+cd src-tauri && cargo test   # Rust unit tests; must pass
+```
+
+Rust tests that touch git create their own throwaway repositories in a temp directory (`git::test_support::temp_repo`). The app's database is `agent-studio.db` in the Tauri app data directory (`%APPDATA%\com.agentstudio.desktop` on Windows). Delete it to start fresh. There is no frontend test runner yet; add Vitest when the frontend has logic worth testing.
 
 ## Working agreement
 
