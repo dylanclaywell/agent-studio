@@ -1,7 +1,9 @@
 mod commands;
 mod error;
 mod git;
+mod modes;
 mod store;
+mod worktree;
 
 use std::sync::Mutex;
 
@@ -20,6 +22,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::add_repository,
             commands::list_repositories,
+            commands::preview_worktree,
+            commands::create_session,
+            commands::list_sessions,
+            commands::remove_session,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

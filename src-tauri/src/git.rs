@@ -77,9 +77,15 @@ pub mod test_support {
         let p = dir.path();
         run(p, &["init", "-q", "-b", branch]).unwrap();
         std::fs::write(p.join("README.md"), "test\n").unwrap();
-        run(p, &["add", "."]).unwrap();
+        commit_all(p, "init");
+        dir
+    }
+
+    /// Stages everything and commits with a throwaway identity.
+    pub fn commit_all(repo: &Path, message: &str) {
+        run(repo, &["add", "."]).unwrap();
         run(
-            p,
+            repo,
             &[
                 "-c",
                 "user.name=test",
@@ -88,11 +94,10 @@ pub mod test_support {
                 "commit",
                 "-q",
                 "-m",
-                "init",
+                message,
             ],
         )
         .unwrap();
-        dir
     }
 }
 

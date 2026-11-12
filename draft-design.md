@@ -51,7 +51,7 @@ The app is built around one question: **"What needs me next?"** Every agent even
 └───────────┬──────────────────────────┬───────────────────────────────────────────┘
             ▼                          ▼
    Repo + worktrees on disk    claude -p --input-format stream-json
-   (../<repo>-<feature>)                --output-format stream-json ...
+   (.claude/worktrees/<feature>)        --output-format stream-json ...
 ```
 
 ---
@@ -104,9 +104,9 @@ The home screen is a prioritized list of sessions.
   * **Copy preview:** before anything is created, shows the exact list of files that will be copied into the worktree (from `.worktreeinclude`), so you can see what `.claude/` content, env files, etc. the session will receive.
   * **Session preview:** a "this session will have…" panel built by reading the files on disk (§5.6).
 * **Provisioning:**
-  * `git worktree add -b <branch> <path> <base>`; default path `../<repo>-<sanitized-feature>`, configurable.
+  * `git worktree add -b <branch> <path> <base>`; default path `<repo>/.claude/worktrees/<branch with "/" → "-">`, the same location Claude Code's own `--worktree` uses. Each repository can override the root (`worktreeRoot`).
+  * If nothing already ignores the worktree folder, the app adds it to `.git/info/exclude`, so worktrees don't show up as untracked files in the main checkout. Git lists a nested worktree as a single `dir/` entry, so the include-file copy never picks up another session's files.
   * Copy files matching `.worktreeinclude` (gitignore syntax). Only files that are **also gitignored** are copied, matching Claude Code's own `--worktree` behavior (verified: a listed but untracked, non-ignored file is skipped).
-  * For reference, the CLI's own `--worktree <name>` puts worktrees in `<repo>/.claude/worktrees/<name>` on branch `worktree-<name>` and locks them. Using the same location is an option. It keeps worktrees out of the parent folder, at the cost of longer paths.
   * Files are **copied, not symlinked.** Edits an agent makes to `.claude/` inside its worktree stay there. A "sync back" action may come later (§10).
   * The list of copied files is stored with the session and shown in its Info tab.
 * **Keeping the repo clean:** the app keeps its own state in the app data directory. Local-only files the user doesn't want committed (`.worktreeinclude` itself, `.claude/`) go in `.git/info/exclude`, which is never committed and is shared by every worktree of the repo. The app can offer to add entries there.

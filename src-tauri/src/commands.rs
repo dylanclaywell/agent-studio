@@ -1,14 +1,15 @@
 //! Tauri commands. Each is a thin wrapper over a plain function that tests can call
 //! without a running app.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tauri::State;
 
 use crate::error::{AppError, AppResult};
-use crate::git;
-use crate::store::{Repository, Store};
+use crate::store::{NewSession, Repository, Session, Store};
+use crate::worktree::{self, WorktreePlan};
+use crate::{git, modes};
 
 pub type StoreState = Mutex<Store>;
 
@@ -24,6 +25,72 @@ pub fn add_repository_impl(store: &Store, path: &Path) -> AppResult<Repository> 
     store.insert_repository(&top.display().to_string(), &name, &base)
 }
 
+/// Works out what creating a session would do, without changing anything.
+pub fn preview_worktree_impl(
+    store: &Store,
+    repo_id: &str,
+    branch_name: &str,
+    base_branch: Option<&str>,
+) -> AppResult<WorktreePlan> {
+    let repo = store.get_repository(repo_id)?;
+    let root = repo.worktree_root.as_deref().map(PathBuf::from);
+    worktree::plan(
+        Path::new(&repo.path),
+        root.as_deref(),
+        branch_name,
+        base_branch.unwrap_or(&repo.default_base),
+    )
+}
+
+/// Creates the worktree and records the session. The agent is not started here.
+pub fn create_session_impl(
+    store: &Store,
+    repo_id: &str,
+    branch_name: &str,
+    base_branch: Option<&str>,
+    working_mode: Option<&str>,
+) -> AppResult<Session> {
+    let repo = store.get_repository(repo_id)?;
+    let mode = modes::resolve(working_mode, repo.default_permission_mode.as_deref())?;
+    let plan = preview_worktree_impl(store, repo_id, branch_name, base_branch)?;
+    let repo_path = Path::new(&repo.path);
+
+    worktree::create(repo_path, &plan)?;
+    let recorded = store.insert_session(&NewSession {
+        repo_id,
+        title: &plan.branch_name,
+        branch_name: &plan.branch_name,
+        base_branch: &plan.base_branch,
+        worktree_path: &plan.worktree_path.to_string_lossy(),
+        status: "IDLE",
+        working_mode: &mode,
+        copied_files: &plan.copy_files,
+    });
+    if recorded.is_err() {
+        let _ = worktree::remove(repo_path, &plan.worktree_path, &plan.branch_name, true, true);
+    }
+    recorded
+}
+
+/// Removes a session's worktree (and optionally its branch), then forgets the session.
+pub fn remove_session_impl(
+    store: &Store,
+    session_id: &str,
+    force: bool,
+    delete_branch: bool,
+) -> AppResult<()> {
+    let session = store.get_session(session_id)?;
+    let repo = store.get_repository(&session.repo_id)?;
+    worktree::remove(
+        Path::new(&repo.path),
+        Path::new(&session.worktree_path),
+        &session.branch_name,
+        force,
+        delete_branch,
+    )?;
+    store.delete_session(session_id)
+}
+
 #[tauri::command]
 pub fn add_repository(store: State<'_, StoreState>, path: String) -> AppResult<Repository> {
     let store = lock(&store)?;
@@ -33,6 +100,54 @@ pub fn add_repository(store: State<'_, StoreState>, path: String) -> AppResult<R
 #[tauri::command]
 pub fn list_repositories(store: State<'_, StoreState>) -> AppResult<Vec<Repository>> {
     lock(&store)?.list_repositories()
+}
+
+#[tauri::command]
+pub fn preview_worktree(
+    store: State<'_, StoreState>,
+    repo_id: String,
+    branch_name: String,
+    base_branch: Option<String>,
+) -> AppResult<WorktreePlan> {
+    let store = lock(&store)?;
+    preview_worktree_impl(&store, &repo_id, &branch_name, base_branch.as_deref())
+}
+
+#[tauri::command]
+pub fn create_session(
+    store: State<'_, StoreState>,
+    repo_id: String,
+    branch_name: String,
+    base_branch: Option<String>,
+    working_mode: Option<String>,
+) -> AppResult<Session> {
+    let store = lock(&store)?;
+    create_session_impl(
+        &store,
+        &repo_id,
+        &branch_name,
+        base_branch.as_deref(),
+        working_mode.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub fn list_sessions(
+    store: State<'_, StoreState>,
+    repo_id: Option<String>,
+) -> AppResult<Vec<Session>> {
+    lock(&store)?.list_sessions(repo_id.as_deref())
+}
+
+#[tauri::command]
+pub fn remove_session(
+    store: State<'_, StoreState>,
+    session_id: String,
+    force: bool,
+    delete_branch: bool,
+) -> AppResult<()> {
+    let store = lock(&store)?;
+    remove_session_impl(&store, &session_id, force, delete_branch)
 }
 
 fn lock<'a>(store: &'a State<'_, StoreState>) -> AppResult<std::sync::MutexGuard<'a, Store>> {
@@ -83,5 +198,34 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(add_repository_impl(&store, dir.path()).is_err());
         assert!(store.list_repositories().unwrap().is_empty());
+    }
+
+    #[test]
+    fn create_then_remove_session() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+
+        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto")).unwrap();
+        assert_eq!(s.base_branch, "main");
+        assert_eq!(s.status, "IDLE");
+        assert_eq!(s.working_mode, "auto");
+        assert!(Path::new(&s.worktree_path).is_dir());
+        assert_eq!(store.list_sessions(None).unwrap().len(), 1);
+
+        remove_session_impl(&store, &s.id, false, true).unwrap();
+        assert!(!Path::new(&s.worktree_path).exists());
+        assert!(store.list_sessions(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn invalid_mode_creates_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+
+        assert!(create_session_impl(&store, &r.id, "feat/x", None, Some("plan")).is_err());
+        assert!(!repo.path().join(".claude").exists());
+        assert!(store.list_sessions(None).unwrap().is_empty());
     }
 }

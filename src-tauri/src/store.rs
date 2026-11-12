@@ -22,7 +22,29 @@ const MIGRATIONS: &[&str] = &[
         default_permission_mode TEXT,
         created_at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );",
+    // 2: sessions (one worktree + branch + Claude session each)
+    "CREATE TABLE sessions (
+        id                TEXT PRIMARY KEY,
+        repo_id           TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+        title             TEXT NOT NULL,
+        branch_name       TEXT NOT NULL,
+        base_branch       TEXT NOT NULL,
+        worktree_path     TEXT NOT NULL UNIQUE,
+        claude_session_id TEXT NOT NULL UNIQUE,
+        status            TEXT NOT NULL,
+        working_mode      TEXT NOT NULL,
+        current_mode      TEXT,
+        copied_files      TEXT NOT NULL DEFAULT '[]',
+        assigned_port     INTEGER,
+        created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX sessions_repo_id ON sessions(repo_id);",
 ];
+
+const SESSION_COLUMNS: &str = "id, repo_id, title, branch_name, base_branch, worktree_path,
+    claude_session_id, status, working_mode, current_mode, copied_files, assigned_port,
+    created_at, updated_at";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +56,38 @@ pub struct Repository {
     pub worktree_root: Option<String>,
     pub default_permission_mode: Option<String>,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    pub repo_id: String,
+    pub title: String,
+    pub branch_name: String,
+    pub base_branch: String,
+    pub worktree_path: String,
+    pub claude_session_id: String,
+    /// One of the `SessionStatus` values in the design doc, e.g. "IDLE".
+    pub status: String,
+    pub working_mode: String,
+    pub current_mode: Option<String>,
+    pub copied_files: Vec<String>,
+    pub assigned_port: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// The fields a caller supplies when recording a new session.
+pub struct NewSession<'a> {
+    pub repo_id: &'a str,
+    pub title: &'a str,
+    pub branch_name: &'a str,
+    pub base_branch: &'a str,
+    pub worktree_path: &'a str,
+    pub status: &'a str,
+    pub working_mode: &'a str,
+    pub copied_files: &'a [String],
 }
 
 pub struct Store {
@@ -119,6 +173,81 @@ impl Store {
         let rows = stmt.query_map([], row_to_repository)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// Records a session. The id and the Claude session id are generated here.
+    pub fn insert_session(&self, s: &NewSession) -> AppResult<Session> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let claude_session_id = uuid::Uuid::new_v4().to_string();
+        let copied = serde_json::to_string(s.copied_files)
+            .map_err(|e| AppError::Invalid(format!("could not encode file list: {e}")))?;
+        self.conn.execute(
+            "INSERT INTO sessions (id, repo_id, title, branch_name, base_branch, worktree_path,
+                 claude_session_id, status, working_mode, copied_files)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                id,
+                s.repo_id,
+                s.title,
+                s.branch_name,
+                s.base_branch,
+                s.worktree_path,
+                claude_session_id,
+                s.status,
+                s.working_mode,
+                copied
+            ],
+        )?;
+        self.get_session(&id)
+    }
+
+    pub fn get_session(&self, id: &str) -> AppResult<Session> {
+        self.conn
+            .query_row(
+                &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"),
+                [id],
+                row_to_session,
+            )
+            .optional()?
+            .ok_or_else(|| AppError::Invalid(format!("no session with id {id}")))
+    }
+
+    /// Sessions, most recently updated first; all repositories when `repo_id` is None.
+    pub fn list_sessions(&self, repo_id: Option<&str>) -> AppResult<Vec<Session>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions
+             WHERE ?1 IS NULL OR repo_id = ?1
+             ORDER BY updated_at DESC"
+        ))?;
+        let rows = stmt.query_map([repo_id], row_to_session)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn delete_session(&self, id: &str) -> AppResult<()> {
+        self.conn.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        Ok(())
+    }
+}
+
+fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
+    let copied: String = row.get(10)?;
+    Ok(Session {
+        id: row.get(0)?,
+        repo_id: row.get(1)?,
+        title: row.get(2)?,
+        branch_name: row.get(3)?,
+        base_branch: row.get(4)?,
+        worktree_path: row.get(5)?,
+        claude_session_id: row.get(6)?,
+        status: row.get(7)?,
+        working_mode: row.get(8)?,
+        current_mode: row.get(9)?,
+        copied_files: serde_json::from_str(&copied).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, e.into())
+        })?,
+        assigned_port: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+    })
 }
 
 fn row_to_repository(row: &rusqlite::Row) -> rusqlite::Result<Repository> {
@@ -171,6 +300,45 @@ mod tests {
             .map(|r| r.name)
             .collect();
         assert_eq!(names, ["Alpha", "beta"]);
+    }
+
+    fn new_session<'a>(repo_id: &'a str, path: &'a str, files: &'a [String]) -> NewSession<'a> {
+        NewSession {
+            repo_id,
+            title: "feat/x",
+            branch_name: "feat/x",
+            base_branch: "main",
+            worktree_path: path,
+            status: "IDLE",
+            working_mode: "auto",
+            copied_files: files,
+        }
+    }
+
+    #[test]
+    fn sessions_round_trip_and_filter_by_repository() {
+        let store = Store::open_in_memory().unwrap();
+        let a = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let b = store.insert_repository("C:\\b", "b", "main").unwrap();
+        let files = vec![".claude/rules.md".to_string()];
+
+        let s = store.insert_session(&new_session(&a.id, "C:\\a\\wt1", &files)).unwrap();
+        store.insert_session(&new_session(&b.id, "C:\\b\\wt1", &[])).unwrap();
+
+        assert_eq!(s.copied_files, files);
+        assert_eq!(s.working_mode, "auto");
+        assert_ne!(s.id, s.claude_session_id);
+        assert_eq!(store.list_sessions(Some(&a.id)).unwrap(), [s.clone()]);
+        assert_eq!(store.list_sessions(None).unwrap().len(), 2);
+
+        store.delete_session(&s.id).unwrap();
+        assert!(store.list_sessions(Some(&a.id)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn session_requires_an_existing_repository() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(store.insert_session(&new_session("missing", "C:\\x", &[])).is_err());
     }
 
     #[test]
