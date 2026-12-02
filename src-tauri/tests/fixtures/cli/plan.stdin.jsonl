@@ -1,0 +1,4 @@
+{"type":"control_request","request_id":"init-1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Plan how to create notes.txt containing the word: plan. Keep the plan to one sentence, then present it. After approval, create the file."},"parent_tool_use_id":null,"session_id":"a789544b-5414-4ac3-a271-0e8ef8636bce"}
+{"type":"control_response","response":{"subtype":"success","request_id":"6f3081c8-0d17-4f4b-a80f-51fe066ba530","response":{"behavior":"allow","updatedInput":{"plan":"# Plan\n\nCreate `notes.txt` in `<REPO>` using the Write tool, with the sole content `plan`.\n","planFilePath":"<HOME>\\.claude\\plans\\plan-how-to-create-effervescent-stallman.md"}}}}
+{"type":"control_request","request_id":"mode-1","request":{"subtype":"set_permission_mode","mode":"acceptEdits"}}

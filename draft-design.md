@@ -155,8 +155,9 @@ Behavior:
 ### 5.4 Approval Cards
 
 * Permission requests arrive as `{"type":"control_request","request_id":…,"request":{"subtype":"can_use_tool","tool_name","display_name","input","description","permission_suggestions","tool_use_id"}}`. They become attention items and render as cards: the tool, its input (a command, a file path plus a diff preview for edits), and the description.
-* The host answers with `{"type":"control_response","response":{"subtype":"success","request_id":…,"response":{"behavior":"allow","updatedInput":{…}}}}` (verified), or `"behavior":"deny"` with a `message` (not yet verified).
-* Actions: **Allow once**, **Allow for this session**, **Deny**, **Deny with message** (the message is sent back to the agent). The CLI's `permission_suggestions` (e.g. `{"type":"setMode","mode":"acceptEdits","destination":"session"}` for a file write) are what "Allow for this session" should apply. How to return them in the response is still to be confirmed.
+* The host answers with `{"type":"control_response","response":{"subtype":"success","request_id":…,"response":{"behavior":"allow","updatedInput":{…}}}}`, or `{"behavior":"deny","message":"…"}`. Both verified.
+* Actions: **Allow once**, **Allow for this session**, **Deny**, **Deny with message** (the message is sent back to the agent). "Allow for this session" returns the CLI's `permission_suggestions` as `updatedPermissions` in the allow response (verified with `{"type":"setMode","mode":"acceptEdits","destination":"session"}` for a file write).
+* **Suggestions are not always session-scoped.** For Bash the CLI suggests `{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"git add *"}],"behavior":"allow","destination":"localSettings"}`, which would write a permanent rule into the worktree's `.claude/settings.local.json`. "Allow for this session" must rewrite each suggestion's `destination` to `session` before returning it (not yet verified that the CLI accepts this).
 * Cards appear inline in the session's chat and in the dashboard's "Needs you" group.
 * **Activity log of automatic approvals.** In `auto` (and `acceptEdits`), most actions are approved without a card, so the user would otherwise have no record of them. Each tool result carries `tool_result_meta[].permission_decision` (`decision`, `source`, `reason_type`). The app records these per session. The log is a filterable list in the session, and classifier-approved commands that look risky (force push, deletes, network calls) are flagged in the Review tab so they're seen before merging.
 * Per-repo defaults (pre-allowed tools) can be configured to cut down on routine prompts.
@@ -332,7 +333,15 @@ Verified on Windows against CLI 2.1.322 with a throwaway Node script and sandbox
 
 6. `auto` mode works headless; decisions are reported per tool result (mode vs. classifier).
 
-Still unverified: deny responses, returning `permission_suggestions` for "allow for this session", whether `auto`'s classifier ever escalates to the host, and agent questions (`AskUserQuestion`) in headless mode.
+Re-checked against CLI 2.1.334 while recording fixtures (`scripts/record-cli-fixtures.mjs`, output in `src-tauri/tests/fixtures/cli/`); everything above still holds, and `--permission-prompt-tool` is still missing from `--help`. Also verified there:
+
+7. **Deny with message:** the agent receives a `tool_result` with `is_error: true` whose content is the message, and the turn's `result.permission_denials` lists the call.
+8. **"Allow for this session":** returning the request's `permission_suggestions` as `updatedPermissions` in the allow response applies them. A Write's `setMode acceptEdits` suggestion switched the session (a `system/status` event reports the new `permissionMode`), and the next Write did not prompt.
+9. **Interrupt:** the `control_response` carries `still_queued: []`. The interrupted turn's `result` has no `result` text; it has an `errors` array instead.
+10. **Plan mode:** `ExitPlanMode` is a deferred tool (the agent loads it with `ToolSearch` first), and the agent writes its plan to `~/.claude/plans/`, outside the worktree. Sending `set_permission_mode` right after allowing `ExitPlanMode` works.
+11. **The `initialize` response includes the user's account** (email, organization). Don't put it in logs or anything shared; the recording script redacts it.
+
+Still unverified: whether `auto`'s classifier ever escalates to the host, agent questions (`AskUserQuestion`) in headless mode, and rewriting a suggestion's `destination` to `session` (see §5.4).
 
 ### Phase 1: Foundation
 1. Scaffold Tauri 2 + Vue 3 + Tailwind; SQLite store.

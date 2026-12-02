@@ -1,0 +1,4 @@
+{"type":"control_request","request_id":"init-1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Write a 600-word story about a lighthouse. Do not use any tools."},"parent_tool_use_id":null,"session_id":"56f242e9-a64d-4407-b6e9-4c9476288f30"}
+{"type":"control_request","request_id":"int-1","request":{"subtype":"interrupt"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly the word: still-here"},"parent_tool_use_id":null,"session_id":"56f242e9-a64d-4407-b6e9-4c9476288f30"}
