@@ -40,11 +40,17 @@ const MIGRATIONS: &[&str] = &[
         updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     CREATE INDEX sessions_repo_id ON sessions(repo_id);",
+    // 3: session cost, and whether the CLI conversation exists yet (--session-id vs --resume)
+    "ALTER TABLE sessions ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN conversation_started INTEGER NOT NULL DEFAULT 0;",
 ];
+
+/// Statuses that mean a CLI process was running. No process survives an app restart.
+const LIVE_STATUSES: &[&str] = &["PLANNING", "RUNNING", "AWAITING_USER"];
 
 const SESSION_COLUMNS: &str = "id, repo_id, title, branch_name, base_branch, worktree_path,
     claude_session_id, status, working_mode, current_mode, copied_files, assigned_port,
-    created_at, updated_at";
+    created_at, updated_at, cost_usd, conversation_started";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +82,10 @@ pub struct Session {
     pub assigned_port: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
+    /// Total spent on this session's turns, in US dollars.
+    pub cost_usd: f64,
+    /// The CLI has a conversation for `claude_session_id`, so the next launch resumes it.
+    pub conversation_started: bool,
 }
 
 /// The fields a caller supplies when recording a new session.
@@ -222,6 +232,65 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Records the status and (if given) the CLI's current mode, and bumps `updated_at`.
+    #[allow(dead_code)] // used by the session manager (next commit)
+    pub fn set_session_state(
+        &self,
+        id: &str,
+        status: &str,
+        current_mode: Option<&str>,
+    ) -> AppResult<()> {
+        self.update_session(
+            id,
+            "status = ?2, current_mode = COALESCE(?3, current_mode)",
+            params![id, status, current_mode],
+        )
+    }
+
+    #[allow(dead_code)]
+    pub fn add_session_cost(&self, id: &str, cost_usd: f64) -> AppResult<()> {
+        self.update_session(id, "cost_usd = cost_usd + ?2", params![id, cost_usd])
+    }
+
+    #[allow(dead_code)]
+    pub fn mark_conversation_started(&self, id: &str) -> AppResult<()> {
+        self.update_session(id, "conversation_started = 1", params![id])
+    }
+
+    /// Marks sessions that were live when the app last stopped as `ERROR`, and returns
+    /// their ids. Run at startup: their processes are gone, and any permission request
+    /// they were waiting on went with them. The next message resumes the conversation.
+    pub fn recover_interrupted_sessions(&self) -> AppResult<Vec<String>> {
+        let placeholders = vec!["?"; LIVE_STATUSES.len()].join(", ");
+        let mut stmt = self.conn.prepare(&format!(
+            "UPDATE sessions SET status = 'ERROR',
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE status IN ({placeholders}) RETURNING id"
+        ))?;
+        let ids = stmt.query_map(rusqlite::params_from_iter(LIVE_STATUSES), |r| r.get(0))?;
+        Ok(ids.collect::<Result<_, _>>()?)
+    }
+
+    #[allow(dead_code)]
+    fn update_session(
+        &self,
+        id: &str,
+        set: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> AppResult<()> {
+        let changed = self.conn.execute(
+            &format!(
+                "UPDATE sessions SET {set}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?1"
+            ),
+            params,
+        )?;
+        if changed == 0 {
+            return Err(AppError::Invalid(format!("no session with id {id}")));
+        }
+        Ok(())
+    }
+
     pub fn delete_session(&self, id: &str) -> AppResult<()> {
         self.conn
             .execute("DELETE FROM sessions WHERE id = ?1", [id])?;
@@ -248,6 +317,8 @@ fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
         assigned_port: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        cost_usd: row.get(14)?,
+        conversation_started: row.get(15)?,
     })
 }
 
@@ -284,6 +355,31 @@ mod tests {
             .unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
         assert_eq!(store.list_repositories().unwrap().len(), 1);
+    }
+
+    /// A database from before migration 3, with a session in it, upgrades in place.
+    #[test]
+    fn version_2_database_upgrades_with_its_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch(MIGRATIONS[1]).unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+            conn.execute_batch(
+                "INSERT INTO repositories (id, path, name, default_base) VALUES ('r', 'C:\\r', 'r', 'main');
+                 INSERT INTO sessions (id, repo_id, title, branch_name, base_branch, worktree_path,
+                     claude_session_id, status, working_mode)
+                 VALUES ('s', 'r', 't', 'b', 'main', 'C:\\r\\wt', 'c', 'IDLE', 'auto');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&db).unwrap();
+        let s = store.get_session("s").unwrap();
+        assert_eq!(s.cost_usd, 0.0);
+        assert!(!s.conversation_started);
+        assert_eq!(s.status, "IDLE");
     }
 
     #[test]
@@ -338,6 +434,73 @@ mod tests {
 
         store.delete_session(&s.id).unwrap();
         assert!(store.list_sessions(Some(&a.id)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn session_state_cost_and_conversation_updates() {
+        let store = Store::open_in_memory().unwrap();
+        let a = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let s = store
+            .insert_session(&new_session(&a.id, "C:\\a\\wt1", &[]))
+            .unwrap();
+        assert_eq!(s.cost_usd, 0.0);
+        assert!(!s.conversation_started);
+
+        store
+            .set_session_state(&s.id, "RUNNING", Some("plan"))
+            .unwrap();
+        store.set_session_state(&s.id, "IDLE", None).unwrap();
+        store.add_session_cost(&s.id, 0.25).unwrap();
+        store.add_session_cost(&s.id, 0.5).unwrap();
+        store.mark_conversation_started(&s.id).unwrap();
+
+        let got = store.get_session(&s.id).unwrap();
+        assert_eq!(got.status, "IDLE");
+        assert_eq!(
+            got.current_mode.as_deref(),
+            Some("plan"),
+            "None keeps the mode"
+        );
+        assert_eq!(got.cost_usd, 0.75);
+        assert!(got.conversation_started);
+        assert!(got.updated_at >= s.updated_at);
+
+        assert!(store.set_session_state("missing", "IDLE", None).is_err());
+    }
+
+    #[test]
+    fn startup_marks_live_sessions_as_errors() {
+        let store = Store::open_in_memory().unwrap();
+        let a = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let mut ids = Vec::new();
+        for (i, status) in [
+            "RUNNING",
+            "PLANNING",
+            "AWAITING_USER",
+            "IDLE",
+            "NEEDS_REVIEW",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let s = store
+                .insert_session(&new_session(&a.id, &format!("C:\\a\\wt{i}"), &[]))
+                .unwrap();
+            store.set_session_state(&s.id, status, None).unwrap();
+            ids.push(s.id);
+        }
+
+        let mut recovered = store.recover_interrupted_sessions().unwrap();
+        recovered.sort();
+        let mut expected = ids[..3].to_vec();
+        expected.sort();
+        assert_eq!(recovered, expected);
+
+        let status = |id: &str| store.get_session(id).unwrap().status;
+        assert!(ids[..3].iter().all(|id| status(id) == "ERROR"));
+        assert_eq!(status(&ids[3]), "IDLE");
+        assert_eq!(status(&ids[4]), "NEEDS_REVIEW");
+        assert!(store.recover_interrupted_sessions().unwrap().is_empty());
     }
 
     #[test]

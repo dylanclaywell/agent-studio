@@ -51,6 +51,10 @@ export interface Session {
   assignedPort: number | null;
   createdAt: string;
   updatedAt: string;
+  /** Total spent on this session's turns, in US dollars. */
+  costUsd: number;
+  /** The CLI has a conversation for this session, so the next start resumes it. */
+  conversationStarted: boolean;
 }
 
 export interface WorktreePlan {

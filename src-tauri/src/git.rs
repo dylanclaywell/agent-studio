@@ -57,6 +57,17 @@ pub fn detect_default_base(repo: &Path) -> AppResult<String> {
     run(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
 }
 
+/// Whether a worktree has anything to review against `base`: uncommitted changes
+/// (including untracked files that aren't ignored) or commits not on `base`.
+#[allow(dead_code)] // used by the session manager (next commit)
+pub fn has_changes(worktree: &Path, base: &str) -> AppResult<bool> {
+    if !run(worktree, &["status", "--porcelain"])?.is_empty() {
+        return Ok(true);
+    }
+    let ahead = run(worktree, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+    Ok(ahead != "0")
+}
+
 /// A GUI app on Windows would otherwise flash a console window for every git call.
 #[cfg(windows)]
 fn hide_console_window(cmd: &mut Command) {
@@ -133,6 +144,37 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = toplevel(&dir.path().join("nope")).unwrap_err();
         assert!(matches!(err, AppError::Invalid(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn has_changes_sees_edits_new_files_and_commits_but_not_ignored_files() {
+        use super::test_support::commit_all;
+        let repo = temp_repo("main");
+        let p = repo.path();
+        std::fs::write(p.join(".gitignore"), ".env\n").unwrap();
+        commit_all(p, "ignore");
+        run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
+        assert!(!has_changes(p, "main").unwrap());
+
+        std::fs::write(p.join(".env"), "SECRET=1").unwrap();
+        assert!(
+            !has_changes(p, "main").unwrap(),
+            "ignored files don't count"
+        );
+
+        std::fs::write(p.join("new.txt"), "x").unwrap();
+        assert!(has_changes(p, "main").unwrap(), "untracked file");
+
+        commit_all(p, "add new.txt");
+        assert!(has_changes(p, "main").unwrap(), "commit ahead of base");
+
+        run(p, &["checkout", "-q", "main"]).unwrap();
+        run(p, &["merge", "-q", "--ff-only", "feat"]).unwrap();
+        run(p, &["checkout", "-q", "feat"]).unwrap();
+        assert!(!has_changes(p, "main").unwrap(), "merged into base");
+
+        std::fs::write(p.join("README.md"), "edited\n").unwrap();
+        assert!(has_changes(p, "main").unwrap(), "modified tracked file");
     }
 
     #[test]

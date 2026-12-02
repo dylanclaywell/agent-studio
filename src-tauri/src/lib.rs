@@ -28,6 +28,7 @@ pub fn run() {
         .setup(|app| {
             let db_path = app.path().app_data_dir()?.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
+            store.recover_interrupted_sessions()?;
             app.manage(Mutex::new(store));
             Ok(())
         })
