@@ -1,0 +1,61 @@
+// Mirrors of the Rust structs returned by Tauri commands (serde camelCase).
+
+/** Working modes as the CLI reports them. "default" is the CLI's manual mode. */
+export type PermissionMode = "auto" | "default" | "acceptEdits" | "dontAsk" | "bypassPermissions";
+
+export const WORKING_MODES: { value: PermissionMode; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "default", label: "Manual (ask for each action)" },
+  { value: "acceptEdits", label: "Accept edits" },
+  { value: "dontAsk", label: "Don't ask (deny unapproved)" },
+  { value: "bypassPermissions", label: "Bypass permissions" },
+];
+
+export function modeLabel(mode: string): string {
+  return WORKING_MODES.find((m) => m.value === mode)?.label ?? mode;
+}
+
+export type SessionStatus =
+  | "PROVISIONING"
+  | "PLANNING"
+  | "RUNNING"
+  | "AWAITING_USER"
+  | "NEEDS_REVIEW"
+  | "IDLE"
+  | "IN_TERMINAL"
+  | "MERGED"
+  | "ERROR";
+
+export interface Repository {
+  id: string;
+  path: string;
+  name: string;
+  defaultBase: string;
+  worktreeRoot: string | null;
+  defaultPermissionMode: PermissionMode | null;
+  createdAt: string;
+}
+
+export interface Session {
+  id: string;
+  repoId: string;
+  title: string;
+  branchName: string;
+  baseBranch: string;
+  worktreePath: string;
+  claudeSessionId: string;
+  status: SessionStatus;
+  workingMode: PermissionMode;
+  currentMode: string | null;
+  copiedFiles: string[];
+  assignedPort: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorktreePlan {
+  branchName: string;
+  baseBranch: string;
+  worktreePath: string;
+  copyFiles: string[];
+}

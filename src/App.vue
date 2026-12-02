@@ -1,12 +1,130 @@
-<script setup lang="ts"></script>
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, errorMessage } from "./api";
+import type { Repository, Session } from "./types";
+import RepoSidebar from "./components/RepoSidebar.vue";
+import SessionList from "./components/SessionList.vue";
+import NewFeatureDialog from "./components/NewFeatureDialog.vue";
+import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
+
+const repos = ref<Repository[]>([]);
+const sessions = ref<Session[]>([]);
+const selectedRepoId = ref<string | null>(null);
+const repoError = ref<string | null>(null);
+const loadError = ref<string | null>(null);
+
+const showNewFeature = ref(false);
+const removing = ref<Session | null>(null);
+
+const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRepoId.value));
+
+async function loadRepos() {
+  repos.value = await api.listRepositories();
+}
+
+async function loadSessions() {
+  try {
+    sessions.value = await api.listSessions(selectedRepoId.value ?? undefined);
+    loadError.value = null;
+  } catch (e) {
+    loadError.value = errorMessage(e);
+  }
+}
+
+async function addRepository() {
+  repoError.value = null;
+  const picked = await open({ directory: true, title: "Choose a git repository" });
+  if (typeof picked !== "string") return;
+  try {
+    const repo = await api.addRepository(picked);
+    await loadRepos();
+    selectedRepoId.value = repo.id;
+  } catch (e) {
+    repoError.value = errorMessage(e);
+  }
+}
+
+function onCreated() {
+  showNewFeature.value = false;
+  loadSessions();
+}
+
+function onRemoved() {
+  removing.value = null;
+  loadSessions();
+}
+
+watch(selectedRepoId, loadSessions);
+onMounted(async () => {
+  try {
+    await loadRepos();
+  } catch (e) {
+    loadError.value = errorMessage(e);
+  }
+  await loadSessions();
+});
+</script>
 
 <template>
   <div class="flex h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-    <aside class="w-64 shrink-0 border-r border-zinc-200 p-4 dark:border-zinc-800">
-      <h1 class="text-sm font-semibold tracking-wide">Agent Studio</h1>
-    </aside>
-    <main class="flex flex-1 items-center justify-center text-sm text-zinc-500">
-      No sessions yet.
+    <RepoSidebar
+      :repos="repos"
+      :selected-id="selectedRepoId"
+      :error="repoError"
+      @select="selectedRepoId = $event"
+      @add="addRepository"
+    />
+
+    <main class="flex min-w-0 flex-1 flex-col">
+      <header
+        class="flex items-center justify-between border-b border-zinc-200 px-6 py-3 dark:border-zinc-800"
+      >
+        <div class="min-w-0">
+          <h1 class="truncate text-base font-semibold">
+            {{ selectedRepo?.name ?? "All repositories" }}
+          </h1>
+          <p v-if="selectedRepo" class="truncate text-xs text-zinc-500">{{ selectedRepo.path }}</p>
+        </div>
+        <button
+          :disabled="repos.length === 0"
+          class="rounded bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+          @click="showNewFeature = true"
+        >
+          New feature
+        </button>
+      </header>
+
+      <section class="flex-1 overflow-y-auto px-6 py-2">
+        <p v-if="loadError" class="py-4 text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
+        <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-zinc-500">
+          Add a repository to get started.
+        </p>
+        <p v-else-if="sessions.length === 0" class="py-10 text-center text-sm text-zinc-500">
+          No sessions yet. Start one with “New feature”.
+        </p>
+        <SessionList
+          v-else
+          :sessions="sessions"
+          :repos="repos"
+          :show-repo="selectedRepoId === null"
+          @remove="removing = $event"
+        />
+      </section>
     </main>
+
+    <NewFeatureDialog
+      v-if="showNewFeature"
+      :repos="repos"
+      :initial-repo-id="selectedRepoId"
+      @close="showNewFeature = false"
+      @created="onCreated"
+    />
+    <RemoveSessionDialog
+      v-if="removing"
+      :session="removing"
+      @close="removing = null"
+      @removed="onRemoved"
+    />
   </div>
 </template>

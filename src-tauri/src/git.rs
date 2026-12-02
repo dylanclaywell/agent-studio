@@ -40,7 +40,9 @@ pub fn toplevel(path: &Path) -> AppResult<PathBuf> {
         AppError::Invalid(format!("{} is not inside a git repository", path.display()))
     })?;
     // git prints forward slashes on Windows; normalize to the platform separator.
-    Ok(PathBuf::from(out.replace('/', std::path::MAIN_SEPARATOR_STR)))
+    Ok(PathBuf::from(
+        out.replace('/', std::path::MAIN_SEPARATOR_STR),
+    ))
 }
 
 /// Picks the branch new worktrees should start from: `main`, then `master`,
@@ -135,7 +137,10 @@ mod tests {
 
     #[test]
     fn default_base_prefers_main_then_master_then_head() {
-        assert_eq!(detect_default_base(temp_repo("main").path()).unwrap(), "main");
+        assert_eq!(
+            detect_default_base(temp_repo("main").path()).unwrap(),
+            "main"
+        );
         assert_eq!(
             detect_default_base(temp_repo("master").path()).unwrap(),
             "master"

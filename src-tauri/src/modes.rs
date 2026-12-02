@@ -6,7 +6,13 @@ use crate::error::{AppError, AppResult};
 
 /// Working modes as the CLI reports them. `plan` is not a working mode (planning is a
 /// separate start option), and `default` is passed to the CLI as `--permission-mode manual`.
-pub const WORKING_MODES: &[&str] = &["auto", "default", "acceptEdits", "dontAsk", "bypassPermissions"];
+pub const WORKING_MODES: &[&str] = &[
+    "auto",
+    "default",
+    "acceptEdits",
+    "dontAsk",
+    "bypassPermissions",
+];
 
 /// Chooses a session's working mode: the explicit request, then the repository's
 /// default, then the user's `defaultMode` in `~/.claude/settings.json`, then `default`.
@@ -26,7 +32,9 @@ fn validate(mode: &str) -> AppResult<String> {
     if WORKING_MODES.contains(&mode) {
         Ok(mode.to_string())
     } else {
-        Err(AppError::Invalid(format!("unknown permission mode \"{mode}\"")))
+        Err(AppError::Invalid(format!(
+            "unknown permission mode \"{mode}\""
+        )))
     }
 }
 
@@ -57,7 +65,10 @@ mod tests {
 
     #[test]
     fn request_wins_then_repository_default() {
-        assert_eq!(resolve(Some("acceptEdits"), Some("auto")).unwrap(), "acceptEdits");
+        assert_eq!(
+            resolve(Some("acceptEdits"), Some("auto")).unwrap(),
+            "acceptEdits"
+        );
         assert_eq!(resolve(None, Some("auto")).unwrap(), "auto");
     }
 
@@ -79,6 +90,9 @@ mod tests {
         assert_eq!(user_default_mode(&p), None);
         let (_d2, p2) = settings_file("not json");
         assert_eq!(user_default_mode(&p2), None);
-        assert_eq!(user_default_mode(Path::new("Z:\\no\\such\\file.json")), None);
+        assert_eq!(
+            user_default_mode(Path::new("Z:\\no\\such\\file.json")),
+            None
+        );
     }
 }

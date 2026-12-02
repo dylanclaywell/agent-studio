@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
@@ -223,7 +223,8 @@ impl Store {
     }
 
     pub fn delete_session(&self, id: &str) -> AppResult<()> {
-        self.conn.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM sessions WHERE id = ?1", [id])?;
         Ok(())
     }
 }
@@ -322,8 +323,12 @@ mod tests {
         let b = store.insert_repository("C:\\b", "b", "main").unwrap();
         let files = vec![".claude/rules.md".to_string()];
 
-        let s = store.insert_session(&new_session(&a.id, "C:\\a\\wt1", &files)).unwrap();
-        store.insert_session(&new_session(&b.id, "C:\\b\\wt1", &[])).unwrap();
+        let s = store
+            .insert_session(&new_session(&a.id, "C:\\a\\wt1", &files))
+            .unwrap();
+        store
+            .insert_session(&new_session(&b.id, "C:\\b\\wt1", &[]))
+            .unwrap();
 
         assert_eq!(s.copied_files, files);
         assert_eq!(s.working_mode, "auto");
@@ -338,7 +343,11 @@ mod tests {
     #[test]
     fn session_requires_an_existing_repository() {
         let store = Store::open_in_memory().unwrap();
-        assert!(store.insert_session(&new_session("missing", "C:\\x", &[])).is_err());
+        assert!(
+            store
+                .insert_session(&new_session("missing", "C:\\x", &[]))
+                .is_err()
+        );
     }
 
     #[test]

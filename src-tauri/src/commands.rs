@@ -67,7 +67,13 @@ pub fn create_session_impl(
         copied_files: &plan.copy_files,
     });
     if recorded.is_err() {
-        let _ = worktree::remove(repo_path, &plan.worktree_path, &plan.branch_name, true, true);
+        let _ = worktree::remove(
+            repo_path,
+            &plan.worktree_path,
+            &plan.branch_name,
+            true,
+            true,
+        );
     }
     recorded
 }
@@ -137,6 +143,19 @@ pub fn list_sessions(
     repo_id: Option<String>,
 ) -> AppResult<Vec<Session>> {
     lock(&store)?.list_sessions(repo_id.as_deref())
+}
+
+/// The working mode a new session in this repository gets if none is chosen.
+#[tauri::command]
+pub fn default_working_mode(
+    store: State<'_, StoreState>,
+    repo_id: Option<String>,
+) -> AppResult<String> {
+    let repo_default = match repo_id {
+        Some(id) => lock(&store)?.get_repository(&id)?.default_permission_mode,
+        None => None,
+    };
+    modes::resolve(None, repo_default.as_deref())
 }
 
 #[tauri::command]

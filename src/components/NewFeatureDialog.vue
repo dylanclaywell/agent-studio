@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { api, errorMessage } from "../api";
+import { WORKING_MODES, type PermissionMode, type Repository, type WorktreePlan } from "../types";
+import ModalShell from "./ModalShell.vue";
+
+const props = defineProps<{ repos: Repository[]; initialRepoId: string | null }>();
+const emit = defineEmits<{ close: []; created: [] }>();
+
+const repoId = ref(props.initialRepoId ?? props.repos[0]?.id ?? "");
+const branchName = ref("");
+const baseBranch = ref("");
+const mode = ref<PermissionMode>("default");
+
+const plan = ref<WorktreePlan | null>(null);
+const previewError = ref<string | null>(null);
+const createError = ref<string | null>(null);
+const creating = ref(false);
+
+const repo = computed(() => props.repos.find((r) => r.id === repoId.value));
+
+// Each repository may have its own default base and working mode.
+watch(
+  repo,
+  async (r) => {
+    if (!r) return;
+    baseBranch.value = r.defaultBase;
+    mode.value = await api.defaultWorkingMode(r.id).catch(() => "default" as const);
+  },
+  { immediate: true },
+);
+
+// Re-run the preview shortly after typing stops; ignore results from stale requests.
+let timer: ReturnType<typeof setTimeout> | undefined;
+let requestId = 0;
+watch([repoId, branchName, baseBranch], () => {
+  clearTimeout(timer);
+  plan.value = null;
+  previewError.value = null;
+  if (!branchName.value.trim() || !repoId.value) return;
+  timer = setTimeout(async () => {
+    const id = ++requestId;
+    try {
+      const result = await api.previewWorktree(repoId.value, branchName.value, baseBranch.value);
+      if (id === requestId) plan.value = result;
+    } catch (e) {
+      if (id === requestId) previewError.value = errorMessage(e);
+    }
+  }, 250);
+});
+
+async function create() {
+  if (!plan.value) return;
+  creating.value = true;
+  createError.value = null;
+  try {
+    await api.createSession(repoId.value, branchName.value, baseBranch.value, mode.value);
+    emit("created");
+  } catch (e) {
+    createError.value = errorMessage(e);
+  } finally {
+    creating.value = false;
+  }
+}
+
+const branchInput = ref<HTMLInputElement>();
+onMounted(() => branchInput.value?.focus());
+
+const field = "mt-1 w-full rounded border border-zinc-300 bg-transparent px-2 py-1.5 text-sm dark:border-zinc-700";
+</script>
+
+<template>
+  <ModalShell title="New feature" @close="emit('close')">
+    <form class="space-y-3" @submit.prevent="create">
+      <label v-if="repos.length > 1" class="block text-sm">
+        Repository
+        <select v-model="repoId" :class="field">
+          <option v-for="r in repos" :key="r.id" :value="r.id" class="dark:bg-zinc-900">
+            {{ r.name }}
+          </option>
+        </select>
+      </label>
+
+      <label class="block text-sm">
+        Branch name
+        <input
+          ref="branchInput"
+          v-model="branchName"
+          :class="field"
+          placeholder="feat/user-auth"
+          spellcheck="false"
+        />
+      </label>
+
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block text-sm">
+          Base branch
+          <input v-model="baseBranch" :class="field" spellcheck="false" />
+        </label>
+        <label class="block text-sm">
+          Working mode
+          <select v-model="mode" :class="field">
+            <option v-for="m in WORKING_MODES" :key="m.value" :value="m.value" class="dark:bg-zinc-900">
+              {{ m.label }}
+            </option>
+          </select>
+        </label>
+      </div>
+
+      <div class="rounded border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+        <p v-if="previewError" class="text-red-600 dark:text-red-400">{{ previewError }}</p>
+        <template v-else-if="plan">
+          <div class="text-xs text-zinc-500">Worktree</div>
+          <div class="mb-2 break-all font-mono text-xs">{{ plan.worktreePath }}</div>
+          <div class="text-xs text-zinc-500">
+            Files copied from .worktreeinclude ({{ plan.copyFiles.length }})
+          </div>
+          <ul v-if="plan.copyFiles.length" class="mt-1 max-h-40 overflow-y-auto font-mono text-xs">
+            <li v-for="f in plan.copyFiles" :key="f">{{ f }}</li>
+          </ul>
+          <p v-else class="mt-1 text-xs text-zinc-500">
+            None. Only files listed in .worktreeinclude that are also gitignored are copied.
+          </p>
+        </template>
+        <p v-else class="text-xs text-zinc-500">Enter a branch name to preview the worktree.</p>
+      </div>
+
+      <p v-if="createError" class="text-sm text-red-600 dark:text-red-400">{{ createError }}</p>
+
+      <div class="flex justify-end gap-2 pt-1">
+        <button
+          type="button"
+          class="rounded px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          @click="emit('close')"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          :disabled="!plan || creating"
+          class="rounded bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+        >
+          {{ creating ? "Creating…" : "Create" }}
+        </button>
+      </div>
+    </form>
+  </ModalShell>
+</template>
