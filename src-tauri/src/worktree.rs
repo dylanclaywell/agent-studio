@@ -132,7 +132,14 @@ pub fn create(repo: &Path, plan: &WorktreePlan) -> AppResult<()> {
     let path = plan.worktree_path.to_string_lossy();
     git::run(
         repo,
-        &["worktree", "add", "-b", &plan.branch_name, &path, &plan.base_branch],
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &plan.branch_name,
+            &path,
+            &plan.base_branch,
+        ],
     )?;
 
     if let Err(e) = copy_files(repo, &plan.worktree_path, &plan.copy_files) {
@@ -191,6 +198,12 @@ fn exclude_if_inside(repo: &Path, worktree: &Path) -> AppResult<()> {
 
 /// Removes the worktree, prunes stale entries, and optionally deletes the branch.
 /// Without `force`, git refuses to remove a worktree with uncommitted changes.
+///
+/// Safe to call again after a failure. On Windows, if another process has a folder
+/// inside the worktree open (a terminal, Explorer window or build tool working there),
+/// git unregisters the worktree and then fails to delete its folder. Git only gets that
+/// far after its own checks pass (clean, or `force`), so a folder that is no longer a
+/// registered worktree is deleted here directly.
 pub fn remove(
     repo: &Path,
     worktree: &Path,
@@ -198,24 +211,110 @@ pub fn remove(
     force: bool,
     delete_branch: bool,
 ) -> AppResult<()> {
-    let path = worktree.to_string_lossy();
-    let mut args = vec!["worktree", "remove"];
-    if force {
-        args.push("--force");
+    if is_registered(repo, worktree)? {
+        let path = worktree.to_string_lossy();
+        let mut args = vec!["worktree", "remove"];
+        if force {
+            args.push("--force");
+        }
+        args.push(&path);
+        if let Err(e) = git::run(repo, &args) {
+            // Still registered means git refused (e.g. uncommitted changes).
+            if is_registered(repo, worktree)? {
+                return Err(e);
+            }
+        }
     }
-    args.push(&path);
-    git::run(repo, &args)?;
+    if worktree.exists() {
+        remove_dir_with_retries(worktree)?;
+    }
     git::run(repo, &["worktree", "prune"])?;
-    if delete_branch {
+    if delete_branch && branch_exists(repo, branch) {
         git::run(repo, &["branch", "-D", branch])?;
     }
     Ok(())
+}
+
+fn is_registered(repo: &Path, worktree: &Path) -> AppResult<bool> {
+    let list = git::run(repo, &["worktree", "list", "--porcelain"])?;
+    let target = comparable(worktree);
+    Ok(list
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .any(|p| comparable(Path::new(p)) == target))
+}
+
+/// A path string that compares equal for the same location regardless of separator
+/// style, `\\?\` prefix, short (8.3) names or (on Windows) letter case.
+fn comparable(path: &Path) -> String {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let s = resolved.to_string_lossy();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    if cfg!(windows) {
+        s.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    } else {
+        s.trim_end_matches('/').to_string()
+    }
+}
+
+/// Deletes a folder, retrying briefly because Windows antivirus and indexers often
+/// hold freshly written files for a moment.
+fn remove_dir_with_retries(dir: &Path) -> AppResult<()> {
+    let mut delay = std::time::Duration::from_millis(100);
+    let mut last_err = None;
+    for _ in 0..5 {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => last_err = Some(e),
+        }
+        std::thread::sleep(delay);
+        delay *= 2;
+    }
+    Err(AppError::Invalid(format!(
+        "could not delete {}: {}. Another program (a terminal, Explorer window, editor \
+         or build tool) probably has something in it open. Close it and choose Remove again.",
+        dir.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::git::test_support::{commit_all, temp_repo};
+
+    /// Regression: on Windows, a process whose working directory was inside the worktree
+    /// made `git worktree remove` unregister the worktree but fail to delete its folder
+    /// ("Permission denied"). A second Remove then failed with "is not a working tree"
+    /// and could never finish.
+    #[cfg(windows)]
+    #[test]
+    fn remove_recovers_after_the_folder_was_in_use() {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        let plan = plan(p, None, "feat/x", "main").unwrap();
+        create(p, &plan).unwrap();
+
+        // A long-running process started inside the worktree holds the directory open.
+        let mut holder = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .current_dir(&plan.worktree_path)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+
+        let first = remove(p, &plan.worktree_path, "feat/x", false, true);
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        assert!(first.is_err(), "removal should fail while the folder is in use");
+        assert!(plan.worktree_path.exists());
+
+        remove(p, &plan.worktree_path, "feat/x", false, true).unwrap();
+        assert!(!plan.worktree_path.exists());
+        assert!(!branch_exists(p, "feat/x"));
+    }
 
     fn write(repo: &Path, rel: &str, contents: &str) {
         let p = repo.join(rel);
@@ -234,7 +333,11 @@ mod tests {
         write(p, ".env.local", "PORT=3000");
         write(p, "ignored-only.txt", "x");
         write(p, "untracked-listed.txt", "y");
-        write(p, INCLUDE_FILE, ".claude/\n.env.local\nuntracked-listed.txt\n");
+        write(
+            p,
+            INCLUDE_FILE,
+            ".claude/\n.env.local\nuntracked-listed.txt\n",
+        );
         repo
     }
 
@@ -286,7 +389,10 @@ mod tests {
         create(p, &plan).unwrap();
 
         let wt = &plan.worktree_path;
-        assert_eq!(std::fs::read_to_string(wt.join(".claude/rules.md")).unwrap(), "rule");
+        assert_eq!(
+            std::fs::read_to_string(wt.join(".claude/rules.md")).unwrap(),
+            "rule"
+        );
         assert!(wt.join(".env.local").is_file());
         assert!(!wt.join("untracked-listed.txt").exists());
         assert!(branch_exists(p, "feat/x"));
@@ -299,7 +405,10 @@ mod tests {
         create(p, &plan(p, None, "a", "main").unwrap()).unwrap();
         let second = plan(p, None, "b", "main").unwrap();
         assert!(
-            second.copy_files.iter().all(|f| !f.starts_with(".claude/worktrees")),
+            second
+                .copy_files
+                .iter()
+                .all(|f| !f.starts_with(".claude/worktrees")),
             "{:?}",
             second.copy_files
         );
