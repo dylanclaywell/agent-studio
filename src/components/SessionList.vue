@@ -3,7 +3,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { modeLabel, type Repository, type Session } from "../types";
 
 const props = defineProps<{ sessions: Session[]; repos: Repository[]; showRepo: boolean }>();
-const emit = defineEmits<{ remove: [session: Session] }>();
+const emit = defineEmits<{ remove: [session: Session]; open: [session: Session] }>();
 
 function repoName(id: string) {
   return props.repos.find((r) => r.id === id)?.name ?? "unknown repository";
@@ -15,7 +15,13 @@ function repoName(id: string) {
     <li v-for="s in sessions" :key="s.id" class="flex items-start gap-4 py-3">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
-          <span class="truncate font-medium">{{ s.branchName }}</span>
+          <button
+            class="truncate font-medium hover:underline"
+            title="Open chat"
+            @click="emit('open', s)"
+          >
+            {{ s.branchName }}
+          </button>
           <span
             class="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
           >
@@ -32,6 +38,12 @@ function repoName(id: string) {
         </div>
       </div>
       <div class="flex shrink-0 gap-2">
+        <button
+          class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          @click="emit('open', s)"
+        >
+          Chat
+        </button>
         <button
           class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
           @click="revealItemInDir(s.worktreePath)"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "./api";
 import type { Repository, Session } from "./types";
@@ -7,6 +7,9 @@ import RepoSidebar from "./components/RepoSidebar.vue";
 import SessionList from "./components/SessionList.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
 import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
+import ChatView from "./components/ChatView.vue";
+import { onSessionEvent, startSessionEvents } from "./chat/store";
+import { syncSession } from "./chat/sessionSync";
 
 const repos = ref<Repository[]>([]);
 const sessions = ref<Session[]>([]);
@@ -18,6 +21,17 @@ const showNewFeature = ref(false);
 const removing = ref<Session | null>(null);
 
 const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRepoId.value));
+
+const openSessionId = ref<string | null>(null);
+const openSession = computed(() => sessions.value.find((s) => s.id === openSessionId.value));
+
+// Live updates from running agents. Listening starts once and lasts as long as the app.
+let stopListening: (() => void) | null = null;
+const stopSync = onSessionEvent((e) => syncSession(sessions.value, e));
+onUnmounted(() => {
+  stopSync();
+  stopListening?.();
+});
 
 async function loadRepos() {
   repos.value = await api.listRepositories();
@@ -58,6 +72,11 @@ function onRemoved() {
 watch(selectedRepoId, loadSessions);
 onMounted(async () => {
   try {
+    stopListening = await startSessionEvents();
+  } catch (e) {
+    loadError.value = `Could not listen for agent updates: ${errorMessage(e)}`;
+  }
+  try {
     await loadRepos();
   } catch (e) {
     loadError.value = errorMessage(e);
@@ -76,7 +95,11 @@ onMounted(async () => {
       @add="addRepository"
     />
 
-    <main class="flex min-w-0 flex-1 flex-col">
+    <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
+      <ChatView :session="openSession" @back="openSessionId = null" />
+    </main>
+
+    <main v-else class="flex min-w-0 flex-1 flex-col">
       <header
         class="flex items-center justify-between border-b border-zinc-200 px-6 py-3 dark:border-zinc-800"
       >
@@ -109,6 +132,7 @@ onMounted(async () => {
           :repos="repos"
           :show-repo="selectedRepoId === null"
           @remove="removing = $event"
+          @open="openSessionId = $event.id"
         />
       </section>
     </main>
