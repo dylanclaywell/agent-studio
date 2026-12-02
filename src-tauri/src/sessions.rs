@@ -1,0 +1,608 @@
+//! The session manager: starts a session's CLI process when it's needed, keeps the
+//! running controllers, saves what they report to the store, and passes it on to the
+//! frontend as events. Independent of Tauri; `lib.rs` supplies the event emitter.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::controller::{self, Command, Decision, SessionConfig, SessionHandle, Update};
+use crate::error::{AppError, AppResult};
+use crate::process::Connection;
+use crate::protocol::Event;
+use crate::store::Store;
+use crate::{git, launch, modes};
+
+/// How long the CLI gets to answer the startup handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What a launcher is asked to start.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launch {
+    pub worktree: PathBuf,
+    pub claude_session_id: String,
+    /// A working mode or `plan`.
+    pub permission_mode: String,
+    pub resume: bool,
+}
+
+pub type Launcher = Box<dyn Fn(&Launch) -> AppResult<Connection> + Send + Sync>;
+
+/// An event for the frontend: a name (e.g. `session-status`) and a JSON payload.
+#[derive(Debug, Clone)]
+pub struct AppEvent {
+    pub name: &'static str,
+    pub payload: Value,
+}
+
+pub type Emitter = Arc<dyn Fn(AppEvent) + Send + Sync>;
+
+pub struct SessionManager {
+    store: Arc<Mutex<Store>>,
+    running: Arc<Mutex<HashMap<String, Running>>>,
+    /// Held while a process starts, so two messages can't start two processes for one
+    /// session. Starts are rare and take a few seconds; commands to running sessions
+    /// don't wait on this.
+    starting: Mutex<()>,
+    next_generation: std::sync::atomic::AtomicU64,
+    launcher: Launcher,
+    emit: Emitter,
+}
+
+/// A running session. `generation` tells a replacement process from the one before
+/// it, so a late exit from the old process can't remove the new one.
+struct Running {
+    generation: u64,
+    handle: SessionHandle,
+}
+
+/// Starts the real CLI, found fresh on each launch so a newly installed CLI is used.
+pub fn cli_launcher() -> Launcher {
+    Box::new(|l: &Launch| {
+        let program = launch::find_claude_from_env()?;
+        let spec = launch::LaunchSpec {
+            claude_session_id: &l.claude_session_id,
+            permission_mode: &l.permission_mode,
+            resume: l.resume,
+        };
+        Connection::spawn(launch::command(&program, &spec, &l.worktree)?)
+    })
+}
+
+impl SessionManager {
+    pub fn new(store: Arc<Mutex<Store>>, launcher: Launcher, emit: Emitter) -> SessionManager {
+        SessionManager {
+            store,
+            running: Arc::new(Mutex::new(HashMap::new())),
+            starting: Mutex::new(()),
+            next_generation: std::sync::atomic::AtomicU64::new(0),
+            launcher,
+            emit,
+        }
+    }
+
+    /// Sends a message, starting the session's process first if it isn't running.
+    /// `plan` starts a new process in plan mode; it has no effect on a running one.
+    pub fn send_message(&self, session_id: &str, text: &str, plan: bool) -> AppResult<()> {
+        if self.try_send(session_id, text)? {
+            return Ok(());
+        }
+        let _starting = lock(&self.starting)?;
+        // Another message may have started it while this one waited.
+        if self.try_send(session_id, text)? {
+            return Ok(());
+        }
+        let generation = self
+            .next_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let handle = self.start(session_id, plan, generation)?;
+        handle.command(Command::Send(text.into()))?;
+        lock(&self.running)?.insert(session_id.to_string(), Running { generation, handle });
+        Ok(())
+    }
+
+    /// Sends to a running process. False if there is none, or it has just ended.
+    fn try_send(&self, session_id: &str, text: &str) -> AppResult<bool> {
+        let mut running = lock(&self.running)?;
+        if let Some(r) = running.get(session_id) {
+            if r.handle.command(Command::Send(text.into())).is_ok() {
+                return Ok(true);
+            }
+            running.remove(session_id);
+        }
+        Ok(false)
+    }
+
+    pub fn interrupt(&self, session_id: &str) -> AppResult<()> {
+        self.command(session_id, Command::Interrupt)
+    }
+
+    pub fn respond_permission(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        decision: Decision,
+    ) -> AppResult<()> {
+        self.command(
+            session_id,
+            Command::Answer {
+                request_id: request_id.into(),
+                decision,
+            },
+        )
+    }
+
+    /// Changes the session's working mode, and the running process's mode if any.
+    pub fn set_working_mode(&self, session_id: &str, mode: &str) -> AppResult<()> {
+        let mode = modes::validate(mode)?;
+        lock(&self.store)?.set_working_mode(session_id, &mode)?;
+        let running = lock(&self.running)?;
+        if let Some(r) = running.get(session_id) {
+            r.handle.command(Command::SetMode(mode))?;
+        }
+        Ok(())
+    }
+
+    /// Stops the session's process and waits for it to exit. Does nothing if it isn't
+    /// running.
+    pub fn stop(&self, session_id: &str) -> AppResult<()> {
+        let removed = lock(&self.running)?.remove(session_id);
+        if let Some(Running { handle, .. }) = removed {
+            let _ = handle.command(Command::Stop);
+            handle.join();
+        }
+        Ok(())
+    }
+
+    /// Stops every running process; used when the app exits.
+    pub fn stop_all(&self) {
+        let handles: Vec<SessionHandle> = match self.running.lock() {
+            Ok(mut r) => r.drain().map(|(_, r)| r.handle).collect(),
+            Err(_) => return,
+        };
+        for h in &handles {
+            let _ = h.command(Command::Stop);
+        }
+        for h in handles {
+            h.join();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_running(&self, session_id: &str) -> bool {
+        lock(&self.running)
+            .map(|r| r.contains_key(session_id))
+            .unwrap_or(false)
+    }
+
+    fn command(&self, session_id: &str, cmd: Command) -> AppResult<()> {
+        let running = lock(&self.running)?;
+        let r = running
+            .get(session_id)
+            .ok_or_else(|| AppError::Invalid("the session isn't running".into()))?;
+        r.handle.command(cmd)
+    }
+
+    /// Launches the process, runs the handshake and starts its controller.
+    fn start(&self, session_id: &str, plan: bool, generation: u64) -> AppResult<SessionHandle> {
+        let session = lock(&self.store)?.get_session(session_id)?;
+        let start_mode = if plan {
+            "plan".to_string()
+        } else {
+            session.working_mode.clone()
+        };
+        let launched = (self.launcher)(&Launch {
+            worktree: PathBuf::from(&session.worktree_path),
+            claude_session_id: session.claude_session_id.clone(),
+            permission_mode: start_mode.clone(),
+            resume: session.conversation_started,
+        })
+        .and_then(|mut conn| conn.initialize(HANDSHAKE_TIMEOUT).map(|info| (conn, info)));
+        let (conn, mut info) = match launched {
+            Ok(ok) => ok,
+            Err(e) => {
+                let msg = format!("could not start the agent: {e}");
+                lock(&self.store)?.set_session_state(
+                    session_id,
+                    controller::status::ERROR,
+                    None,
+                )?;
+                self.send_event("session-status", session_id, json!({ "status": "ERROR" }));
+                self.send_event("session-problem", session_id, json!({ "message": msg }));
+                return Err(AppError::Invalid(msg));
+            }
+        };
+        // The handshake response names the signed-in account; the UI doesn't need it.
+        if let Some(obj) = info.as_object_mut() {
+            obj.remove("account");
+        }
+        self.send_event("session-info", session_id, json!({ "info": info }));
+
+        let worktree = session.worktree_path.clone();
+        let base = session.base_branch.clone();
+        Ok(SessionHandle::start(
+            conn,
+            SessionConfig {
+                claude_session_id: session.claude_session_id,
+                working_mode: session.working_mode,
+                start_mode,
+            },
+            self.update_handler(session_id, session.conversation_started, generation),
+            move || git::has_changes(Path::new(&worktree), &base).unwrap_or(false),
+        ))
+    }
+
+    /// Saves each controller update to the store and passes it on to the frontend.
+    fn update_handler(
+        &self,
+        session_id: &str,
+        conversation_started: bool,
+        generation: u64,
+    ) -> impl FnMut(Update) + Send + 'static {
+        let id = session_id.to_string();
+        let store = self.store.clone();
+        let running = self.running.clone();
+        let emit = self.emit.clone();
+        let mut status: &'static str = controller::status::IDLE;
+        let mut started = conversation_started;
+        move |update| {
+            let send = |name, mut payload: Value| {
+                payload["sessionId"] = id.clone().into();
+                emit(AppEvent { name, payload });
+            };
+            let saved = match update {
+                Update::Status(s) => {
+                    status = s;
+                    send("session-status", json!({ "status": s }));
+                    with_store(&store, |st| st.set_session_state(&id, s, None))
+                }
+                Update::Mode(mode) => {
+                    let r = with_store(&store, |st| st.set_session_state(&id, status, Some(&mode)));
+                    send("session-mode", json!({ "mode": mode }));
+                    r
+                }
+                Update::Cli(event) => {
+                    // `system/init` means the CLI has created the conversation.
+                    let r = if !started && matches!(event, Event::SystemInit(_)) {
+                        started = true;
+                        with_store(&store, |st| st.mark_conversation_started(&id))
+                    } else {
+                        Ok(())
+                    };
+                    send("session-stream", json!({ "event": event }));
+                    r
+                }
+                Update::PermissionPending(request) => {
+                    send(
+                        "session-permission",
+                        json!({ "state": "pending", "request": request }),
+                    );
+                    Ok(())
+                }
+                Update::PermissionResolved { request_id } => {
+                    send(
+                        "session-permission",
+                        json!({ "state": "resolved", "requestId": request_id }),
+                    );
+                    Ok(())
+                }
+                Update::TurnEnded { result, cost_usd } => {
+                    send(
+                        "session-turn",
+                        json!({ "result": result, "costUsd": cost_usd }),
+                    );
+                    with_store(&store, |st| st.add_session_cost(&id, cost_usd))
+                }
+                Update::Problem(message) => {
+                    eprintln!("[session {id}] {message}");
+                    send("session-problem", json!({ "message": message }));
+                    Ok(())
+                }
+                Update::Exited { error } => {
+                    if let Ok(mut r) = running.lock() {
+                        if r.get(&id).is_some_and(|r| r.generation == generation) {
+                            r.remove(&id);
+                        }
+                    }
+                    send("session-exited", json!({ "error": error }));
+                    Ok(())
+                }
+            };
+            if let Err(e) = saved {
+                eprintln!("[session {id}] could not save session state: {e}");
+                send(
+                    "session-problem",
+                    json!({ "message": format!("could not save session state: {e}") }),
+                );
+            }
+        }
+    }
+
+    fn send_event(&self, name: &'static str, session_id: &str, mut payload: Value) {
+        payload["sessionId"] = session_id.into();
+        (self.emit)(AppEvent { name, payload });
+    }
+}
+
+fn with_store(store: &Mutex<Store>, f: impl FnOnce(&Store) -> AppResult<()>) -> AppResult<()> {
+    f(&*lock(store)?)
+}
+
+fn lock<T>(m: &Mutex<T>) -> AppResult<MutexGuard<'_, T>> {
+    m.lock()
+        .map_err(|_| AppError::Invalid("internal lock poisoned".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::status;
+    use crate::git::test_support::temp_repo;
+    use crate::process::test_support::FakeCli;
+    use crate::store::NewSession;
+    use std::sync::mpsc::{self, Receiver};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    struct Harness {
+        manager: SessionManager,
+        store: Arc<Mutex<Store>>,
+        events: Receiver<AppEvent>,
+        launches: Arc<Mutex<Vec<Launch>>>,
+        fakes: Arc<Mutex<Vec<FakeCli>>>,
+        session_id: String,
+        _repo: tempfile::TempDir,
+    }
+
+    /// A manager whose launches replay `fixtures` in order, over a session whose
+    /// worktree is a throwaway repository.
+    fn harness(fixtures: &[&'static str]) -> Harness {
+        let repo = temp_repo("main");
+        let store = Store::open_in_memory().unwrap();
+        let r = store.insert_repository("C:\\repo", "repo", "main").unwrap();
+        let session = store
+            .insert_session(&NewSession {
+                repo_id: &r.id,
+                title: "t",
+                branch_name: "main",
+                base_branch: "main",
+                worktree_path: &repo.path().to_string_lossy(),
+                status: "IDLE",
+                working_mode: "default",
+                copied_files: &[],
+            })
+            .unwrap();
+        let store = Arc::new(Mutex::new(store));
+
+        let launches = Arc::new(Mutex::new(Vec::new()));
+        let fakes = Arc::new(Mutex::new(Vec::new()));
+        let queue = Arc::new(Mutex::new(fixtures.to_vec()));
+        let (l, f) = (launches.clone(), fakes.clone());
+        let launcher: Launcher = Box::new(move |launch: &Launch| {
+            l.lock().unwrap().push(launch.clone());
+            let mut q = queue.lock().unwrap();
+            if q.is_empty() {
+                return Err(AppError::Invalid("no fixture left".into()));
+            }
+            let (fake, conn) = FakeCli::replay(q.remove(0));
+            f.lock().unwrap().push(fake);
+            Ok(conn)
+        });
+        let (tx, events) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let emit: Emitter = Arc::new(move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        });
+        Harness {
+            manager: SessionManager::new(store.clone(), launcher, emit),
+            store,
+            events,
+            launches,
+            fakes,
+            session_id: session.id,
+            _repo: repo,
+        }
+    }
+
+    impl Harness {
+        fn until(&self, what: &str, pred: impl Fn(&AppEvent) -> bool) -> Vec<AppEvent> {
+            let mut seen = Vec::new();
+            loop {
+                match self.events.recv_timeout(WAIT) {
+                    Ok(e) => {
+                        let done = pred(&e);
+                        seen.push(e);
+                        if done {
+                            return seen;
+                        }
+                    }
+                    Err(_) => panic!(
+                        "timed out waiting for {what}; saw {:#?}",
+                        seen.iter()
+                            .map(|e| (e.name, &e.payload))
+                            .collect::<Vec<_>>()
+                    ),
+                }
+            }
+        }
+
+        fn until_named(&self, name: &str) -> AppEvent {
+            self.until(name, |e| e.name == name).pop().unwrap()
+        }
+
+        fn session(&self) -> crate::store::Session {
+            self.store
+                .lock()
+                .unwrap()
+                .get_session(&self.session_id)
+                .unwrap()
+        }
+    }
+
+    #[test]
+    fn first_message_starts_a_new_conversation_and_records_the_turn() {
+        let h = harness(&["basic"]);
+        h.manager
+            .send_message(
+                &h.session_id,
+                "Reply with exactly the word: pineapple",
+                false,
+            )
+            .unwrap();
+        let info = h.until_named("session-info");
+        assert!(info.payload["info"]["commands"].is_array());
+        assert!(info.payload["info"].get("account").is_none());
+
+        let seen = h.until("turn", |e| e.name == "session-turn");
+        assert!(
+            seen.iter()
+                .any(|e| e.name == "session-stream" && e.payload["event"]["type"] == "stream")
+        );
+        let turn = seen.last().unwrap();
+        assert_eq!(turn.payload["sessionId"], h.session_id.as_str());
+        assert_eq!(turn.payload["result"]["result"], "pineapple");
+        h.until("idle", |e| {
+            e.name == "session-status" && e.payload["status"] == "IDLE"
+        });
+
+        let s = h.session();
+        assert_eq!(s.status, status::IDLE);
+        assert!(s.cost_usd > 0.0);
+        assert!(s.conversation_started);
+        assert_eq!(
+            h.launches.lock().unwrap()[0],
+            Launch {
+                worktree: PathBuf::from(&s.worktree_path),
+                claude_session_id: s.claude_session_id.clone(),
+                permission_mode: "default".into(),
+                resume: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_stopped_session_resumes_on_the_next_message() {
+        let h = harness(&["basic", "resume"]);
+        h.manager
+            .send_message(&h.session_id, "first", false)
+            .unwrap();
+        h.until_named("session-turn");
+        h.manager.stop(&h.session_id).unwrap();
+        assert!(!h.manager.is_running(&h.session_id));
+        h.until_named("session-exited");
+
+        h.manager
+            .send_message(&h.session_id, "second", false)
+            .unwrap();
+        h.until_named("session-turn");
+        let launches = h.launches.lock().unwrap();
+        assert!(!launches[0].resume);
+        assert!(launches[1].resume);
+        assert_eq!(launches[0].claude_session_id, launches[1].claude_session_id);
+    }
+
+    #[test]
+    fn plan_mode_and_permissions_round_trip() {
+        let h = harness(&["plan"]);
+        h.manager.set_working_mode(&h.session_id, "auto").unwrap();
+        h.manager
+            .send_message(&h.session_id, "plan it", true)
+            .unwrap();
+        assert_eq!(h.launches.lock().unwrap()[0].permission_mode, "plan");
+
+        let pending = h.until("permission", |e| {
+            e.name == "session-permission" && e.payload["state"] == "pending"
+        });
+        let request = &pending.last().unwrap().payload["request"];
+        assert_eq!(request["toolName"], "ExitPlanMode");
+        let request_id = request["requestId"].as_str().unwrap().to_string();
+        assert_eq!(h.session().status, status::AWAITING_USER);
+
+        h.manager
+            .respond_permission(&h.session_id, &request_id, Decision::AllowOnce)
+            .unwrap();
+        h.until("resolved", |e| {
+            e.name == "session-permission" && e.payload["requestId"] == request_id.as_str()
+        });
+        h.until_named("session-turn");
+        let sent = h.fakes.lock().unwrap()[0].sent_json();
+        assert!(
+            sent.iter()
+                .any(|v| v["request"]["subtype"] == "set_permission_mode"
+                    && v["request"]["mode"] == "auto")
+        );
+    }
+
+    #[test]
+    fn a_crash_marks_the_session_as_an_error_and_the_next_message_resumes() {
+        let h = harness(&["basic", "resume"]);
+        h.manager
+            .send_message(&h.session_id, "first", false)
+            .unwrap();
+        h.until_named("session-turn");
+        h.fakes.lock().unwrap()[0].crash();
+        let exited = h.until_named("session-exited");
+        assert!(exited.payload["error"].is_string());
+        h.until("error status", |e| {
+            e.name == "session-status" && e.payload["status"] == "ERROR"
+        });
+        assert_eq!(h.session().status, status::ERROR);
+        assert!(!h.manager.is_running(&h.session_id));
+
+        h.manager
+            .send_message(&h.session_id, "again", false)
+            .unwrap();
+        h.until_named("session-turn");
+        assert!(h.launches.lock().unwrap()[1].resume);
+    }
+
+    #[test]
+    fn a_failed_launch_is_an_error_not_a_silent_stall() {
+        let h = harness(&[]);
+        let err = h
+            .manager
+            .send_message(&h.session_id, "hi", false)
+            .unwrap_err();
+        assert!(err.to_string().contains("could not start the agent"));
+        h.until_named("session-problem");
+        assert_eq!(h.session().status, status::ERROR);
+        assert!(!h.manager.is_running(&h.session_id));
+    }
+
+    #[test]
+    fn commands_need_a_running_session() {
+        let h = harness(&[]);
+        assert!(h.manager.interrupt(&h.session_id).is_err());
+        assert!(
+            h.manager
+                .respond_permission(&h.session_id, "r", Decision::AllowOnce)
+                .is_err()
+        );
+        // Stopping something that isn't running is fine.
+        h.manager.stop(&h.session_id).unwrap();
+    }
+
+    #[test]
+    fn working_mode_is_validated_and_saved_without_a_process() {
+        let h = harness(&[]);
+        h.manager
+            .set_working_mode(&h.session_id, "acceptEdits")
+            .unwrap();
+        assert_eq!(h.session().working_mode, "acceptEdits");
+        assert!(h.manager.set_working_mode(&h.session_id, "plan").is_err());
+        assert!(h.manager.set_working_mode(&h.session_id, "manual").is_err());
+    }
+
+    #[test]
+    fn stop_all_ends_every_process() {
+        let h = harness(&["basic"]);
+        h.manager.send_message(&h.session_id, "hi", false).unwrap();
+        h.until_named("session-turn");
+        h.manager.stop_all();
+        assert!(!h.manager.is_running(&h.session_id));
+        h.until_named("session-exited");
+    }
+}

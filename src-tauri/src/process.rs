@@ -20,6 +20,7 @@ use crate::protocol::{self, ControlResponse, Event, ParsedLine};
 /// How many stderr lines to keep for error messages.
 const STDERR_LINES: usize = 50;
 
+#[cfg(test)]
 pub enum Recv {
     Line(ParsedLine),
     Timeout,
@@ -103,6 +104,7 @@ impl Connection {
         format!("as-{}", self.next_request)
     }
 
+    #[cfg(test)]
     pub fn recv_timeout(&mut self, timeout: Duration) -> Recv {
         if let Some(line) = self.pending.pop_front() {
             return Recv::Line(line);
@@ -582,5 +584,49 @@ mod tests {
             conn.recv_timeout(Duration::from_secs(10)),
             Recv::Closed
         ));
+    }
+
+    /// Which mode names the real CLI accepts in `set_permission_mode`. Makes no model
+    /// call, so it costs nothing, but it needs the CLI: `cargo test real_cli -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_cli_set_permission_mode_names() {
+        use crate::launch;
+        let repo = crate::git::test_support::temp_repo("main");
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let spec = launch::LaunchSpec {
+            claude_session_id: &session_id,
+            permission_mode: "acceptEdits",
+            resume: false,
+        };
+        let program = launch::find_claude_from_env().unwrap();
+        let cmd = launch::command(&program, &spec, repo.path()).unwrap();
+        let mut conn = Connection::spawn(cmd).unwrap();
+        conn.initialize(Duration::from_secs(60)).unwrap();
+
+        let mut results = Vec::new();
+        for mode in [
+            "default",
+            "manual",
+            "auto",
+            "acceptEdits",
+            "plan",
+            "nonsense",
+        ] {
+            let id = conn.next_request_id();
+            let r = conn.request(
+                &protocol::set_permission_mode(&id, mode),
+                &id,
+                Duration::from_secs(30),
+            );
+            println!("set_permission_mode {mode:?} -> {r:?}");
+            results.push((mode, r.is_ok()));
+        }
+        conn.shutdown(Duration::from_secs(10));
+        // The app sends the CLI's reported names (`default` for manual mode).
+        let accepted = |m: &str| results.iter().any(|(n, ok)| *n == m && *ok);
+        assert!(accepted("default"), "{results:?}");
+        assert!(accepted("auto") && accepted("acceptEdits") && accepted("plan"));
+        assert!(!accepted("nonsense"), "{results:?}");
     }
 }

@@ -7,8 +7,8 @@
 //! text for debugging. Unknown fields are ignored. Shapes come from the recorded
 //! sessions in `tests/fixtures/cli/` (see `scripts/record-cli-fixtures.mjs`), not docs.
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// One line of CLI output, parsed, with the original text.
@@ -18,7 +18,12 @@ pub struct ParsedLine {
     pub event: Event,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Event {
     /// `system/init`, sent at the start of every turn.
     SystemInit(SystemInit),
@@ -51,7 +56,8 @@ pub enum Event {
     Malformed { error: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct SystemInit {
     pub session_id: String,
     #[serde(default)]
@@ -66,7 +72,12 @@ pub struct SystemInit {
     pub tools: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum StreamEvent {
     MessageStart {
         message_id: Option<String>,
@@ -105,13 +116,19 @@ pub enum StreamEvent {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Message {
     pub parent_tool_use_id: Option<String>,
     pub content: Vec<ContentBlock>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ContentBlock {
     Text {
         text: String,
@@ -135,9 +152,10 @@ pub enum ContentBlock {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct PermissionRequest {
-    #[serde(skip)]
+    #[serde(skip_deserializing)]
     pub request_id: String,
     pub tool_name: String,
     #[serde(default)]
@@ -154,14 +172,16 @@ pub struct PermissionRequest {
     pub tool_use_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ControlResponse {
     pub request_id: String,
     /// `Ok(response body)` or `Err(error message)`.
     pub outcome: Result<Value, String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct TurnResult {
     /// `success`, `error_during_execution`, or others.
     pub subtype: String,
@@ -182,7 +202,8 @@ pub struct TurnResult {
     pub session_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct PermissionDenial {
     pub tool_name: String,
     #[serde(default)]

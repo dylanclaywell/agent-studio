@@ -304,8 +304,8 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Command | `add_repository` | `{ path }` | Register a repo. |
 | Command | `preview_worktree` | `{ repoId, branchName }` | Returns the copy list and the session preview. |
 | Command | `create_session` | `{ repoId, branchName, baseBranch, prompt, planMode }` | Provision the worktree, start the agent. |
-| Command | `send_message` | `{ sessionId, text }` | Chat message (queued if the agent is mid-turn). |
-| Command | `respond_permission` | `{ itemId, decision, scope?, message? }` | Answer an approval card. Plan approval is one of these (the `ExitPlanMode` request). |
+| Command | `send_message` | `{ sessionId, text, plan? }` | Chat message (queued if the agent is mid-turn). Starts the process if it isn't running (`--resume` once the conversation exists); `plan` starts it in plan mode. |
+| Command | `respond_permission` | `{ sessionId, requestId, decision, message? }` | Answer an approval card: `decision` is `allowOnce`, `allowForSession` or `deny`. Plan approval is one of these (the `ExitPlanMode` request). Moves to attention item ids in Phase 2.3. |
 | Command | `set_permission_mode` | `{ sessionId, mode }` | Change the session's permission mode (`set_permission_mode` control request). |
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
@@ -313,9 +313,14 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Command | `interrupt_session` / `stop_session` | `{ sessionId }` | Interrupt the turn / stop the process. |
 | Command | `open_in_terminal` / `release_terminal` | `{ sessionId }` | Terminal handoff and return. |
 | Command | `merge_session` / `discard_session` | `{ sessionId }` | §5.7. |
-| Event | `session-stream` | `{ sessionId, event }` | Normalized chat stream events (text delta, tool use, result). |
+| Event | `session-stream` | `{ sessionId, event }` | Parsed CLI events for the chat: stream deltas, complete messages, `system/init`, and unknown kinds. |
+| Event | `session-turn` | `{ sessionId, result, costUsd }` | A turn ended; `costUsd` is that turn's cost. |
 | Event | `session-status` | `{ sessionId, status }` | Status changes. |
-| Event | `session-info` | `{ sessionId, info }` | Parsed init event. |
+| Event | `session-mode` | `{ sessionId, mode }` | The CLI reported a new permission mode. |
+| Event | `session-permission` | `{ sessionId, state, request \| requestId }` | A permission request is `pending` (with the request) or `resolved`. Becomes `attention-changed` in Phase 2.3. |
+| Event | `session-problem` | `{ sessionId, message }` | Something failed but the session goes on (e.g. a refused control request). |
+| Event | `session-exited` | `{ sessionId, error }` | The process ended; `error` is set if it wasn't asked to stop. |
+| Event | `session-info` | `{ sessionId, info }` | The `initialize` handshake response (commands, skills, models), without the account. |
 | Event | `attention-changed` | `{ item }` | Item created or resolved. |
 | Event | `diff-changed` | `{ sessionId }` | Worktree changed; frontend refreshes the diff and re-anchors comments. |
 
@@ -340,9 +345,10 @@ Re-checked against CLI 2.1.334 while recording fixtures (`scripts/record-cli-fix
 9. **Interrupt:** the `control_response` carries `still_queued: []`. The interrupted turn's `result` has no `result` text; it has an `errors` array instead.
 10. **Plan mode:** `ExitPlanMode` is a deferred tool (the agent loads it with `ToolSearch` first), and the agent writes its plan to `~/.claude/plans/`, outside the worktree. Sending `set_permission_mode` right after allowing `ExitPlanMode` works.
 11. **`total_cost_usd` is a running total for the CLI process**, not the turn's cost, and starts again from zero when the process restarts (including `--resume`). Per-session cost tracking adds up the differences between results and handles restarts.
-12. **The `initialize` response includes the user's account** (email, organization). Don't put it in logs or anything shared; the recording script redacts it.
+12. **`set_permission_mode` takes the reported names** (`default`, `auto`, `acceptEdits`, `plan`, ...); `manual` is accepted as an alias and reported back as `default`. Unknown names get an error response listing the valid modes. Needs no model call, so `real_cli_set_permission_mode_names` re-checks it for free.
+13. **The `initialize` response includes the user's account** (email, organization). Don't put it in logs or anything shared; the recording script redacts it.
 
-Still unverified: whether `auto`'s classifier ever escalates to the host, agent questions (`AskUserQuestion`) in headless mode, and rewriting a suggestion's `destination` to `session` (see §5.4).
+Still unverified: whether `auto`'s classifier ever escalates to the host, agent questions (`AskUserQuestion`) in headless mode, rewriting a suggestion's `destination` to `session` (see §5.4), and whether the CLI accepts the app's error response to a control request it doesn't support.
 
 ### Phase 1: Foundation
 1. Scaffold Tauri 2 + Vue 3 + Tailwind; SQLite store.

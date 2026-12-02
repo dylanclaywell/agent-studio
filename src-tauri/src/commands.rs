@@ -2,16 +2,18 @@
 //! without a running app.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::State;
 
+use crate::controller::Decision;
 use crate::error::{AppError, AppResult};
+use crate::sessions::SessionManager;
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
 use crate::{git, modes};
 
-pub type StoreState = Mutex<Store>;
+pub type StoreState = Arc<Mutex<Store>>;
 
 /// Registers the repository containing `path`. Any path inside the repository works;
 /// the repository's top-level directory is what gets stored.
@@ -161,12 +163,73 @@ pub fn default_working_mode(
 #[tauri::command]
 pub fn remove_session(
     store: State<'_, StoreState>,
+    sessions: State<'_, SessionManager>,
     session_id: String,
     force: bool,
     delete_branch: bool,
 ) -> AppResult<()> {
+    // The process has to end before its worktree can be deleted.
+    sessions.stop(&session_id)?;
     let store = lock(&store)?;
     remove_session_impl(&store, &session_id, force, delete_branch)
+}
+
+/// Sends a chat message, starting the agent if it isn't running. `plan` starts a new
+/// process in plan mode. Runs off the main thread: starting can take a few seconds.
+#[tauri::command(async)]
+pub fn send_message(
+    sessions: State<'_, SessionManager>,
+    session_id: String,
+    text: String,
+    plan: Option<bool>,
+) -> AppResult<()> {
+    sessions.send_message(&session_id, &text, plan.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn interrupt_session(sessions: State<'_, SessionManager>, session_id: String) -> AppResult<()> {
+    sessions.interrupt(&session_id)
+}
+
+/// Stops the agent's process. Waits up to a few seconds for it to exit.
+#[tauri::command(async)]
+pub fn stop_session(sessions: State<'_, SessionManager>, session_id: String) -> AppResult<()> {
+    sessions.stop(&session_id)
+}
+
+/// `decision` is `allowOnce`, `allowForSession` or `deny` (with an optional message).
+#[tauri::command]
+pub fn respond_permission(
+    sessions: State<'_, SessionManager>,
+    session_id: String,
+    request_id: String,
+    decision: String,
+    message: Option<String>,
+) -> AppResult<()> {
+    let decision = parse_decision(&decision, message)?;
+    sessions.respond_permission(&session_id, &request_id, decision)
+}
+
+#[tauri::command]
+pub fn set_permission_mode(
+    sessions: State<'_, SessionManager>,
+    session_id: String,
+    mode: String,
+) -> AppResult<()> {
+    sessions.set_working_mode(&session_id, &mode)
+}
+
+fn parse_decision(decision: &str, message: Option<String>) -> AppResult<Decision> {
+    match decision {
+        "allowOnce" => Ok(Decision::AllowOnce),
+        "allowForSession" => Ok(Decision::AllowForSession),
+        "deny" => Ok(Decision::Deny(
+            message
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| "The user denied this action.".into()),
+        )),
+        other => Err(AppError::Invalid(format!("unknown decision \"{other}\""))),
+    }
 }
 
 fn lock<'a>(store: &'a State<'_, StoreState>) -> AppResult<std::sync::MutexGuard<'a, Store>> {
@@ -179,6 +242,26 @@ fn lock<'a>(store: &'a State<'_, StoreState>) -> AppResult<std::sync::MutexGuard
 mod tests {
     use super::*;
     use crate::git::test_support::temp_repo;
+
+    #[test]
+    fn decisions_parse_and_deny_has_a_default_message() {
+        assert_eq!(
+            parse_decision("allowOnce", None).unwrap(),
+            Decision::AllowOnce
+        );
+        assert_eq!(
+            parse_decision("allowForSession", None).unwrap(),
+            Decision::AllowForSession
+        );
+        assert_eq!(
+            parse_decision("deny", Some("no".into())).unwrap(),
+            Decision::Deny("no".into())
+        );
+        assert!(
+            matches!(parse_decision("deny", Some(" ".into())).unwrap(), Decision::Deny(m) if !m.trim().is_empty())
+        );
+        assert!(parse_decision("maybe", None).is_err());
+    }
 
     #[test]
     fn add_repository_stores_the_toplevel_name_and_base() {

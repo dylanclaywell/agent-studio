@@ -59,7 +59,6 @@ pub fn detect_default_base(repo: &Path) -> AppResult<String> {
 
 /// Whether a worktree has anything to review against `base`: uncommitted changes
 /// (including untracked files that aren't ignored) or commits not on `base`.
-#[allow(dead_code)] // used by the session manager (next commit)
 pub fn has_changes(worktree: &Path, base: &str) -> AppResult<bool> {
     if !run(worktree, &["status", "--porcelain"])?.is_empty() {
         return Ok(true);

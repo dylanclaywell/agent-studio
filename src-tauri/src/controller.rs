@@ -183,7 +183,7 @@ impl Actor {
     fn handle(&mut self, input: Input) -> bool {
         match input {
             Input::Cmd(cmd) => self.command(cmd),
-            Input::Line(line) => self.line(line.event),
+            Input::Line(line) => self.line(line),
             Input::Closed => {
                 self.closed();
                 return false;
@@ -267,7 +267,13 @@ impl Actor {
         self.refresh_status();
     }
 
-    fn line(&mut self, event: Event) {
+    fn line(&mut self, line: ParsedLine) {
+        if let Event::Unknown { .. } | Event::Malformed { .. } = &line.event {
+            // Skipped, but kept in the log: it may be a new CLI event worth handling.
+            let raw: String = line.raw.chars().take(500).collect();
+            eprintln!("[cli] unhandled line ({:?}): {raw}", line.event);
+        }
+        let event = line.event;
         match event {
             Event::PermissionRequest(req) => {
                 self.pending.push(req.clone());

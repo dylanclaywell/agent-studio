@@ -233,7 +233,6 @@ impl Store {
     }
 
     /// Records the status and (if given) the CLI's current mode, and bumps `updated_at`.
-    #[allow(dead_code)] // used by the session manager (next commit)
     pub fn set_session_state(
         &self,
         id: &str,
@@ -247,12 +246,14 @@ impl Store {
         )
     }
 
-    #[allow(dead_code)]
     pub fn add_session_cost(&self, id: &str, cost_usd: f64) -> AppResult<()> {
         self.update_session(id, "cost_usd = cost_usd + ?2", params![id, cost_usd])
     }
 
-    #[allow(dead_code)]
+    pub fn set_working_mode(&self, id: &str, mode: &str) -> AppResult<()> {
+        self.update_session(id, "working_mode = ?2", params![id, mode])
+    }
+
     pub fn mark_conversation_started(&self, id: &str) -> AppResult<()> {
         self.update_session(id, "conversation_started = 1", params![id])
     }
@@ -271,7 +272,6 @@ impl Store {
         Ok(ids.collect::<Result<_, _>>()?)
     }
 
-    #[allow(dead_code)]
     fn update_session(
         &self,
         id: &str,
