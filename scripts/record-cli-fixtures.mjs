@@ -2,11 +2,14 @@
 // controller. Run when the CLI version changes, then diff the fixtures.
 //
 //   node scripts/record-cli-fixtures.mjs [path-to-claude]
+//   node scripts/record-cli-fixtures.mjs --rescrub   (re-scrub existing files only)
 //
 // Spends a small amount of money (uses haiku, capped by --max-budget-usd). Every
 // session runs in a throwaway git repository in the temp directory. User settings
 // are not loaded (--setting-sources project,local), so personal hooks and plugins
-// stay out of the fixtures. Paths, user name and email addresses are scrubbed.
+// stay out of the fixtures. Paths, user name and email addresses are scrubbed. Tool
+// input streams in small pieces that can split a path, so each tool call's pieces are
+// joined before scrubbing: the first piece carries the whole input, the rest are empty.
 //
 // Output, per scenario in src-tauri/tests/fixtures/cli/:
 //   <name>.stdout.jsonl  every line the CLI printed, in order
@@ -20,9 +23,15 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 
-const CLAUDE = process.argv[2] ?? path.join(os.homedir(), ".local", "bin", "claude.exe");
+const args = process.argv.slice(2);
+const CLAUDE = args.find((a) => !a.startsWith("--")) ?? path.join(os.homedir(), ".local", "bin", "claude.exe");
 const OUT_DIR = path.resolve(import.meta.dirname, "..", "src-tauri", "tests", "fixtures", "cli");
 const TURN_TIMEOUT_MS = 180_000;
+
+if (args.includes("--rescrub")) {
+  rescrub();
+  process.exit(0);
+}
 
 const version = execFileSync(CLAUDE, ["--version"], { encoding: "utf8" }).trim();
 const repo = makeTempRepo();
@@ -64,10 +73,20 @@ function makeScrubber(pairs) {
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const [raw, label] of pairs) {
     // Longest first, so <REPO> wins over <TMP> and <TMP> over <HOME>.
-    for (const variant of new Set([raw, raw.replaceAll("\\", "/"), raw.replaceAll("\\", "\\\\")])) {
-      rules.push([new RegExp(esc(variant), "gi"), label]);
+    // Also the form with the user name already replaced, from an earlier partial scrub.
+    const forms = [raw, raw.replace(new RegExp(esc(os.userInfo().username), "gi"), "<USER>")];
+    for (const form of forms) {
+      // Plain, forward slashes, escaped once (in a JSON string) and twice (JSON inside
+      // a JSON string, as in streamed tool input).
+      const once = form.replaceAll("\\", "\\\\");
+      const twice = once.replaceAll("\\", "\\\\");
+      for (const variant of new Set([form, form.replaceAll("\\", "/"), once, twice])) {
+        rules.push([new RegExp(esc(variant), "gi"), label]);
+      }
     }
   }
+  // Fixture repos from earlier recordings, whose exact paths are no longer known.
+  rules.push([/<TMP>(?:\\+|\/)as-fixture-[A-Za-z0-9]+/g, "<REPO>"]);
   // Emails before the user name, or "<USER>@domain" would no longer look like an email.
   rules.push([/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<EMAIL>"]);
   rules.push([new RegExp(esc(os.userInfo().username), "gi"), "<USER>"]);
@@ -79,6 +98,55 @@ function makeScrubber(pairs) {
       return text(line);
     }
   };
+}
+
+/**
+ * Joins each streamed tool input (its input_json_delta pieces) into the first piece and
+ * empties the rest, so scrubbing sees whole paths. Line count and order are unchanged.
+ */
+function joinInputDeltas(lines) {
+  const events = lines.map((l) => {
+    try {
+      return JSON.parse(l);
+    } catch {
+      return null;
+    }
+  });
+  const open = new Map(); // block index -> line positions of its pieces
+  const flush = (positions) => {
+    const full = positions.map((p) => events[p].event.delta.partial_json).join("");
+    positions.forEach((p, i) => (events[p].event.delta.partial_json = i === 0 ? full : ""));
+  };
+  events.forEach((ev, pos) => {
+    const e = ev?.type === "stream_event" ? ev.event : null;
+    if (e?.type === "content_block_delta" && e.delta?.type === "input_json_delta") {
+      if (!open.has(e.index)) open.set(e.index, []);
+      open.get(e.index).push(pos);
+    } else if (e?.type === "content_block_stop" && open.has(e.index)) {
+      flush(open.get(e.index));
+      open.delete(e.index);
+    } else if (e?.type === "message_start") {
+      open.forEach(flush);
+      open.clear();
+    }
+  });
+  open.forEach(flush);
+  return events.map((ev, i) => (ev ? JSON.stringify(ev) : lines[i]));
+}
+
+/** Re-applies scrubbing to the existing fixture files, without recording. */
+function rescrub() {
+  const scrub = makeScrubber([
+    [os.tmpdir(), "<TMP>"],
+    [os.homedir(), "<HOME>"],
+  ]);
+  for (const name of fs.readdirSync(OUT_DIR).filter((n) => n.endsWith(".jsonl"))) {
+    const file = path.join(OUT_DIR, name);
+    let lines = fs.readFileSync(file, "utf8").split("\n").filter((l) => l !== "");
+    if (name.endsWith(".stdout.jsonl")) lines = joinInputDeltas(lines);
+    fs.writeFileSync(file, lines.map(scrub).join("\n") + "\n");
+    console.log(`rescrubbed ${name}`);
+  }
 }
 
 /** Replaces account details the initialize response carries, keeping the shape. */
@@ -168,7 +236,10 @@ class Session {
     this.proc.stdin.end();
     const code = await Promise.race([this.exited, new Promise((r) => setTimeout(() => r("timeout"), 15_000))]);
     if (code === "timeout") this.proc.kill();
-    fs.writeFileSync(path.join(OUT_DIR, `${this.name}.stdout.jsonl`), this.out.map(scrub).join("\n") + "\n");
+    fs.writeFileSync(
+      path.join(OUT_DIR, `${this.name}.stdout.jsonl`),
+      joinInputDeltas(this.out).map(scrub).join("\n") + "\n",
+    );
     fs.writeFileSync(path.join(OUT_DIR, `${this.name}.stdin.jsonl`), this.in.map(scrub).join("\n") + "\n");
     // total_cost_usd is a running total for the process, so the last result has it all.
     const cost = this.events.filter((e) => e.type === "result").at(-1)?.total_cost_usd ?? 0;

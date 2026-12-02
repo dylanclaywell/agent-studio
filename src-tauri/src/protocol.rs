@@ -707,6 +707,72 @@ mod tests {
         );
     }
 
+    /// The recordings are committed, so they must not carry the identity of whoever
+    /// recorded them: checked against this machine's user name, and for any email
+    /// address but the placeholders. Streamed tool input is joined first, because its
+    /// pieces can split a name in two (which an earlier version of the script missed).
+    #[test]
+    fn fixtures_contain_no_personal_data() {
+        let user = std::env::var("USERNAME")
+            .or_else(|_| std::env::var("USER"))
+            .unwrap_or_default()
+            .to_lowercase();
+        let allowed_emails = ["fixture@example.com"];
+        for name in SCENARIOS {
+            for stream in ["stdout", "stdin"] {
+                let lines = fixture_lines(name, stream);
+                let mut text = lines.join("\n");
+                for line in &lines {
+                    let v: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+                    if let Some(piece) = v["event"]["delta"]["partial_json"].as_str() {
+                        text.push_str(piece);
+                    }
+                }
+                let lower = text.to_lowercase();
+                if user.len() >= 3 {
+                    assert!(
+                        !lower.contains(&user),
+                        "{name}.{stream} contains the user name"
+                    );
+                }
+                for email in emails(&text) {
+                    assert!(
+                        allowed_emails.contains(&email.as_str()),
+                        "{name}.{stream} contains an email address"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Rough email finder: `local@domain.tld` around each `@`.
+    fn emails(text: &str) -> Vec<String> {
+        let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+        let domain = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+        let mut out = Vec::new();
+        for (at, _) in text.match_indices('@') {
+            let before: String = text[..at]
+                .chars()
+                .rev()
+                .take_while(|c| local(*c))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let after: String = text[at + 1..].chars().take_while(|c| domain(*c)).collect();
+            if !before.is_empty() && after.contains('.') {
+                out.push(format!("{before}@{after}"));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn email_finder() {
+        assert_eq!(emails("x a.b@c.org y"), ["a.b@c.org"]);
+        assert!(emails("<EMAIL> and @handle and a@b").is_empty());
+    }
+
     /// What the app sends matches what the recording script sent to the real CLI.
     #[test]
     fn outgoing_messages_match_recorded_input() {
