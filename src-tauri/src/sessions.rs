@@ -605,4 +605,146 @@ mod tests {
         assert!(!h.manager.is_running(&h.session_id));
         h.until_named("session-exited");
     }
+
+    /// What the frontend receives for each recorded session, with the user actions
+    /// that drove it, saved to `src/chat/fixtures/` for the TypeScript tests. This test
+    /// fails if those files are out of date; set AGENT_STUDIO_UPDATE_FIXTURES=1 to
+    /// rewrite them.
+    #[test]
+    fn frontend_fixtures_are_current() {
+        let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "src", "chat", "fixtures"]
+            .iter()
+            .collect();
+        let update = std::env::var_os("AGENT_STUDIO_UPDATE_FIXTURES").is_some();
+        let mut stale = Vec::new();
+        for name in ["basic", "permissions", "interrupt", "plan"] {
+            let recorded = record_frontend_events(name);
+            let text = serde_json::to_string_pretty(&recorded).unwrap()
+                + "
+";
+            let path = dir.join(format!("{name}.json"));
+            if update {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&path, &text).unwrap();
+            } else if std::fs::read_to_string(&path).ok().as_deref().map(|t| {
+                t.replace(
+                    "
+", "
+",
+                )
+            }) != Some(text)
+            {
+                stale.push(name);
+            }
+        }
+        assert!(
+            stale.is_empty(),
+            "frontend fixtures out of date: {stale:?}. Run with AGENT_STUDIO_UPDATE_FIXTURES=1."
+        );
+    }
+
+    /// Drives one recorded session like a user would and returns every event, in order,
+    /// with the user's actions (`user-send`, `user-answer`, `user-interrupt`) between them.
+    fn record_frontend_events(fixture: &'static str) -> Vec<Value> {
+        let h = harness(&[fixture]);
+        let mut log: Vec<Value> = Vec::new();
+        let id = h.session_id.clone();
+        let record = |e: AppEvent| {
+            let mut v = e.payload;
+            v["sessionId"] = "s1".into();
+            if e.name == "session-info" {
+                v["info"] = json!({});
+            }
+            v["name"] = e.name.into();
+            v
+        };
+        let send = |log: &mut Vec<Value>, text: &str, plan: bool| {
+            log.push(json!({ "name": "user-send", "text": text }));
+            h.manager.send_message(&id, text, plan).unwrap();
+        };
+        let answer = |log: &mut Vec<Value>, request_id: &str, decision: Decision, label: &str| {
+            log.push(json!({ "name": "user-answer", "requestId": request_id, "answer": label }));
+            h.manager
+                .respond_permission(&id, request_id, decision)
+                .unwrap();
+        };
+        // Reads events into the log until one matches; returns it.
+        let wait = |log: &mut Vec<Value>, pred: &dyn Fn(&Value) -> bool| -> Value {
+            loop {
+                let e = h.events.recv_timeout(WAIT).expect("event");
+                let v = record(e);
+                log.push(v.clone());
+                if pred(&v) {
+                    return v;
+                }
+            }
+        };
+        let is = |name: &'static str| move |v: &Value| v["name"] == name;
+        let pending = |v: &Value| v["name"] == "session-permission" && v["state"] == "pending";
+        let request_id = |v: &Value| v["request"]["requestId"].as_str().unwrap().to_string();
+
+        match fixture {
+            "basic" => {
+                send(&mut log, "Reply with exactly the word: pineapple", false);
+                wait(&mut log, &is("session-turn"));
+            }
+            "permissions" => {
+                send(&mut log, "Create a.txt containing: a", false);
+                send(&mut log, "Create b.txt containing: b", false);
+                let p = wait(&mut log, &pending);
+                answer(
+                    &mut log,
+                    &request_id(&p),
+                    Decision::AllowForSession,
+                    "allowForSession",
+                );
+                wait(&mut log, &is("session-turn"));
+                wait(&mut log, &is("session-turn"));
+                send(&mut log, "Run git add a.txt", false);
+                let p = wait(&mut log, &pending);
+                let deny = "Not now. Tell me you were denied and stop.";
+                answer(
+                    &mut log,
+                    &request_id(&p),
+                    Decision::Deny(deny.into()),
+                    "deny",
+                );
+                wait(&mut log, &is("session-turn"));
+            }
+            "interrupt" => {
+                send(
+                    &mut log,
+                    "Write a 600-word story about a lighthouse.",
+                    false,
+                );
+                wait(&mut log, &|v: &Value| {
+                    v["event"]["event"]["type"] == "textDelta"
+                });
+                log.push(json!({ "name": "user-interrupt" }));
+                h.manager.interrupt(&id).unwrap();
+                wait(&mut log, &is("session-turn"));
+                send(&mut log, "Reply with exactly the word: still-here", false);
+                wait(&mut log, &is("session-turn"));
+            }
+            "plan" => {
+                h.manager.set_working_mode(&id, "auto").unwrap();
+                send(
+                    &mut log,
+                    "Plan how to create notes.txt, then create it.",
+                    true,
+                );
+                let p = wait(&mut log, &pending);
+                answer(&mut log, &request_id(&p), Decision::AllowOnce, "allowOnce");
+                wait(&mut log, &is("session-turn"));
+            }
+            other => panic!("no script for {other}"),
+        }
+        h.manager.stop(&id).unwrap();
+        wait(&mut log, &is("session-exited"));
+        // Anything emitted after the exit (e.g. the final status).
+        while let Ok(e) = h.events.recv_timeout(Duration::from_millis(200)) {
+            log.push(record(e));
+        }
+        log
+    }
 }

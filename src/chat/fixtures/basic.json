@@ -1,0 +1,195 @@
+[
+  {
+    "name": "user-send",
+    "text": "Reply with exactly the word: pineapple"
+  },
+  {
+    "info": {},
+    "name": "session-info",
+    "sessionId": "s1"
+  },
+  {
+    "name": "session-status",
+    "sessionId": "s1",
+    "status": "IDLE"
+  },
+  {
+    "name": "session-status",
+    "sessionId": "s1",
+    "status": "RUNNING"
+  },
+  {
+    "event": {
+      "claudeCodeVersion": "2.1.334",
+      "cwd": "<REPO>",
+      "model": "claude-haiku-5-5",
+      "permissionMode": "default",
+      "sessionId": "aa31d94d-aef4-47e1-b774-c96b98e4bea9",
+      "tools": [
+        "Task",
+        "AskUserQuestion",
+        "Bash",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "DesignSync",
+        "Edit",
+        "EnterPlanMode",
+        "EnterWorktree",
+        "ExitPlanMode",
+        "ExitWorktree",
+        "Glob",
+        "Grep",
+        "ListAgents",
+        "McpTaskCheck",
+        "Monitor",
+        "NotebookEdit",
+        "PowerShell",
+        "PublishPlugin",
+        "PushNotification",
+        "Read",
+        "RemoteTrigger",
+        "ReportFindings",
+        "ScheduleWakeup",
+        "SendMessage",
+        "ShareOnboardingGuide",
+        "Skill",
+        "TaskStop",
+        "ToolSearch",
+        "WebSearch",
+        "Workflow",
+        "Write"
+      ],
+      "type": "systemInit"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "permissionMode": null,
+      "status": "requesting",
+      "type": "status"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "event": {
+        "messageId": "msg_011ChdFH3WayTv5opzTH2bZ6",
+        "type": "messageStart"
+      },
+      "parentToolUseId": null,
+      "type": "stream"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "event": {
+        "index": 0,
+        "type": "textStart"
+      },
+      "parentToolUseId": null,
+      "type": "stream"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "event": {
+        "index": 0,
+        "text": "pineapple",
+        "type": "textDelta"
+      },
+      "parentToolUseId": null,
+      "type": "stream"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "content": [
+        {
+          "text": "pineapple",
+          "type": "text"
+        }
+      ],
+      "parentToolUseId": null,
+      "type": "assistant"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "event": {
+        "index": 0,
+        "type": "blockStop"
+      },
+      "parentToolUseId": null,
+      "type": "stream"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "event": {
+        "kind": "message_delta",
+        "type": "other"
+      },
+      "parentToolUseId": null,
+      "type": "stream"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "event": {
+        "type": "messageStop"
+      },
+      "parentToolUseId": null,
+      "type": "stream"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "event": {
+      "kind": "rate_limit_event",
+      "type": "unknown"
+    },
+    "name": "session-stream",
+    "sessionId": "s1"
+  },
+  {
+    "costUsd": 0.001904,
+    "name": "session-turn",
+    "result": {
+      "errors": [],
+      "isError": false,
+      "permissionDenials": [],
+      "result": "pineapple",
+      "sessionId": "aa31d94d-aef4-47e1-b774-c96b98e4bea9",
+      "subtype": "success",
+      "totalCostUsd": 0.001904
+    },
+    "sessionId": "s1"
+  },
+  {
+    "name": "session-status",
+    "sessionId": "s1",
+    "status": "IDLE"
+  },
+  {
+    "error": null,
+    "name": "session-exited",
+    "sessionId": "s1"
+  }
+]

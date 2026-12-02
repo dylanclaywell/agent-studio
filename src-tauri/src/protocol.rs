@@ -818,3 +818,81 @@ mod tests {
         );
     }
 }
+
+/// The JSON the frontend receives (src/chat/events.ts mirrors it). Field names and
+/// tags here are a contract with the TypeScript side.
+#[cfg(test)]
+mod frontend_shape {
+    use super::*;
+
+    fn json(line: &str) -> Value {
+        serde_json::to_value(parse_line(line).event).unwrap()
+    }
+
+    #[test]
+    fn stream_and_message_events() {
+        let v = json(
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"hi"}}}"#,
+        );
+        assert_eq!(
+            v,
+            json!({"type":"stream","parentToolUseId":null,"event":{"type":"textDelta","index":1,"text":"hi"}})
+        );
+
+        let v = json(
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"Bash"}}}"#,
+        );
+        assert_eq!(
+            v["event"],
+            json!({"type":"toolUseStart","index":0,"id":"t1","name":"Bash"})
+        );
+
+        let v = json(
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":true}]}}"#,
+        );
+        assert_eq!(
+            v,
+            json!({"type":"user","parentToolUseId":null,"content":[{"type":"toolResult","toolUseId":"t1","content":"ok","isError":true}]})
+        );
+
+        let v = json(
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#,
+        );
+        assert_eq!(
+            v["content"][0],
+            json!({"type":"toolUse","id":"t1","name":"Bash","input":{"command":"ls"}})
+        );
+    }
+
+    #[test]
+    fn permission_result_and_status_events() {
+        let v = json(
+            r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{},"tool_use_id":"t1"}}"#,
+        );
+        assert_eq!(v["type"], "permissionRequest");
+        assert_eq!(v["requestId"], "r1");
+        assert_eq!(v["toolName"], "Bash");
+        assert_eq!(v["toolUseId"], "t1");
+
+        let v = json(
+            r#"{"type":"result","subtype":"success","result":"done","total_cost_usd":0.5,"is_error":false}"#,
+        );
+        assert_eq!(v["type"], "result");
+        assert_eq!(v["totalCostUsd"], 0.5);
+        assert_eq!(v["isError"], false);
+
+        let v = json(
+            r#"{"type":"system","subtype":"status","status":"requesting","permissionMode":"auto"}"#,
+        );
+        assert_eq!(
+            v,
+            json!({"type":"status","status":"requesting","permissionMode":"auto"})
+        );
+
+        let v = json(
+            r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2"}"#,
+        );
+        assert_eq!(v["type"], "systemInit");
+        assert_eq!(v["claudeCodeVersion"], "2");
+    }
+}
