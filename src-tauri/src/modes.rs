@@ -28,7 +28,8 @@ pub fn resolve(requested: Option<&str>, repo_default: Option<&str>) -> AppResult
         .unwrap_or_else(|| "default".to_string()))
 }
 
-fn validate(mode: &str) -> AppResult<String> {
+/// Accepts only the working modes in [`WORKING_MODES`].
+pub fn validate(mode: &str) -> AppResult<String> {
     if WORKING_MODES.contains(&mode) {
         Ok(mode.to_string())
     } else {

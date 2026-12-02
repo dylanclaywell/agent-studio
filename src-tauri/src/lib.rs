@@ -1,8 +1,10 @@
 mod commands;
 mod error;
 mod git;
+// `launch` and `protocol` are not used outside tests until the session controller lands.
+#[allow(dead_code)]
+mod launch;
 mod modes;
-// Not used outside tests until the session controller lands.
 #[allow(dead_code)]
 mod protocol;
 mod store;
