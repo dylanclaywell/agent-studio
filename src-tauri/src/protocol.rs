@@ -405,6 +405,16 @@ pub fn deny(req: &PermissionRequest, message: &str) -> String {
     )
 }
 
+/// Refuses a control request the app doesn't handle, so the CLI isn't left waiting.
+/// Mirrors the error shape the CLI itself uses; the CLI's handling of it is unverified.
+pub fn error_response(request_id: &str, message: &str) -> String {
+    json!({
+        "type": "control_response",
+        "response": { "subtype": "error", "request_id": request_id, "error": message },
+    })
+    .to_string()
+}
+
 fn control_request(request_id: &str, request: Value) -> String {
     json!({ "type": "control_request", "request_id": request_id, "request": request }).to_string()
 }

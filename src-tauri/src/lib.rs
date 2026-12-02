@@ -1,4 +1,7 @@
 mod commands;
+// Not used outside tests until it is wired into the Tauri commands.
+#[allow(dead_code)]
+mod controller;
 mod error;
 mod git;
 // `launch`, `process` and `protocol` are not used outside tests until the session

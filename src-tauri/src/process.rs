@@ -155,6 +155,15 @@ impl Connection {
         result
     }
 
+    /// Hands the incoming lines (any held ones first, then the live channel) to a new
+    /// owner, such as the session controller after the handshake. Afterwards this
+    /// connection only sends and shuts down; its own `recv_timeout` reports `Closed`.
+    pub fn take_incoming(&mut self) -> (Vec<ParsedLine>, Receiver<ParsedLine>) {
+        let (_, closed) = mpsc::channel();
+        let rx = std::mem::replace(&mut self.lines, closed);
+        (self.pending.drain(..).collect(), rx)
+    }
+
     /// The startup handshake. The response lists commands, skills and models, and
     /// arrives within a few seconds, before any user message.
     pub fn initialize(&mut self, timeout: Duration) -> AppResult<Value> {
@@ -249,6 +258,164 @@ pub mod test_support {
             .iter()
             .collect();
         std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    /// A stand-in for the CLI that replays a recorded session in step with what the app
+    /// sends. Each line written releases recorded output up to the next point where the
+    /// real CLI waited on the host: after a `result` or a permission request, or before
+    /// the response to a control request the app hasn't sent yet. Responses to the
+    /// app's control requests get the app's request ids, in the order they were sent.
+    pub struct FakeCli {
+        pub sent: Captured,
+        out: Arc<Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>>,
+    }
+
+    struct Script {
+        lines: std::collections::VecDeque<String>,
+        outstanding: std::collections::VecDeque<String>,
+        /// A user message was sent and its `result` hasn't been released yet. Turn
+        /// output is only released inside a turn.
+        turn_open: bool,
+    }
+
+    struct FakeWriter {
+        sent: Captured,
+        buf: Vec<u8>,
+        script: Arc<Mutex<Script>>,
+        out: Arc<Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>>,
+    }
+
+    struct ChannelReader {
+        rx: std::sync::mpsc::Receiver<Vec<u8>>,
+        buf: std::collections::VecDeque<u8>,
+    }
+
+    impl FakeCli {
+        /// Returns the fake and a connection to it.
+        pub fn replay(fixture_name: &str) -> (FakeCli, super::Connection) {
+            let text = String::from_utf8(fixture(&format!("{fixture_name}.stdout.jsonl"))).unwrap();
+            let script = Script {
+                lines: text
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                outstanding: Default::default(),
+                turn_open: false,
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let out = Arc::new(Mutex::new(Some(tx)));
+            let sent = Captured::default();
+            let writer = FakeWriter {
+                sent: sent.clone(),
+                buf: Vec::new(),
+                script: Arc::new(Mutex::new(script)),
+                out: out.clone(),
+            };
+            let reader = ChannelReader {
+                rx,
+                buf: Default::default(),
+            };
+            let conn = super::Connection::from_streams(Box::new(writer), Box::new(reader));
+            (FakeCli { sent, out }, conn)
+        }
+
+        /// Ends the fake's output, as if the process died.
+        pub fn crash(&self) {
+            self.out.lock().unwrap().take();
+        }
+
+        /// Every line the app sent, parsed.
+        pub fn sent_json(&self) -> Vec<serde_json::Value> {
+            self.sent
+                .lines()
+                .iter()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
+        }
+    }
+
+    impl Script {
+        fn on_input(&mut self, line: &str) -> Vec<String> {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["type"] == "control_request" {
+                self.outstanding
+                    .push_back(v["request_id"].as_str().unwrap().to_string());
+            }
+            if v["type"] == "user" {
+                self.turn_open = true;
+            }
+            let mut released = Vec::new();
+            while let Some(next) = self.lines.front() {
+                let mut ev: serde_json::Value = serde_json::from_str(next).unwrap();
+                if ev["type"] == "control_response" {
+                    let Some(id) = self.outstanding.pop_front() else {
+                        break;
+                    };
+                    ev["response"]["request_id"] = id.into();
+                    self.lines.pop_front();
+                    released.push(ev.to_string());
+                    continue;
+                }
+                if !self.turn_open {
+                    break;
+                }
+                let line = self.lines.pop_front().unwrap();
+                released.push(line);
+                if ev["type"] == "result" {
+                    self.turn_open = false;
+                    break;
+                }
+                if ev["request"]["subtype"] == "can_use_tool" {
+                    break;
+                }
+            }
+            released
+        }
+    }
+
+    impl Write for FakeWriter {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.sent.write(data)?;
+            self.buf.extend_from_slice(data);
+            while let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = self.buf.drain(..=pos).collect();
+                let line = String::from_utf8(line).unwrap();
+                let released = self.script.lock().unwrap().on_input(line.trim());
+                if let Some(tx) = self.out.lock().unwrap().as_ref() {
+                    for l in released {
+                        let _ = tx.send(format!("{l}\n").into_bytes());
+                    }
+                }
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for FakeWriter {
+        /// Closing stdin ends the fake CLI's output, as it does the real one's.
+        fn drop(&mut self) {
+            self.out.lock().unwrap().take();
+        }
+    }
+
+    impl std::io::Read for ChannelReader {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.buf.is_empty() {
+                match self.rx.recv() {
+                    Ok(chunk) => self.buf.extend(chunk),
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = out.len().min(self.buf.len());
+            for (slot, b) in out.iter_mut().zip(self.buf.drain(..n)) {
+                *slot = b;
+            }
+            Ok(n)
+        }
     }
 }
 
