@@ -2,6 +2,9 @@ mod commands;
 mod error;
 mod git;
 mod modes;
+// Not used outside tests until the session controller lands.
+#[allow(dead_code)]
+mod protocol;
 mod store;
 mod worktree;
 

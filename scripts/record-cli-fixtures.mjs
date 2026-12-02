@@ -170,7 +170,8 @@ class Session {
     if (code === "timeout") this.proc.kill();
     fs.writeFileSync(path.join(OUT_DIR, `${this.name}.stdout.jsonl`), this.out.map(scrub).join("\n") + "\n");
     fs.writeFileSync(path.join(OUT_DIR, `${this.name}.stdin.jsonl`), this.in.map(scrub).join("\n") + "\n");
-    const cost = this.events.filter((e) => e.type === "result").reduce((s, e) => s + (e.total_cost_usd ?? 0), 0);
+    // total_cost_usd is a running total for the process, so the last result has it all.
+    const cost = this.events.filter((e) => e.type === "result").at(-1)?.total_cost_usd ?? 0;
     console.log(`[${this.name}] ${this.out.length} lines, exit ${code}, cost $${cost.toFixed(4)}`);
     return { args: this.args.map(scrub), exit: code, cost };
   }

@@ -308,7 +308,10 @@ mod tests {
         let first = remove(p, &plan.worktree_path, "feat/x", false, true);
         holder.kill().unwrap();
         holder.wait().unwrap();
-        assert!(first.is_err(), "removal should fail while the folder is in use");
+        assert!(
+            first.is_err(),
+            "removal should fail while the folder is in use"
+        );
         assert!(plan.worktree_path.exists());
 
         remove(p, &plan.worktree_path, "feat/x", false, true).unwrap();

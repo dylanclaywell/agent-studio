@@ -339,7 +339,8 @@ Re-checked against CLI 2.1.334 while recording fixtures (`scripts/record-cli-fix
 8. **"Allow for this session":** returning the request's `permission_suggestions` as `updatedPermissions` in the allow response applies them. A Write's `setMode acceptEdits` suggestion switched the session (a `system/status` event reports the new `permissionMode`), and the next Write did not prompt.
 9. **Interrupt:** the `control_response` carries `still_queued: []`. The interrupted turn's `result` has no `result` text; it has an `errors` array instead.
 10. **Plan mode:** `ExitPlanMode` is a deferred tool (the agent loads it with `ToolSearch` first), and the agent writes its plan to `~/.claude/plans/`, outside the worktree. Sending `set_permission_mode` right after allowing `ExitPlanMode` works.
-11. **The `initialize` response includes the user's account** (email, organization). Don't put it in logs or anything shared; the recording script redacts it.
+11. **`total_cost_usd` is a running total for the CLI process**, not the turn's cost, and starts again from zero when the process restarts (including `--resume`). Per-session cost tracking adds up the differences between results and handles restarts.
+12. **The `initialize` response includes the user's account** (email, organization). Don't put it in logs or anything shared; the recording script redacts it.
 
 Still unverified: whether `auto`'s classifier ever escalates to the host, agent questions (`AskUserQuestion`) in headless mode, and rewriting a suggestion's `destination` to `session` (see §5.4).
 
