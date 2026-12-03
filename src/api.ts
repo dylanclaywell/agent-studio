@@ -11,6 +11,7 @@ import type {
   WorktreePlan,
 } from "./types";
 import type { AttentionItem } from "./chat/events";
+import type { HistoryEvent } from "./chat/history";
 
 export const api = {
   addRepository: (path: string) => invoke<Repository>("add_repository", { path }),
@@ -67,6 +68,13 @@ export const api = {
   /** Creates the worktree's `.claude/settings.local.json`, kept out of git. */
   createLocalSettings: (sessionId: string) =>
     invoke<SettingsFile>("create_local_settings", { sessionId }),
+
+  /** The newest saved chat history row; rows up to it are earlier conversation. */
+  chatHistoryCutoff: () => invoke<number>("chat_history_cutoff"),
+
+  /** A session's saved chat events up to `upTo`, oldest first. */
+  chatHistory: (sessionId: string, upTo: number) =>
+    invoke<HistoryEvent[]>("chat_history", { sessionId, upTo }),
 
   /** Open attention items across all sessions, most urgent first. */
   listAttention: () => invoke<AttentionItem[]>("list_attention"),

@@ -3,7 +3,9 @@
 
 import { reactive } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { applyEvent, emptyChat, type ChatState } from "./chat";
+import { api, errorMessage } from "../api";
+import { applyEvent, emptyChat, notice, type ChatState } from "./chat";
+import { replayHistory } from "./history";
 import { SESSION_EVENT_NAMES, type SessionEvent } from "./events";
 
 const chats = reactive(new Map<string, ChatState>());
@@ -36,6 +38,28 @@ export function dispatch(e: SessionEvent) {
   subscribers.forEach((fn) => fn(e));
 }
 
+// Saved history rows up to this one happened before this window started listening;
+// anything later arrives as live events. Set once the listeners are up.
+let historyCutoff: Promise<number> | null = null;
+const historyRequested = new Set<string>();
+
+/**
+ * Puts a session's earlier conversation in front of its chat, once per session. Does
+ * nothing before the listeners are up.
+ */
+export async function loadHistory(sessionId: string) {
+  if (!historyCutoff || historyRequested.has(sessionId)) return;
+  historyRequested.add(sessionId);
+  try {
+    const events = await api.chatHistory(sessionId, await historyCutoff);
+    const items = replayHistory(sessionId, events);
+    if (items.length) chatFor(sessionId).items.unshift(...items);
+  } catch (e) {
+    historyRequested.delete(sessionId);
+    notice(chatFor(sessionId), "error", `Earlier conversation couldn't be loaded: ${errorMessage(e)}`);
+  }
+}
+
 /** Starts listening. Returns a function that stops all the listeners. */
 export async function startSessionEvents(): Promise<UnlistenFn> {
   const unlisteners = await Promise.all(
@@ -45,5 +69,8 @@ export async function startSessionEvents(): Promise<UnlistenFn> {
       }),
     ),
   );
+  // Asked for after listening starts: an event saved in between shows twice rather
+  // than not at all (and at startup no session is running, so there are none).
+  historyCutoff = api.chatHistoryCutoff();
   return () => unlisteners.forEach((u) => u());
 }

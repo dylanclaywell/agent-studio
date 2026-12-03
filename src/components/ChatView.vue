@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { chatFor } from "../chat/store";
+import { chatFor, loadHistory } from "../chat/store";
 import { setMode } from "../chat/actions";
 import { WORKING_MODES, modeLabel, type PermissionMode, type Session } from "../types";
 import ToolCallRow from "./ToolCallRow.vue";
@@ -21,6 +21,8 @@ const chat = computed(() => chatFor(props.session.id));
 const status = computed(() => props.session.status);
 const mode = computed(() => props.session.currentMode ?? props.session.workingMode);
 const cost = computed(() => props.session.costUsd);
+
+watch(() => props.session.id, loadHistory, { immediate: true });
 
 // The session object is the app's shared state, so it is updated in place.
 async function changeMode(e: Event) {
@@ -148,10 +150,7 @@ watch(
       <div class="flex min-w-0 flex-1 flex-col">
         <section ref="scroller" class="flex-1 space-y-3 overflow-y-auto px-6 py-4" @scroll="onScroll">
           <p v-if="chat.items.length === 0" class="py-10 text-center text-sm text-zinc-500">
-            <template v-if="session.conversationStarted">
-              Earlier messages aren't shown yet. New messages appear here.
-            </template>
-            <template v-else>No messages yet.</template>
+            No messages yet.
           </p>
 
           <template v-for="item in chat.items" :key="item.id">
