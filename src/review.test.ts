@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { fileName, folderOf, groupByFolder, keepSelection, statusLetter, totals } from "./review";
+import {
+  fileName,
+  folderOf,
+  groupByFolder,
+  keepSelection,
+  languageFor,
+  saveLayout,
+  savedLayout,
+  statusLetter,
+  totals,
+} from "./review";
 import type { ChangedFile } from "./types";
 
 function file(path: string, extra: Partial<ChangedFile> = {}): ChangedFile {
@@ -60,5 +70,35 @@ describe("review helpers", () => {
     expect(keepSelection(files, "gone.ts")).toBe("README.md");
     expect(keepSelection(files, null)).toBe("README.md");
     expect(keepSelection([], "x")).toBeNull();
+  });
+});
+
+describe("diff view helpers", () => {
+  it("picks a language from the file name", () => {
+    expect(languageFor("src/App.vue")).toBe("html");
+    expect(languageFor("src/review.ts")).toBe("typescript");
+    expect(languageFor("src-tauri/src/lib.rs")).toBe("rust");
+    expect(languageFor("Api/Controllers/Foo.CS")).toBe("csharp");
+    expect(languageFor("Dockerfile")).toBe("dockerfile");
+    expect(languageFor(".gitignore")).toBe("plaintext");
+    expect(languageFor("LICENSE")).toBe("plaintext");
+    expect(languageFor("data.unknownext")).toBe("plaintext");
+  });
+
+  it("remembers the layout, defaulting to split", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    expect(savedLayout(storage)).toBe("split");
+    saveLayout("inline", storage);
+    expect(savedLayout(storage)).toBe("inline");
+    const broken = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(savedLayout(broken)).toBe("split");
   });
 });

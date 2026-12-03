@@ -52,3 +52,51 @@ export function keepSelection(files: ChangedFile[], selected: string | null): st
   if (selected && files.some((f) => f.path === selected)) return selected;
   return groupByFolder(files)[0]?.files[0]?.path ?? null;
 }
+
+const LANGUAGE_BY_EXTENSION: Record<string, string> = {
+  ts: "typescript", tsx: "typescript", mts: "typescript", cts: "typescript",
+  js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
+  vue: "html", html: "html", htm: "html",
+  css: "css", scss: "scss", less: "less",
+  json: "json", jsonc: "json",
+  md: "markdown", markdown: "markdown",
+  rs: "rust", toml: "ini", ini: "ini", yaml: "yaml", yml: "yaml",
+  cs: "csharp", csproj: "xml", props: "xml", targets: "xml", xml: "xml", sln: "plaintext",
+  cshtml: "razor", razor: "razor",
+  sql: "sql", py: "python", go: "go", java: "java", kt: "kotlin",
+  sh: "shell", bash: "shell", ps1: "powershell", psm1: "powershell", bat: "bat", cmd: "bat",
+  dockerfile: "dockerfile",
+};
+
+/** The Monaco language for a file, from its name; plain text when unknown. */
+export function languageFor(path: string): string {
+  const name = fileName(path).toLowerCase();
+  if (name === "dockerfile" || name.startsWith("dockerfile.")) return "dockerfile";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "plaintext";
+  return LANGUAGE_BY_EXTENSION[name.slice(dot + 1)] ?? "plaintext";
+}
+
+export type DiffLayout = "split" | "inline";
+
+const LAYOUT_KEY = "agent-studio.diffLayout";
+
+/** The diff layout the user last picked; split by default. */
+export function savedLayout(storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): DiffLayout {
+  try {
+    return storage?.getItem(LAYOUT_KEY) === "inline" ? "inline" : "split";
+  } catch {
+    return "split";
+  }
+}
+
+export function saveLayout(
+  layout: DiffLayout,
+  storage: Pick<Storage, "setItem"> | undefined = globalThis.localStorage,
+) {
+  try {
+    storage?.setItem(LAYOUT_KEY, layout);
+  } catch {
+    // Not remembered; the default is fine.
+  }
+}
