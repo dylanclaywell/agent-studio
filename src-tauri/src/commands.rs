@@ -11,6 +11,7 @@ use crate::attention::AttentionItem;
 use crate::controller::Decision;
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
+use crate::review::{self, ChangeSet, FileDiff};
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{HistoryEvent, NewSession, Repository, Session, Store};
@@ -163,6 +164,21 @@ pub fn list_specs(store: State<'_, StoreState>, session_id: String) -> AppResult
 pub fn read_spec(store: State<'_, StoreState>, session_id: String, name: String) -> AppResult<String> {
     let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
     specs::read_spec(Path::new(&worktree), &name)
+}
+
+/// The session's change set: every file that differs from the merge base with its base
+/// branch, committed or not.
+#[tauri::command]
+pub fn list_changes(store: State<'_, StoreState>, session_id: String) -> AppResult<ChangeSet> {
+    let session = lock(&store)?.get_session(&session_id)?;
+    review::change_set(Path::new(&session.worktree_path), &session.base_branch)
+}
+
+/// Both sides of one changed file, for the diff view.
+#[tauri::command]
+pub fn file_diff(store: State<'_, StoreState>, session_id: String, path: String) -> AppResult<FileDiff> {
+    let session = lock(&store)?.get_session(&session_id)?;
+    review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path)
 }
 
 /// The Claude settings files that apply to a session, and whether each exists.

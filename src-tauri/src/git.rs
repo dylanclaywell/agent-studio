@@ -10,6 +10,12 @@ use crate::error::{AppError, AppResult};
 
 /// Runs `git -C <dir> <args>` and returns trimmed stdout, or an error carrying stderr.
 pub fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
+    let out = run_raw(dir, args)?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// Like `run`, but returns stdout as it came: for file contents and `-z` output.
+pub fn run_raw(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args);
     hide_console_window(&mut cmd);
@@ -25,7 +31,7 @@ pub fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
             stderr.trim()
         )));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(output.stdout)
 }
 
 /// Returns the top-level directory of the repository containing `path`.

@@ -9,6 +9,7 @@ mod modes;
 mod notify;
 mod process;
 mod protocol;
+mod review;
 mod sessions;
 mod settings;
 mod specs;
@@ -109,6 +110,8 @@ pub fn run() {
             commands::chat_history,
             commands::list_specs,
             commands::read_spec,
+            commands::list_changes,
+            commands::file_diff,
             commands::list_settings_files,
             commands::open_settings_file,
             commands::create_local_settings,
