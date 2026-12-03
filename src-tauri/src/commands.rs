@@ -11,6 +11,7 @@ use crate::attention::AttentionItem;
 use crate::controller::Decision;
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
+use crate::specs::{self, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
 use crate::{git, modes};
@@ -147,6 +148,20 @@ pub fn list_sessions(
     repo_id: Option<String>,
 ) -> AppResult<Vec<Session>> {
     lock(&store)?.list_sessions(repo_id.as_deref())
+}
+
+/// The spec files in a session's worktree (`.claude/specs/`), newest first.
+#[tauri::command]
+pub fn list_specs(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<SpecFile>> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    specs::list_specs(Path::new(&worktree))
+}
+
+/// One spec file's text, by file name.
+#[tauri::command]
+pub fn read_spec(store: State<'_, StoreState>, session_id: String, name: String) -> AppResult<String> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    specs::read_spec(Path::new(&worktree), &name)
 }
 
 /// Open attention items across all sessions, most urgent first.

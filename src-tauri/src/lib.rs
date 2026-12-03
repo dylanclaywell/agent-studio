@@ -9,6 +9,7 @@ mod notify;
 mod process;
 mod protocol;
 mod sessions;
+mod specs;
 mod store;
 mod worktree;
 
@@ -102,6 +103,8 @@ pub fn run() {
             commands::create_session,
             commands::list_sessions,
             commands::list_attention,
+            commands::list_specs,
+            commands::read_spec,
             commands::default_working_mode,
             commands::remove_session,
             commands::send_message,

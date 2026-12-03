@@ -320,6 +320,7 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Event | `session-problem` | `{ sessionId, message }` | Something failed but the session goes on (e.g. a refused control request). |
 | Event | `session-exited` | `{ sessionId, error }` | The process ended; `error` is set if it wasn't asked to stop. |
 | Event | `session-info` | `{ sessionId, info }` | The `initialize` handshake response (commands, skills, models), without the account. |
+| Command | `list_specs` / `read_spec` | `{ sessionId }` / `{ sessionId, name }` | Spec files (markdown plans) in the worktree's `.claude/specs/`, newest first / one spec's text. Only files directly in that folder can be read. |
 | Command | `list_attention` | — | Open attention items across all sessions, most urgent first. |
 | Event | `attention-changed` | `{ sessionId, item }` | Item created or resolved (`resolvedAt` set). |
 | Event | `diff-changed` | `{ sessionId }` | Worktree changed; frontend refreshes the diff and re-anchors comments. |
