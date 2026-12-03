@@ -253,11 +253,14 @@ impl SessionManager {
                 payload["sessionId"] = id.clone().into();
                 emit(AppEvent { name, payload });
             };
+            // Each update is saved before it is sent, so a listener that reloads from
+            // the store on an event sees what the event says.
             let saved = match update {
                 Update::Status(s) => {
                     status = s;
+                    let r = with_store(&store, |st| st.set_session_state(&id, s, None));
                     send("session-status", json!({ "status": s }));
-                    with_store(&store, |st| st.set_session_state(&id, s, None))
+                    r
                 }
                 Update::Mode(mode) => {
                     let r = with_store(&store, |st| st.set_session_state(&id, status, Some(&mode)));
@@ -290,11 +293,12 @@ impl SessionManager {
                     Ok(())
                 }
                 Update::TurnEnded { result, cost_usd } => {
+                    let r = with_store(&store, |st| st.add_session_cost(&id, cost_usd));
                     send(
                         "session-turn",
                         json!({ "result": result, "costUsd": cost_usd }),
                     );
-                    with_store(&store, |st| st.add_session_cost(&id, cost_usd))
+                    r
                 }
                 Update::Problem(message) => {
                     eprintln!("[session {id}] {message}");
@@ -519,6 +523,11 @@ mod tests {
         let request = &pending.last().unwrap().payload["request"];
         assert_eq!(request["toolName"], "ExitPlanMode");
         let request_id = request["requestId"].as_str().unwrap().to_string();
+        // Regression: the status event used to be sent before the status was saved, so
+        // reading the store on the event could see the old status.
+        h.until("awaiting user", |e| {
+            e.name == "session-status" && e.payload["status"] == "AWAITING_USER"
+        });
         assert_eq!(h.session().status, status::AWAITING_USER);
 
         h.manager
