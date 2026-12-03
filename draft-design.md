@@ -30,7 +30,7 @@ The app is built around one question: **"What needs me next?"** Every agent even
 | Frontend | **Vue 3 (Composition API, Vite)** | `shallowRef` for Monaco instances and high-frequency stream buffers. |
 | Styling | **Tailwind CSS** | Dark mode from the start. |
 | Diff view | **Monaco Diff Editor** | One editor for the focused file; file tree for navigating the change set. |
-| Git | **`git` CLI** for everything: worktrees, rebase, merge, and reading diffs, status and file contents | Runs through the repository's environment (§10, Environments), so a repo that lives only in a dev container works like a local one. `git2` reads only local files, so it isn't used. |
+| Git | **`git` CLI** for everything: worktrees, rebase, merge, and reading diffs, status and file contents | One tool for reads and writes, with git's own config, hooks and worktree handling; `git2` isn't used. |
 | Agent | **Claude Code CLI** in streaming mode | Long-lived process per active session, JSON over stdin/stdout (§5.3). |
 | Persistence | **SQLite** in the app data directory | Sessions, comments, reviews, attention items, copy manifests. |
 | Notifications | **`tauri-plugin-notification`** | OS notifications for blocking attention items. |
@@ -382,17 +382,8 @@ Still unverified: whether `auto`'s classifier ever escalates to the host, rewrit
 ## 10. Open Questions & Deferred Work
 
 * **Dev-server ports:** depends heavily on project type (env var, framework config, Docker Compose, etc.). Deferred; `assignedPort` is reserved in the model. Options to explore later: per-repo "port strategy" plugins, or a single "active worktree" switch that points one dev server at the chosen worktree.
-* **Environments (planned before Phase 3; containers after it).** Where a repository lives and its commands run. **Host** is the local machine. A **command environment** runs every command through a prefix: for example one long-lived dev container (git, claude, the toolchains, a database) holding many repos, reached with `docker exec -i <container>`; WSL or SSH would fit the same shape. The files live *only* in the environment (not mounted on the host), so everything the app does to a repository goes through it:
-  * **Agent and terminal:** the prefix plus the usual `claude` arguments (`-it` for the terminal).
-  * **Git, all of it:** worktree add/remove, branches, rebase, merge, and for review `git diff` plus `git cat-file --batch` for file contents in one call. This is why the stack uses the git CLI only.
-  * **Files:** specs and settings are listed and read with `ls`/`cat` in the environment; `.worktreeinclude` copies happen inside it.
-  * **Changes:** polled with `git status`, since the host can't watch the environment's files.
-  * **One-writer check and stopping processes:** `ps`/`kill` in the environment. Killing a `docker exec` client doesn't reliably kill the process inside, so stopping must act inside the environment.
-  * **Not available:** revealing a folder in Explorer (later, possibly "Open in VS Code" attached to the container).
-  * **Model:** environments are their own records (name, kind, prefix), since one container serves many repositories; a repository references an environment and stores its path *in* that environment (POSIX or Windows style, kept as a string). Adding a repository means picking the environment, then the path (a folder picker on the host; typed for a container), confirmed by running `git -C <path> rev-parse --show-toplevel` there.
-  * **Backend shape:** a small layer (`run(command, args, cwd)` with streaming, `read_file`) that `git`, `worktree`, `specs` and the launcher go through, with only Host implemented at first. Introduced before Phase 3 so the review backend is written against it; the command environment comes after Phase 3.
-  * **Push gate:** with sessions in a container run through the app, an `ask` permission rule on `git push` turns each push into an approval card, answered after reviewing the diff. To verify: that `ask` rules still prompt in `auto` mode, and whether a `pre-push` hook is needed to make the gate hard.
-  * Since git never runs on both sides of the same files, relative worktree paths, line-ending settings and `safe.directory` aren't concerns.
+* **Environments (dropped, Dec 2026).** Running repositories inside a long-lived dev container (sessions, git and files all reached through `docker exec`) was considered and dropped: working in the container was too painful in practice. Agents, git and files run on the host. If it comes back, the shape was a small `run(command, args, cwd)` layer that `git`, `worktree`, `specs` and the launcher go through, with repository paths stored as strings in the environment's style.
+* **Push gate (idea):** an `ask` permission rule on `git push` would turn each push into an approval card, answered after reviewing the diff. To verify: that `ask` rules still prompt in `auto` mode, and whether a `pre-push` hook is needed to make the gate hard.
 * **Syncing `.claude/` changes back:** copies diverge by design. Possibly a "sync back" diff/apply action for changes an agent makes to skills or rules.
 * **Comment reply parsing** relies on the agent following the `C<n>:` convention; consider a structured-output turn if it's unreliable.
 * **Background agents:** the CLI has `claude agents` / background sessions and a `--worktree` flag. The app manages worktrees itself for control over include copying and future port handling, but this is worth revisiting.
