@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { chatFor } from "../chat/store";
-import { modeLabel, type Session } from "../types";
+import { setMode } from "../chat/actions";
+import { WORKING_MODES, modeLabel, type PermissionMode, type Session } from "../types";
 import ToolCallRow from "./ToolCallRow.vue";
+import PermissionCard from "./PermissionCard.vue";
+import ChatComposer from "./ChatComposer.vue";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: [] }>();
@@ -12,6 +15,18 @@ const chat = computed(() => chatFor(props.session.id));
 const status = computed(() => props.session.status);
 const mode = computed(() => props.session.currentMode ?? props.session.workingMode);
 const cost = computed(() => props.session.costUsd);
+
+// The session object is the app's shared state, so it is updated in place.
+async function changeMode(e: Event) {
+  const select = e.target as HTMLSelectElement;
+  const previous = props.session.workingMode;
+  const mode = select.value as PermissionMode;
+  props.session.workingMode = mode;
+  if (!(await setMode(props.session.id, mode))) {
+    props.session.workingMode = previous;
+    select.value = previous;
+  }
+}
 
 const scroller = ref<HTMLElement | null>(null);
 const pinned = ref(true);
@@ -52,6 +67,17 @@ watch(
           <template v-if="chat.model"> · {{ chat.model }}</template>
         </p>
       </div>
+      <label class="flex shrink-0 items-center gap-2 text-xs text-zinc-500">
+        Mode
+        <select
+          :value="session.workingMode"
+          class="rounded border border-zinc-300 bg-white px-1.5 py-1 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+          title="The mode the agent works in. Applies to the running agent right away."
+          @change="changeMode"
+        >
+          <option v-for="m in WORKING_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
+        </select>
+      </label>
     </header>
 
     <section ref="scroller" class="flex-1 space-y-3 overflow-y-auto px-6 py-4" @scroll="onScroll">
@@ -82,17 +108,13 @@ watch(
           :result="item.result"
         />
 
-        <div
+        <PermissionCard
           v-else-if="item.kind === 'permission'"
-          class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-700 dark:bg-amber-950"
-        >
-          <span class="font-medium">{{ item.request.displayName ?? item.request.toolName }}</span>
-          wants permission
-          <span v-if="item.request.description" class="text-zinc-600 dark:text-zinc-400">: {{ item.request.description }}</span>
-          <span class="ml-1 text-xs text-zinc-500">
-            {{ item.state === "pending" ? "(waiting for you)" : `(${item.answer ?? "resolved"})` }}
-          </span>
-        </div>
+          :session-id="session.id"
+          :request="item.request"
+          :state="item.state"
+          :answer="item.answer"
+        />
 
         <p
           v-else-if="item.kind === 'notice'"
@@ -106,8 +128,6 @@ watch(
       <p v-if="chat.thinking" class="animate-pulse text-xs text-zinc-500">Thinking…</p>
     </section>
 
-    <footer class="border-t border-zinc-200 px-6 py-3 text-xs text-zinc-500 dark:border-zinc-800">
-      Sending messages comes in the next step.
-    </footer>
+    <ChatComposer :session-id="session.id" :chat="chat" />
   </div>
 </template>

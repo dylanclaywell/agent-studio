@@ -25,7 +25,27 @@ export const api = {
 
   defaultWorkingMode: (repoId?: string) =>
     invoke<PermissionMode>("default_working_mode", { repoId }),
+
+  /** Starts the agent if needed; `plan` starts a new process in plan mode. */
+  sendMessage: (sessionId: string, text: string, plan: boolean) =>
+    invoke<void>("send_message", { sessionId, text, plan }),
+
+  interruptSession: (sessionId: string) => invoke<void>("interrupt_session", { sessionId }),
+
+  stopSession: (sessionId: string) => invoke<void>("stop_session", { sessionId }),
+
+  respondPermission: (
+    sessionId: string,
+    requestId: string,
+    decision: PermissionDecision,
+    message?: string,
+  ) => invoke<void>("respond_permission", { sessionId, requestId, decision, message }),
+
+  setPermissionMode: (sessionId: string, mode: PermissionMode) =>
+    invoke<void>("set_permission_mode", { sessionId, mode }),
 };
+
+export type PermissionDecision = "allowOnce" | "allowForSession" | "deny";
 
 /** Backend errors arrive as plain strings; anything else is stringified. */
 export function errorMessage(e: unknown): string {

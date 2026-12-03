@@ -44,6 +44,10 @@ export interface ChatState {
   openBlocks: Record<number, string>;
   /** The current turn was interrupted, so its error ending needs no extra notice. */
   interrupted: boolean;
+  /** A CLI process is running for this session (it may be idle). */
+  alive: boolean;
+  /** Messages sent whose turn hasn't ended yet (the backend queues extras). */
+  pendingTurns: number;
   nextId: number;
 }
 
@@ -58,6 +62,8 @@ export function emptyChat(): ChatState {
     thinking: false,
     openBlocks: {},
     interrupted: false,
+    alive: false,
+    pendingTurns: 0,
     nextId: 0,
   };
 }
@@ -88,6 +94,7 @@ export function notice(state: ChatState, level: "info" | "error", text: string) 
 /** Records a message the user sent. The CLI doesn't echo user messages back. */
 export function addUserMessage(state: ChatState, text: string) {
   push(state, { kind: "user", id: newId(state, "user"), text });
+  state.pendingTurns += 1;
 }
 
 /** Marks a permission card as answered locally, before the backend confirms. */
@@ -126,6 +133,7 @@ export function applyEvent(state: ChatState, ev: SessionEvent): ChatState {
         notice(state, "error", `The turn ended with an error (${r.subtype})${detail}`);
       }
       state.interrupted = false;
+      state.pendingTurns = Math.max(0, state.pendingTurns - 1);
       break;
     }
     case "session-status":
@@ -158,10 +166,14 @@ export function applyEvent(state: ChatState, ev: SessionEvent): ChatState {
       break;
     case "session-exited":
       finishOpenItems(state);
+      state.alive = false;
+      state.pendingTurns = 0;
       if (ev.error) notice(state, "error", ev.error);
       else notice(state, "info", "Agent stopped.");
       break;
     case "session-info":
+      // Sent once a process has started and finished its handshake.
+      state.alive = true;
       break;
   }
   return state;
