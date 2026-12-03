@@ -11,6 +11,7 @@ use crate::attention::AttentionItem;
 use crate::controller::Decision;
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
+use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
@@ -162,6 +163,39 @@ pub fn list_specs(store: State<'_, StoreState>, session_id: String) -> AppResult
 pub fn read_spec(store: State<'_, StoreState>, session_id: String, name: String) -> AppResult<String> {
     let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
     specs::read_spec(Path::new(&worktree), &name)
+}
+
+/// The Claude settings files that apply to a session, and whether each exists.
+#[tauri::command]
+pub fn list_settings_files(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<SettingsFile>> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    Ok(settings::list(Path::new(&worktree)))
+}
+
+/// Opens one of a session's settings files in the default editor.
+#[tauri::command]
+pub fn open_settings_file(
+    app: tauri::AppHandle,
+    store: State<'_, StoreState>,
+    session_id: String,
+    kind: SettingsKind,
+) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    let path = settings::path(kind, Path::new(&worktree))?;
+    if !path.is_file() {
+        return Err(AppError::Invalid(format!("{} doesn't exist", path.display())));
+    }
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::Invalid(format!("could not open {}: {e}", path.display())))
+}
+
+/// Creates the session's `.claude/settings.local.json`, kept out of git.
+#[tauri::command]
+pub fn create_local_settings(store: State<'_, StoreState>, session_id: String) -> AppResult<SettingsFile> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    settings::create_local(Path::new(&worktree))
 }
 
 /// Open attention items across all sessions, most urgent first.

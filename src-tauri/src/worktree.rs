@@ -175,7 +175,12 @@ fn exclude_if_inside(repo: &Path, worktree: &Path) -> AppResult<()> {
     if git::run(repo, &["check-ignore", "-q", "--no-index", &probe]).is_ok() {
         return Ok(());
     }
+    add_local_exclude(repo, "session worktrees", &pattern)
+}
 
+/// Appends `pattern` to the clone's `.git/info/exclude` (shared by all its worktrees,
+/// never committed), under a comment naming what it's for.
+pub fn add_local_exclude(repo: &Path, what: &str, pattern: &str) -> AppResult<()> {
     let common = PathBuf::from(git::run(repo, &["rev-parse", "--git-common-dir"])?);
     let common = if common.is_absolute() {
         common
@@ -189,8 +194,8 @@ fn exclude_if_inside(repo: &Path, worktree: &Path) -> AppResult<()> {
     if !contents.is_empty() && !contents.ends_with('\n') {
         contents.push('\n');
     }
-    contents.push_str("# Added by Agent Studio: session worktrees\n");
-    contents.push_str(&pattern);
+    contents.push_str(&format!("# Added by Agent Studio: {what}\n"));
+    contents.push_str(pattern);
     contents.push('\n');
     std::fs::write(&exclude, contents)?;
     Ok(())

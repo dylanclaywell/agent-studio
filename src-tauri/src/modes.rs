@@ -39,7 +39,7 @@ pub fn validate(mode: &str) -> AppResult<String> {
     }
 }
 
-fn user_settings_path() -> Option<PathBuf> {
+pub fn user_settings_path() -> Option<PathBuf> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(home).join(".claude").join("settings.json"))
 }
