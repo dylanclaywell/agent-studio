@@ -8,6 +8,9 @@ import PermissionCard from "./PermissionCard.vue";
 import QuestionCard from "./QuestionCard.vue";
 import { isQuestion } from "../chat/question";
 import ChatComposer from "./ChatComposer.vue";
+import PlanPanel from "./PlanPanel.vue";
+import { specWriteCount } from "../plan";
+import { useSpecs } from "../useSpecs";
 
 const props = defineProps<{ session: Session; focusItemId?: string | null }>();
 const emit = defineEmits<{ back: [] }>();
@@ -28,6 +31,26 @@ async function changeMode(e: Event) {
     props.session.workingMode = previous;
     select.value = previous;
   }
+}
+
+// The Plan panel: reloads when the agent finishes writing a spec, or the status changes
+// (e.g. a turn ended). It opens by itself the first time a spec appears, unless the
+// user has opened or closed it.
+const spec = useSpecs(
+  () => props.session.id,
+  () => `${specWriteCount(chat.value)}:${props.session.status}`,
+);
+const showPlan = ref(false);
+let planToggled = false;
+watch(
+  () => spec.specs.value.length > 0,
+  (has) => {
+    if (has && !planToggled) showPlan.value = true;
+  },
+);
+function togglePlan() {
+  planToggled = true;
+  showPlan.value = !showPlan.value;
 }
 
 const scroller = ref<HTMLElement | null>(null);
@@ -85,6 +108,18 @@ watch(
           <template v-if="chat.model"> · {{ chat.model }}</template>
         </p>
       </div>
+      <button
+        class="shrink-0 rounded border px-2 py-1 text-xs"
+        :class="
+          showPlan
+            ? 'border-zinc-400 bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800'
+            : 'border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800'
+        "
+        title="Show the spec the agent is working from (.claude/specs/ in the worktree)"
+        @click="togglePlan"
+      >
+        Plan<template v-if="spec.specs.value.length"> ({{ spec.specs.value.length }})</template>
+      </button>
       <label class="flex shrink-0 items-center gap-2 text-xs text-zinc-500">
         Mode
         <select
@@ -98,66 +133,82 @@ watch(
       </label>
     </header>
 
-    <section ref="scroller" class="flex-1 space-y-3 overflow-y-auto px-6 py-4" @scroll="onScroll">
-      <p v-if="chat.items.length === 0" class="py-10 text-center text-sm text-zinc-500">
-        <template v-if="session.conversationStarted">
-          Earlier messages aren't shown yet. New messages appear here.
-        </template>
-        <template v-else>No messages yet.</template>
-      </p>
+    <div class="flex min-h-0 flex-1">
+      <div class="flex min-w-0 flex-1 flex-col">
+        <section ref="scroller" class="flex-1 space-y-3 overflow-y-auto px-6 py-4" @scroll="onScroll">
+          <p v-if="chat.items.length === 0" class="py-10 text-center text-sm text-zinc-500">
+            <template v-if="session.conversationStarted">
+              Earlier messages aren't shown yet. New messages appear here.
+            </template>
+            <template v-else>No messages yet.</template>
+          </p>
 
-      <template v-for="item in chat.items" :key="item.id">
-        <div v-if="item.kind === 'user'" class="flex justify-end">
-          <div class="max-w-[80%] rounded-lg bg-zinc-900 px-3 py-2 text-sm whitespace-pre-wrap text-white dark:bg-zinc-100 dark:text-zinc-900">
-            {{ item.text }}
-          </div>
-        </div>
+          <template v-for="item in chat.items" :key="item.id">
+            <div v-if="item.kind === 'user'" class="flex justify-end">
+              <div class="max-w-[80%] rounded-lg bg-zinc-900 px-3 py-2 text-sm whitespace-pre-wrap text-white dark:bg-zinc-100 dark:text-zinc-900">
+                {{ item.text }}
+              </div>
+            </div>
 
-        <div v-else-if="item.kind === 'text'" class="text-sm leading-relaxed whitespace-pre-wrap">
-          {{ item.text }}<span v-if="item.streaming" class="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-zinc-400 align-text-bottom" />
-        </div>
+            <div v-else-if="item.kind === 'text'" class="text-sm leading-relaxed whitespace-pre-wrap">
+              {{ item.text }}<span v-if="item.streaming" class="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-zinc-400 align-text-bottom" />
+            </div>
 
-        <ToolCallRow
-          v-else-if="item.kind === 'tool'"
-          :name="item.name"
-          :input="item.input"
-          :partial-input="item.partialInput"
-          :state="item.state"
-          :result="item.result"
-        />
+            <ToolCallRow
+              v-else-if="item.kind === 'tool'"
+              :name="item.name"
+              :input="item.input"
+              :partial-input="item.partialInput"
+              :state="item.state"
+              :result="item.result"
+            />
 
-        <QuestionCard
-          v-else-if="item.kind === 'permission' && isQuestion(item.request)"
-          :data-item-id="item.id"
-          :session-id="session.id"
-          :item-id="item.id"
-          :request="item.request"
-          :state="item.state"
-          :answer="item.answer"
-        />
+            <QuestionCard
+              v-else-if="item.kind === 'permission' && isQuestion(item.request)"
+              :data-item-id="item.id"
+              :session-id="session.id"
+              :item-id="item.id"
+              :request="item.request"
+              :state="item.state"
+              :answer="item.answer"
+            />
 
-        <PermissionCard
-          v-else-if="item.kind === 'permission'"
-          :data-item-id="item.id"
-          :session-id="session.id"
-          :item-id="item.id"
-          :request="item.request"
-          :state="item.state"
-          :answer="item.answer"
-        />
+            <PermissionCard
+              v-else-if="item.kind === 'permission'"
+              :data-item-id="item.id"
+              :session-id="session.id"
+              :item-id="item.id"
+              :request="item.request"
+              :state="item.state"
+              :answer="item.answer"
+            />
 
-        <p
-          v-else-if="item.kind === 'notice'"
-          class="text-center text-xs"
-          :class="item.level === 'error' ? 'text-red-600 dark:text-red-400' : 'text-zinc-500'"
-        >
-          {{ item.text }}
-        </p>
-      </template>
+            <p
+              v-else-if="item.kind === 'notice'"
+              class="text-center text-xs"
+              :class="item.level === 'error' ? 'text-red-600 dark:text-red-400' : 'text-zinc-500'"
+            >
+              {{ item.text }}
+            </p>
+          </template>
 
-      <p v-if="chat.thinking" class="animate-pulse text-xs text-zinc-500">Thinking…</p>
-    </section>
+          <p v-if="chat.thinking" class="animate-pulse text-xs text-zinc-500">Thinking…</p>
+        </section>
 
-    <ChatComposer :session-id="session.id" :chat="chat" />
+        <ChatComposer :session-id="session.id" :chat="chat" />
+      </div>
+
+      <PlanPanel
+        v-if="showPlan"
+        class="w-[45%] max-w-2xl shrink-0"
+        :specs="spec.specs.value"
+        :selected="spec.selected.value"
+        :text="spec.text.value"
+        :error="spec.error.value"
+        @select="spec.select"
+        @refresh="spec.reload"
+        @close="togglePlan"
+      />
+    </div>
   </div>
 </template>

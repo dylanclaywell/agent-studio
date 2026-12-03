@@ -1,7 +1,7 @@
 // Typed wrappers around the backend's Tauri commands. Tauri maps these camelCase
 // argument names to the snake_case parameters of the Rust functions.
 import { invoke } from "@tauri-apps/api/core";
-import type { PermissionMode, Repository, Session, WorktreePlan } from "./types";
+import type { PermissionMode, Repository, Session, SpecFile, WorktreePlan } from "./types";
 import type { AttentionItem } from "./chat/events";
 
 export const api = {
@@ -42,6 +42,11 @@ export const api = {
     message?: string,
     answers?: Record<string, string>,
   ) => invoke<void>("respond_permission", { itemId, decision, message, answers }),
+
+  /** Spec files in the session's worktree (`.claude/specs/`), newest first. */
+  listSpecs: (sessionId: string) => invoke<SpecFile[]>("list_specs", { sessionId }),
+
+  readSpec: (sessionId: string, name: string) => invoke<string>("read_spec", { sessionId, name }),
 
   /** Open attention items across all sessions, most urgent first. */
   listAttention: () => invoke<AttentionItem[]>("list_attention"),

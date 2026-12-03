@@ -63,3 +63,11 @@ export interface WorktreePlan {
   worktreePath: string;
   copyFiles: string[];
 }
+
+/** A markdown plan in a worktree's `.claude/specs/` (src-tauri/src/specs.rs). */
+export interface SpecFile {
+  name: string;
+  /** Milliseconds since the Unix epoch. */
+  modifiedMs: number;
+  size: number;
+}
