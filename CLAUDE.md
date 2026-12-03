@@ -64,6 +64,6 @@ Rust tests that touch git create their own throwaway repositories in a temp dire
 
 The design doc covers the modules. These boundaries are easy to break by accident:
 
-- **The `git` command does everything that changes a repository** (worktree add/remove/prune, rebase, merge). `git2` is only for reading diffs and status, because its worktree support is limited.
+- **The `git` command does everything with a repository**, reads included (diffs, status, file contents). Don't use `git2`: it only reads local files, and repositories may live in a dev container (see Environments in the design doc, §10).
 - **The app never commits its own state to the user's repository.** App state lives in SQLite in the app data directory. Local-only repo files go in `.git/info/exclude`, never `.gitignore`.
 - **Windows is the primary platform.** Resolve the real `claude` executable (native install vs. an npm `.cmd` shim) before spawning, and watch path lengths for worktrees created next to the repo.

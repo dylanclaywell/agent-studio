@@ -30,7 +30,7 @@ The app is built around one question: **"What needs me next?"** Every agent even
 | Frontend | **Vue 3 (Composition API, Vite)** | `shallowRef` for Monaco instances and high-frequency stream buffers. |
 | Styling | **Tailwind CSS** | Dark mode from the start. |
 | Diff view | **Monaco Diff Editor** | One editor for the focused file; file tree for navigating the change set. |
-| Git | **`git` CLI** for worktree, rebase, merge, prune; **`git2`** for reading diffs/status if it proves faster | `git2`'s worktree support is limited; the CLI is the source of truth for mutations. |
+| Git | **`git` CLI** for everything: worktrees, rebase, merge, and reading diffs, status and file contents | Runs through the repository's environment (§10, Environments), so a repo that lives only in a dev container works like a local one. `git2` reads only local files, so it isn't used. |
 | Agent | **Claude Code CLI** in streaming mode | Long-lived process per active session, JSON over stdin/stdout (§5.3). |
 | Persistence | **SQLite** in the app data directory | Sessions, comments, reviews, attention items, copy manifests. |
 | Notifications | **`tauri-plugin-notification`** | OS notifications for blocking attention items. |
@@ -46,7 +46,7 @@ The app is built around one question: **"What needs me next?"** Every agent even
             │        Tauri IPC (commands ↓ / events ↑)                 │
 ┌───────────┴──────────────────────────┴───────────────────────────────┴───────────┐
 │  Worktree Manager     Session Controller        Attention Service    Store       │
-│  (git CLI / git2,     (one claude process per   (queue, priority,   (SQLite)     │
+│  (git CLI,            (one claude process per   (queue, priority,   (SQLite)     │
 │   include copying)     active session; locks)    OS notifications)               │
 └───────────┬──────────────────────────┬───────────────────────────────────────────┘
             ▼                          ▼
@@ -73,7 +73,7 @@ The app is built around one question: **"What needs me next?"** Every agent even
 | `AWAITING_USER` | Blocked on an approval card or a question from the agent. |
 | `NEEDS_REVIEW` | Agent finished a turn and the change set is ready to review. |
 | `IDLE` | No process running, nothing pending. |
-| `IN_TERMINAL` | Handed off to an external terminal; the app does not write to this session. |
+| `IN_TERMINAL` | Another `claude` process (normally "Continue in terminal") has the session open; the app won't start one until it's gone. |
 | `MERGED` | Branch merged and worktree torn down (kept for history). |
 | `ERROR` | Process crashed, git operation failed, or merge conflict. |
 
@@ -176,14 +176,15 @@ Behavior:
 
 * **Plan panel:** beside the chat, the newest spec in the worktree's `.claude/specs/` (or the one picked), rendered as markdown with raw HTML disabled. It opens itself when a spec first appears and reloads when the agent writes the spec or a turn ends. Links open in the browser.
 * **Chat tab:** the full conversation with the session, with streaming text, collapsible tool calls, inline approval cards, and submitted reviews shown as a single entry. Used for planning a feature, follow-ups, and discussing the change set as a whole.
-* **Open in terminal:** an escape hatch for the full interactive CLI.
-  * The controller first stops its own process for the session, then opens a terminal in the worktree running `claude --resume <uuid>` (Windows Terminal via `wt -d <path> ...` when available; terminal is configurable).
-  * Status becomes `IN_TERMINAL`; chat and review submission are disabled for this session.
-  * Returning: a **"Done in terminal"** action (plus best-effort process detection) releases the lock. The app re-reads the session and continues with `--resume`.
+* **The terminal is the escape hatch for everything interactive** (plugins, MCP logins, `/login`, settings commands), so the app doesn't rebuild the CLI's settings workflows. Two actions, in Windows Terminal (`wt -d <worktree> ...`):
+  * **Open a terminal:** a fresh `claude` in the worktree. It doesn't touch the session's conversation, so it needs no handoff and can be used at any time.
+  * **Continue in terminal:** `claude --resume <uuid>`, to carry on this conversation interactively. Allowed only from rest: no turn running and no open permission or question. If the app's process is alive but idle, it is stopped first (the next message resumes it).
+  * **One writer, checked before every start.** Before launching a CLI process for a session, the app looks for a running `claude` whose command line contains the session id (`Win32_Process` on Windows). If one exists, the start is refused ("open in a terminal or another program; close it there first") and the session shows as `IN_TERMINAL`. Coming back is just sending a message from the app; there is no "Done in terminal" button. This also catches a `claude --resume` started by hand. To verify before relying on it: that the command line seen through `Win32_Process` includes `--resume <uuid>` when launched via `wt`, and how long the lookup takes. Known gap: a conversation resumed with `/resume` inside an already-open `claude` has no id on its command line and can't be detected.
 * **Info tab:**
-  * **Live:** from the CLI's init event: model, permission mode, tools, MCP servers, slash commands, agents, skills.
+  * **Live:** from the CLI's `initialize` response and init event: model, permission mode, tools, MCP servers, slash commands, agents, skills.
   * **Pre-launch:** from files on disk: `.claude/` (skills, agents, commands, `settings.json`), `.mcp.json`, and the user-level `~/.claude`.
   * **Copied files:** the manifest recorded at provisioning time.
+  * **Settings:** the settings files that apply to the session (`~/.claude/settings.json`, the worktree's `.claude/settings.json` and `.claude/settings.local.json`, and `.mcp.json`), whether each exists, **Open** (default editor) and **Create** for local settings. The CLI reads settings at start, so **Restart to apply** stops a running agent; the next message resumes it. No structured settings screens: plugins and MCP management stay in the terminal.
 
 ### 5.7 Merge & Teardown
 
@@ -312,7 +313,7 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
 | Command | `submit_review` | `{ sessionId, summary? }` | Batch the drafts into one message. |
 | Command | `interrupt_session` / `stop_session` | `{ sessionId }` | Interrupt the turn / stop the process. |
-| Command | `open_in_terminal` / `release_terminal` | `{ sessionId }` | Terminal handoff and return. |
+| Command | `open_terminal` / `continue_in_terminal` | `{ sessionId }` | A fresh `claude` in the worktree / resume this session there (only from rest). |
 | Command | `merge_session` / `discard_session` | `{ sessionId }` | §5.7. |
 | Event | `session-stream` | `{ sessionId, event }` | Parsed CLI events for the chat: stream deltas, complete messages, `system/init`, and unknown kinds. |
 | Event | `session-turn` | `{ sessionId, result, costUsd }` | A turn ended; `costUsd` is that turn's cost. |
@@ -364,7 +365,7 @@ Still unverified: whether `auto`'s classifier ever escalates to the host, rewrit
 2. Chat tab with streaming text and tool calls.
 3. Approval cards and the attention service; dashboard ordering; OS notifications.
 4. Plan panel: the spec a planning skill writes to `.claude/specs/`, shown beside the chat (replaces the plan-mode flow).
-5. Info tab (live and pre-launch); Open in terminal handoff.
+5. Info tab (live, pre-launch, settings files); Open a terminal; Continue in terminal with the check before every start.
 
 ### Phase 3: Review Studio
 1. Merge-base change set, file tree, Monaco diff.
@@ -381,8 +382,18 @@ Still unverified: whether `auto`'s classifier ever escalates to the host, rewrit
 ## 10. Open Questions & Deferred Work
 
 * **Dev-server ports:** depends heavily on project type (env var, framework config, Docker Compose, etc.). Deferred; `assignedPort` is reserved in the model. Options to explore later: per-repo "port strategy" plugins, or a single "active worktree" switch that points one dev server at the chosen worktree.
+* **Environments (planned before Phase 3; containers after it).** Where a repository lives and its commands run. **Host** is the local machine. A **command environment** runs every command through a prefix: for example one long-lived dev container (git, claude, the toolchains, a database) holding many repos, reached with `docker exec -i <container>`; WSL or SSH would fit the same shape. The files live *only* in the environment (not mounted on the host), so everything the app does to a repository goes through it:
+  * **Agent and terminal:** the prefix plus the usual `claude` arguments (`-it` for the terminal).
+  * **Git, all of it:** worktree add/remove, branches, rebase, merge, and for review `git diff` plus `git cat-file --batch` for file contents in one call. This is why the stack uses the git CLI only.
+  * **Files:** specs and settings are listed and read with `ls`/`cat` in the environment; `.worktreeinclude` copies happen inside it.
+  * **Changes:** polled with `git status`, since the host can't watch the environment's files.
+  * **One-writer check and stopping processes:** `ps`/`kill` in the environment. Killing a `docker exec` client doesn't reliably kill the process inside, so stopping must act inside the environment.
+  * **Not available:** revealing a folder in Explorer (later, possibly "Open in VS Code" attached to the container).
+  * **Model:** environments are their own records (name, kind, prefix), since one container serves many repositories; a repository references an environment and stores its path *in* that environment (POSIX or Windows style, kept as a string). Adding a repository means picking the environment, then the path (a folder picker on the host; typed for a container), confirmed by running `git -C <path> rev-parse --show-toplevel` there.
+  * **Backend shape:** a small layer (`run(command, args, cwd)` with streaming, `read_file`) that `git`, `worktree`, `specs` and the launcher go through, with only Host implemented at first. Introduced before Phase 3 so the review backend is written against it; the command environment comes after Phase 3.
+  * **Push gate:** with sessions in a container run through the app, an `ask` permission rule on `git push` turns each push into an approval card, answered after reviewing the diff. To verify: that `ask` rules still prompt in `auto` mode, and whether a `pre-push` hook is needed to make the gate hard.
+  * Since git never runs on both sides of the same files, relative worktree paths, line-ending settings and `safe.directory` aren't concerns.
 * **Syncing `.claude/` changes back:** copies diverge by design. Possibly a "sync back" diff/apply action for changes an agent makes to skills or rules.
-* **Terminal-close detection:** `wt` hands the process off, so the app may not be able to watch it directly. The "Done in terminal" button is the reliable path.
 * **Comment reply parsing** relies on the agent following the `C<n>:` convention; consider a structured-output turn if it's unreliable.
 * **Background agents:** the CLI has `claude agents` / background sessions and a `--worktree` flag. The app manages worktrees itself for control over include copying and future port handling, but this is worth revisiting.
 * **Merge strategy** settings (squash, merge commit) per repo.
