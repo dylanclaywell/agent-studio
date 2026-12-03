@@ -5,6 +5,7 @@ mod error;
 mod git;
 mod launch;
 mod modes;
+mod notify;
 mod process;
 mod protocol;
 mod sessions;
@@ -13,15 +14,60 @@ mod worktree;
 
 use std::sync::{Arc, Mutex};
 
-use tauri::{Emitter, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri_plugin_notification::NotificationExt;
 
 use sessions::{AppEvent, SessionManager};
+
+const APP_TITLE: &str = "Agent Studio";
+
+/// Shows the number of open attention items in the window title.
+pub(crate) fn refresh_window_title(app: &AppHandle) {
+    let count = app
+        .try_state::<commands::StoreState>()
+        .and_then(|s| s.lock().ok().and_then(|st| st.open_attention().ok()))
+        .map_or(0, |items| items.len());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&notify::window_title(APP_TITLE, count));
+    }
+}
+
+/// Raises an OS notification for a new blocking item while the window is in the
+/// background, and keeps the title's count current.
+fn on_attention_changed(app: &AppHandle, notifier: &Mutex<notify::Notifier>, payload: &serde_json::Value) {
+    refresh_window_title(app);
+    let focused = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false);
+    let Some(notice) = notifier
+        .lock()
+        .ok()
+        .and_then(|mut n| n.on_change(&payload["item"], focused))
+    else {
+        return;
+    };
+    let branch = app
+        .try_state::<commands::StoreState>()
+        .and_then(|s| s.lock().ok().and_then(|st| st.get_session(&notice.session_id).ok()))
+        .map(|s| s.branch_name);
+    let result = app
+        .notification()
+        .builder()
+        .title(branch.as_deref().unwrap_or(APP_TITLE))
+        .body(&notice.summary)
+        .show();
+    if let Err(e) = result {
+        eprintln!("could not show a notification: {e}");
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let db_path = app.path().app_data_dir()?.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
@@ -29,7 +75,12 @@ pub fn run() {
             let store = Arc::new(Mutex::new(store));
 
             let handle = app.handle().clone();
+            let notifier = Mutex::new(notify::Notifier::default());
+            // Called without the store lock held, so the handlers below can read it.
             let emit: sessions::Emitter = Arc::new(move |e: AppEvent| {
+                if e.name == "attention-changed" {
+                    on_attention_changed(&handle, &notifier, &e.payload);
+                }
                 if let Err(err) = handle.emit(e.name, e.payload) {
                     eprintln!("could not emit {}: {err}", e.name);
                 }
@@ -40,6 +91,8 @@ pub fn run() {
                 emit,
             ));
             app.manage(store);
+            // Startup recovery may have opened items.
+            refresh_window_title(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

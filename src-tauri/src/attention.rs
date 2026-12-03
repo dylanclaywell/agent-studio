@@ -31,7 +31,6 @@ pub fn priority(kind: &str) -> i64 {
 }
 
 /// Blocking items stop the agent until the user acts, and are worth a notification.
-#[allow(dead_code)] // used by notifications (Phase 2.3, slice 4)
 pub fn is_blocking(kind: &str) -> bool {
     priority(kind) <= 3
 }

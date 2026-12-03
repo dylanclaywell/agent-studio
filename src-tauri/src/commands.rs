@@ -170,6 +170,7 @@ pub fn default_working_mode(
 
 #[tauri::command]
 pub fn remove_session(
+    app: tauri::AppHandle,
     store: State<'_, StoreState>,
     sessions: State<'_, SessionManager>,
     session_id: String,
@@ -178,8 +179,10 @@ pub fn remove_session(
 ) -> AppResult<()> {
     // The process has to end before its worktree can be deleted.
     sessions.stop(&session_id)?;
-    let store = lock(&store)?;
-    remove_session_impl(&store, &session_id, force, delete_branch)
+    remove_session_impl(&*lock(&store)?, &session_id, force, delete_branch)?;
+    // The session's attention items went with it.
+    crate::refresh_window_title(&app);
+    Ok(())
 }
 
 /// Sends a chat message, starting the agent if it isn't running. `plan` starts a new
