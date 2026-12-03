@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::attention::{self, AttentionItem, NewItem};
+use crate::comments::{Anchor, NewComment, ReviewComment, Side};
 use crate::error::{AppError, AppResult};
 
 const MIGRATIONS: &[&str] = &[
@@ -66,6 +67,24 @@ const MIGRATIONS: &[&str] = &[
         payload    TEXT NOT NULL
     );
     CREATE INDEX chat_history_session ON chat_history(session_id, id);",
+    // 6: review comments (comments.rs)
+    "CREATE TABLE review_comments (
+        id             TEXT PRIMARY KEY,
+        session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        review_id      TEXT,
+        file_path      TEXT NOT NULL,
+        side           TEXT NOT NULL,
+        start_line     INTEGER NOT NULL,
+        end_line       INTEGER NOT NULL,
+        code_snippet   TEXT NOT NULL,
+        context_before TEXT NOT NULL,
+        context_after  TEXT NOT NULL,
+        anchor_ref     TEXT NOT NULL,
+        body           TEXT NOT NULL,
+        status         TEXT NOT NULL DEFAULT 'draft',
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX review_comments_session ON review_comments(session_id);",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -393,6 +412,80 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    pub fn insert_comment(
+        &self,
+        session_id: &str,
+        new: &NewComment,
+        anchor: &Anchor,
+        body: &str,
+    ) -> AppResult<ReviewComment> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.conn.execute(
+            "INSERT INTO review_comments (id, session_id, file_path, side, start_line, end_line,
+                code_snippet, context_before, context_after, anchor_ref, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                id,
+                session_id,
+                new.file_path,
+                new.side.as_str(),
+                new.start_line,
+                new.end_line,
+                anchor.code_snippet,
+                anchor.context_before,
+                anchor.context_after,
+                anchor.anchor_ref,
+                body
+            ],
+        )?;
+        self.get_comment(&id)
+    }
+
+    pub fn get_comment(&self, id: &str) -> AppResult<ReviewComment> {
+        self.conn
+            .query_row(
+                &format!("SELECT {COMMENT_COLUMNS} FROM review_comments WHERE id = ?1"),
+                [id],
+                row_to_comment,
+            )
+            .optional()?
+            .ok_or_else(|| AppError::Invalid(format!("no comment with id {id}")))
+    }
+
+    /// A session's comments, by file, then position, then age.
+    pub fn list_comments(&self, session_id: &str) -> AppResult<Vec<ReviewComment>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COMMENT_COLUMNS} FROM review_comments WHERE session_id = ?1
+             ORDER BY file_path, start_line, created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([session_id], row_to_comment)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Changes a draft's text; submitted comments can't be edited.
+    pub fn update_draft_comment(&self, id: &str, body: &str) -> AppResult<ReviewComment> {
+        let changed = self.conn.execute(
+            "UPDATE review_comments SET body = ?2 WHERE id = ?1 AND status = 'draft'",
+            params![id, body],
+        )?;
+        if changed == 0 {
+            return Err(AppError::Invalid(format!("no draft comment with id {id}")));
+        }
+        self.get_comment(id)
+    }
+
+    /// Deletes a draft; submitted comments stay with their review.
+    pub fn delete_draft_comment(&self, id: &str) -> AppResult<()> {
+        let changed = self.conn.execute(
+            "DELETE FROM review_comments WHERE id = ?1 AND status = 'draft'",
+            [id],
+        )?;
+        if changed == 0 {
+            return Err(AppError::Invalid(format!("no draft comment with id {id}")));
+        }
+        Ok(())
+    }
+
     /// Open items across all sessions, most urgent first, then oldest first.
     pub fn open_attention(&self) -> AppResult<Vec<AttentionItem>> {
         let mut stmt = self.conn.prepare(&format!(
@@ -461,6 +554,29 @@ impl Store {
         let rows = stmt.query_map(params, row_to_attention)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+const COMMENT_COLUMNS: &str = "id, session_id, review_id, file_path, side, start_line, end_line,
+    code_snippet, context_before, context_after, anchor_ref, body, status, created_at";
+
+fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
+    let side: String = row.get(4)?;
+    Ok(ReviewComment {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        review_id: row.get(2)?,
+        file_path: row.get(3)?,
+        side: Side::parse(&side),
+        start_line: row.get(5)?,
+        end_line: row.get(6)?,
+        code_snippet: row.get(7)?,
+        context_before: row.get(8)?,
+        context_after: row.get(9)?,
+        anchor_ref: row.get(10)?,
+        body: row.get(11)?,
+        status: row.get(12)?,
+        created_at: row.get(13)?,
+    })
 }
 
 fn row_to_attention(row: &rusqlite::Row) -> rusqlite::Result<AttentionItem> {

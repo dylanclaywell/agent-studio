@@ -1,5 +1,6 @@
 mod attention;
 mod commands;
+mod comments;
 mod controller;
 mod error;
 mod git;
@@ -112,6 +113,10 @@ pub fn run() {
             commands::read_spec,
             commands::list_changes,
             commands::file_diff,
+            commands::list_comments,
+            commands::add_comment,
+            commands::edit_comment,
+            commands::delete_comment,
             commands::list_settings_files,
             commands::open_settings_file,
             commands::create_local_settings,

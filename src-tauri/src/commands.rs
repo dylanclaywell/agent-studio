@@ -11,6 +11,7 @@ use crate::attention::AttentionItem;
 use crate::controller::Decision;
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
+use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, ChangeSet, FileDiff};
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
@@ -179,6 +180,43 @@ pub fn list_changes(store: State<'_, StoreState>, session_id: String) -> AppResu
 pub fn file_diff(store: State<'_, StoreState>, session_id: String, path: String) -> AppResult<FileDiff> {
     let session = lock(&store)?.get_session(&session_id)?;
     review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path)
+}
+
+/// A session's review comments.
+#[tauri::command]
+pub fn list_comments(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<ReviewComment>> {
+    lock(&store)?.list_comments(&session_id)
+}
+
+/// Saves a draft comment on a line range of a changed file.
+#[tauri::command]
+pub fn add_comment(
+    store: State<'_, StoreState>,
+    session_id: String,
+    comment: NewComment,
+) -> AppResult<ReviewComment> {
+    let store = lock(&store)?;
+    let session = store.get_session(&session_id)?;
+    comments::add(
+        &store,
+        &session_id,
+        Path::new(&session.worktree_path),
+        &session.base_branch,
+        &comment,
+    )
+}
+
+/// Changes a draft comment's text.
+#[tauri::command]
+pub fn edit_comment(store: State<'_, StoreState>, id: String, body: String) -> AppResult<ReviewComment> {
+    let store = lock(&store)?;
+    comments::edit(&store, &id, &body)
+}
+
+/// Deletes a draft comment.
+#[tauri::command]
+pub fn delete_comment(store: State<'_, StoreState>, id: String) -> AppResult<()> {
+    lock(&store)?.delete_draft_comment(&id)
 }
 
 /// The Claude settings files that apply to a session, and whether each exists.
