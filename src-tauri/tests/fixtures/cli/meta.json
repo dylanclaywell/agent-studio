@@ -1,8 +1,7 @@
 {
-  "cli_version": "2.1.334 (Claude Code)",
-  "recorded": "2026-12-02",
   "scenarios": {
     "basic": {
+      "cli_version": "2.1.334 (Claude Code)",
       "args": [
         "-p",
         "--input-format",
@@ -28,6 +27,7 @@
       "cost": 0.001904
     },
     "permissions": {
+      "cli_version": "2.1.334 (Claude Code)",
       "args": [
         "-p",
         "--input-format",
@@ -53,6 +53,7 @@
       "cost": 0.00985491
     },
     "interrupt": {
+      "cli_version": "2.1.334 (Claude Code)",
       "args": [
         "-p",
         "--input-format",
@@ -78,6 +79,7 @@
       "cost": 0.0040161
     },
     "plan": {
+      "cli_version": "2.1.334 (Claude Code)",
       "args": [
         "-p",
         "--input-format",
@@ -103,6 +105,7 @@
       "cost": 0.06986251
     },
     "resume": {
+      "cli_version": "2.1.334 (Claude Code)",
       "args": [
         "-p",
         "--input-format",
@@ -126,6 +129,33 @@
       ],
       "exit": 0,
       "cost": 0.0032376
+    },
+    "question": {
+      "cli_version": "2.1.335 (Claude Code)",
+      "recorded": "2026-12-03",
+      "args": [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--permission-mode",
+        "manual",
+        "--setting-sources",
+        "project,local",
+        "--model",
+        "haiku",
+        "--max-budget-usd",
+        "0.5",
+        "--session-id",
+        "9e1b2d84-05b2-48e2-97de-4a3735c426a1"
+      ],
+      "exit": 0,
+      "cost": 0.00305566
     }
   }
 }

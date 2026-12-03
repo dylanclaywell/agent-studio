@@ -731,6 +731,32 @@
     "requestId": "6f3081c8-0d17-4f4b-a80f-51fe066ba530"
   },
   {
+    "item": {
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "id": "item-1",
+      "kind": "PERMISSION",
+      "payload": {
+        "description": null,
+        "displayName": "ExitPlanMode",
+        "input": {
+          "plan": "# Plan\n\nCreate `notes.txt` in `<REPO>` using the Write tool, with the sole content `plan`.\n",
+          "planFilePath": "<HOME>\\.claude\\plans\\plan-how-to-create-effervescent-stallman.md"
+        },
+        "permissionSuggestions": [],
+        "requestId": "6f3081c8-0d17-4f4b-a80f-51fe066ba530",
+        "toolName": "ExitPlanMode",
+        "toolUseId": "toolu_018p1gvt4rgieEdnE6Fqrshv"
+      },
+      "priority": 1,
+      "requestId": "6f3081c8-0d17-4f4b-a80f-51fe066ba530",
+      "resolvedAt": null,
+      "sessionId": "s1",
+      "summary": "Approve the plan"
+    },
+    "name": "attention-changed",
+    "sessionId": "s1"
+  },
+  {
     "name": "session-status",
     "sessionId": "s1",
     "status": "AWAITING_USER"
@@ -740,6 +766,32 @@
     "requestId": "6f3081c8-0d17-4f4b-a80f-51fe066ba530",
     "sessionId": "s1",
     "state": "resolved"
+  },
+  {
+    "item": {
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "id": "item-1",
+      "kind": "PERMISSION",
+      "payload": {
+        "description": null,
+        "displayName": "ExitPlanMode",
+        "input": {
+          "plan": "# Plan\n\nCreate `notes.txt` in `<REPO>` using the Write tool, with the sole content `plan`.\n",
+          "planFilePath": "<HOME>\\.claude\\plans\\plan-how-to-create-effervescent-stallman.md"
+        },
+        "permissionSuggestions": [],
+        "requestId": "6f3081c8-0d17-4f4b-a80f-51fe066ba530",
+        "toolName": "ExitPlanMode",
+        "toolUseId": "toolu_018p1gvt4rgieEdnE6Fqrshv"
+      },
+      "priority": 1,
+      "requestId": "6f3081c8-0d17-4f4b-a80f-51fe066ba530",
+      "resolvedAt": "2026-01-01T00:00:01.000Z",
+      "sessionId": "s1",
+      "summary": "Approve the plan"
+    },
+    "name": "attention-changed",
+    "sessionId": "s1"
   },
   {
     "name": "session-status",

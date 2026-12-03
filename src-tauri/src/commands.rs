@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::State;
 
+use crate::attention::AttentionItem;
 use crate::controller::Decision;
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
@@ -145,6 +146,12 @@ pub fn list_sessions(
     repo_id: Option<String>,
 ) -> AppResult<Vec<Session>> {
     lock(&store)?.list_sessions(repo_id.as_deref())
+}
+
+/// Open attention items across all sessions, most urgent first.
+#[tauri::command]
+pub fn list_attention(store: State<'_, StoreState>) -> AppResult<Vec<AttentionItem>> {
+    lock(&store)?.open_attention()
 }
 
 /// The working mode a new session in this repository gets if none is chosen.

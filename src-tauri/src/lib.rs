@@ -1,3 +1,4 @@
+mod attention;
 mod commands;
 mod controller;
 mod error;
@@ -24,7 +25,7 @@ pub fn run() {
         .setup(|app| {
             let db_path = app.path().app_data_dir()?.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
-            store.recover_interrupted_sessions()?;
+            attention::recover(&store)?;
             let store = Arc::new(Mutex::new(store));
 
             let handle = app.handle().clone();
@@ -47,6 +48,7 @@ pub fn run() {
             commands::preview_worktree,
             commands::create_session,
             commands::list_sessions,
+            commands::list_attention,
             commands::default_working_mode,
             commands::remove_session,
             commands::send_message,

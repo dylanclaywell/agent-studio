@@ -281,6 +281,38 @@
     "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3"
   },
   {
+    "item": {
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "id": "item-1",
+      "kind": "PERMISSION",
+      "payload": {
+        "description": "a.txt",
+        "displayName": "Write",
+        "input": {
+          "content": "a",
+          "file_path": "<REPO>\\a.txt"
+        },
+        "permissionSuggestions": [
+          {
+            "destination": "session",
+            "mode": "acceptEdits",
+            "type": "setMode"
+          }
+        ],
+        "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3",
+        "toolName": "Write",
+        "toolUseId": "toolu_016vf91TKhLZNC1Gf2VHFUuk"
+      },
+      "priority": 1,
+      "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3",
+      "resolvedAt": null,
+      "sessionId": "s1",
+      "summary": "Write a.txt"
+    },
+    "name": "attention-changed",
+    "sessionId": "s1"
+  },
+  {
     "name": "session-status",
     "sessionId": "s1",
     "status": "AWAITING_USER"
@@ -290,6 +322,38 @@
     "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3",
     "sessionId": "s1",
     "state": "resolved"
+  },
+  {
+    "item": {
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "id": "item-1",
+      "kind": "PERMISSION",
+      "payload": {
+        "description": "a.txt",
+        "displayName": "Write",
+        "input": {
+          "content": "a",
+          "file_path": "<REPO>\\a.txt"
+        },
+        "permissionSuggestions": [
+          {
+            "destination": "session",
+            "mode": "acceptEdits",
+            "type": "setMode"
+          }
+        ],
+        "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3",
+        "toolName": "Write",
+        "toolUseId": "toolu_016vf91TKhLZNC1Gf2VHFUuk"
+      },
+      "priority": 1,
+      "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3",
+      "resolvedAt": "2026-01-01T00:00:01.000Z",
+      "sessionId": "s1",
+      "summary": "Write a.txt"
+    },
+    "name": "attention-changed",
+    "sessionId": "s1"
   },
   {
     "name": "session-status",
@@ -1253,6 +1317,44 @@
     "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0"
   },
   {
+    "item": {
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "id": "item-2",
+      "kind": "PERMISSION",
+      "payload": {
+        "description": "Stage a.txt in git",
+        "displayName": "Bash",
+        "input": {
+          "command": "git add a.txt",
+          "description": "Stage a.txt in git"
+        },
+        "permissionSuggestions": [
+          {
+            "behavior": "allow",
+            "destination": "localSettings",
+            "rules": [
+              {
+                "ruleContent": "git add *",
+                "toolName": "Bash"
+              }
+            ],
+            "type": "addRules"
+          }
+        ],
+        "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0",
+        "toolName": "Bash",
+        "toolUseId": "toolu_01V325wtLd7TbkK7NcCGbgjC"
+      },
+      "priority": 1,
+      "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0",
+      "resolvedAt": null,
+      "sessionId": "s1",
+      "summary": "Run: git add a.txt"
+    },
+    "name": "attention-changed",
+    "sessionId": "s1"
+  },
+  {
     "name": "session-status",
     "sessionId": "s1",
     "status": "AWAITING_USER"
@@ -1262,6 +1364,44 @@
     "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0",
     "sessionId": "s1",
     "state": "resolved"
+  },
+  {
+    "item": {
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "id": "item-2",
+      "kind": "PERMISSION",
+      "payload": {
+        "description": "Stage a.txt in git",
+        "displayName": "Bash",
+        "input": {
+          "command": "git add a.txt",
+          "description": "Stage a.txt in git"
+        },
+        "permissionSuggestions": [
+          {
+            "behavior": "allow",
+            "destination": "localSettings",
+            "rules": [
+              {
+                "ruleContent": "git add *",
+                "toolName": "Bash"
+              }
+            ],
+            "type": "addRules"
+          }
+        ],
+        "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0",
+        "toolName": "Bash",
+        "toolUseId": "toolu_01V325wtLd7TbkK7NcCGbgjC"
+      },
+      "priority": 1,
+      "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0",
+      "resolvedAt": "2026-01-01T00:00:01.000Z",
+      "sessionId": "s1",
+      "summary": "Run: git add a.txt"
+    },
+    "name": "attention-changed",
+    "sessionId": "s1"
   },
   {
     "name": "session-status",

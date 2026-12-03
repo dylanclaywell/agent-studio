@@ -3,6 +3,9 @@
 //
 //   node scripts/record-cli-fixtures.mjs [path-to-claude]
 //   node scripts/record-cli-fixtures.mjs --rescrub   (re-scrub existing files only)
+//   node scripts/record-cli-fixtures.mjs --only question,plan
+//       (record only these scenarios; the others' files and meta.json entries are kept,
+//        and each scenario's entry says which CLI version recorded it)
 //
 // Spends a small amount of money (uses haiku, capped by --max-budget-usd). Every
 // session runs in a throwaway git repository in the temp directory. User settings
@@ -24,7 +27,11 @@ import path from "node:path";
 import readline from "node:readline";
 
 const args = process.argv.slice(2);
-const CLAUDE = args.find((a) => !a.startsWith("--")) ?? path.join(os.homedir(), ".local", "bin", "claude.exe");
+const onlyIndex = args.indexOf("--only");
+const ONLY = onlyIndex >= 0 ? new Set(args[onlyIndex + 1].split(",")) : null;
+const CLAUDE =
+  args.find((a, i) => !a.startsWith("--") && (onlyIndex < 0 || i !== onlyIndex + 1)) ??
+  path.join(os.homedir(), ".local", "bin", "claude.exe");
 const OUT_DIR = path.resolve(import.meta.dirname, "..", "src-tauri", "tests", "fixtures", "cli");
 const TURN_TIMEOUT_MS = 180_000;
 
@@ -316,6 +323,31 @@ async function plan() {
   return { id, meta: await s.close() };
 }
 
+/**
+ * AskUserQuestion: does it arrive as can_use_tool, and does allowing it with an
+ * `answers` map (question text -> chosen label, as the Agent SDK documents) give the
+ * agent the answer? The agent repeats the answer, so the result shows whether it did.
+ */
+async function question() {
+  const id = randomUUID();
+  const s = new Session("question", [...baseArgs("manual"), "--session-id", id], (req) => {
+    if (req.tool_name === "AskUserQuestion") {
+      const answers = Object.fromEntries(
+        (req.input?.questions ?? []).map((q) => [q.question, q.options?.at(-1)?.label ?? "blue"]),
+      );
+      console.log(`[question] answering ${JSON.stringify(answers)}`);
+      return { behavior: "allow", updatedInput: { ...req.input, answers } };
+    }
+    return { behavior: "deny", message: "Only AskUserQuestion is allowed here." };
+  });
+  await s.initialize();
+  await s.turn(
+    id,
+    "Use the AskUserQuestion tool to ask me which color I prefer, with the options red, green and blue. Then reply with exactly: You chose <color>.",
+  );
+  return { id, meta: await s.close() };
+}
+
 /** Resumes the basic session in a new process; the CLI should remember the earlier turn. */
 async function resume(basicId) {
   const s = new Session("resume", [...baseArgs("manual"), "--resume", basicId], () => ({ behavior: "deny", message: "no tools" }));
@@ -328,16 +360,36 @@ async function resume(basicId) {
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 console.log(`CLI ${version}, repo ${repo}`);
-const meta = { cli_version: version, recorded: new Date().toISOString().slice(0, 10), scenarios: {} };
+const metaFile = path.join(OUT_DIR, "meta.json");
+const previous = ONLY && fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, "utf8")) : null;
+// Older meta.json files have one top-level version; carry it onto the kept scenarios.
+const kept = Object.fromEntries(
+  Object.entries(previous?.scenarios ?? {}).map(([k, m]) => [k, { cli_version: previous.cli_version, ...m }]),
+);
+const meta = { scenarios: kept };
+const recorded = {};
+const run = async (name, fn) => {
+  if (ONLY && !ONLY.has(name)) return null;
+  const r = await fn();
+  meta.scenarios[name] = recorded[name] = {
+    cli_version: version,
+    recorded: new Date().toISOString().slice(0, 10),
+    ...r.meta,
+  };
+  return r;
+};
 try {
-  const b = await basic();
-  meta.scenarios.basic = b.meta;
-  meta.scenarios.permissions = (await permissions()).meta;
-  meta.scenarios.interrupt = (await interrupt()).meta;
-  meta.scenarios.plan = (await plan()).meta;
-  meta.scenarios.resume = (await resume(b.id)).meta;
+  // resume needs a basic session to resume, so --only resume records basic too.
+  const b = await run("basic", basic) ?? (ONLY?.has("resume") ? await run("basic", basic) : null);
+  await run("permissions", permissions);
+  await run("interrupt", interrupt);
+  await run("plan", plan);
+  await run("question", question);
+  if (b) await run("resume", () => resume(b.id));
 } finally {
-  fs.writeFileSync(path.join(OUT_DIR, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
-  const total = Object.values(meta.scenarios).reduce((s, m) => s + m.cost, 0);
+  fs.writeFileSync(metaFile, JSON.stringify(meta, null, 2) + "\n");
+  const stale = Object.entries(meta.scenarios).filter(([, m]) => m.cli_version !== version);
+  if (stale.length) console.warn(`Recorded with an older CLI: ${stale.map(([k]) => k).join(", ")}`);
+  const total = Object.values(recorded).reduce((s, m) => s + m.cost, 0);
   console.log(`Total cost $${total.toFixed(4)}. Temp repo left at ${repo}`);
 }

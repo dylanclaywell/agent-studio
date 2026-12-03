@@ -454,7 +454,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
-    const SCENARIOS: &[&str] = &["basic", "permissions", "interrupt", "plan", "resume"];
+    const SCENARIOS: &[&str] = &["basic", "permissions", "interrupt", "plan", "question", "resume"];
 
     fn fixture_lines(name: &str, stream: &str) -> Vec<String> {
         let path: PathBuf = [
@@ -623,6 +623,38 @@ mod tests {
         assert_eq!(r[0].result, None);
         assert!(!r[0].errors.is_empty());
         assert_eq!(r[1].result.as_deref(), Some("still-here"));
+    }
+
+    #[test]
+    fn a_question_is_a_permission_request_answered_with_answers() {
+        let evs = events("question");
+        let reqs = permission_requests(&evs);
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].tool_name, "AskUserQuestion");
+        let q = &reqs[0].input["questions"][0];
+        assert!(q["question"].is_string() && q["options"].as_array().is_some_and(|o| o.len() == 3));
+
+        // The recorded answer: allow, with the questions plus an `answers` map.
+        let sent = fixture_lines("question", "stdin");
+        let answer: Value = sent
+            .iter()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|v| v["type"] == "control_response")
+            .unwrap();
+        let body = &answer["response"]["response"];
+        assert_eq!(body["behavior"], "allow");
+        let chosen = body["updatedInput"]["answers"][q["question"].as_str().unwrap()]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let results: Vec<_> = evs
+            .iter()
+            .filter_map(|e| match e {
+                Event::Result(r) => r.result.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results, [format!("You chose {chosen}.")]);
     }
 
     #[test]

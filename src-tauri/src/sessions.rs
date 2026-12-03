@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::process::Connection;
 use crate::protocol::Event;
 use crate::store::Store;
-use crate::{git, launch, modes};
+use crate::{attention, git, launch, modes};
 
 /// How long the CLI gets to answer the startup handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -205,13 +205,16 @@ impl SessionManager {
             Ok(ok) => ok,
             Err(e) => {
                 let msg = format!("could not start the agent: {e}");
-                lock(&self.store)?.set_session_state(
-                    session_id,
-                    controller::status::ERROR,
-                    None,
-                )?;
+                let items = {
+                    let store = lock(&self.store)?;
+                    store.set_session_state(session_id, controller::status::ERROR, None)?;
+                    attention::error(&store, session_id, &format!("Could not start the agent: {e}"))?
+                };
                 self.send_event("session-status", session_id, json!({ "status": "ERROR" }));
                 self.send_event("session-problem", session_id, json!({ "message": msg }));
+                for item in items {
+                    self.send_event("attention-changed", session_id, json!({ "item": item }));
+                }
                 return Err(AppError::Invalid(msg));
             }
         };
@@ -255,6 +258,7 @@ impl SessionManager {
             };
             // Each update is saved before it is sent, so a listener that reloads from
             // the store on an event sees what the event says.
+            let attention = with_store(&store, |st| attention::apply(st, &id, &update));
             let saved = match update {
                 Update::Status(s) => {
                     status = s;
@@ -315,7 +319,12 @@ impl SessionManager {
                     Ok(())
                 }
             };
-            if let Err(e) = saved {
+            let attention = attention.map(|items| {
+                for item in items {
+                    send("attention-changed", json!({ "item": item }));
+                }
+            });
+            if let Err(e) = saved.and(attention) {
                 eprintln!("[session {id}] could not save session state: {e}");
                 send(
                     "session-problem",
@@ -331,7 +340,7 @@ impl SessionManager {
     }
 }
 
-fn with_store(store: &Mutex<Store>, f: impl FnOnce(&Store) -> AppResult<()>) -> AppResult<()> {
+fn with_store<T>(store: &Mutex<Store>, f: impl FnOnce(&Store) -> AppResult<T>) -> AppResult<T> {
     f(&*lock(store)?)
 }
 
@@ -437,6 +446,10 @@ mod tests {
             self.until(name, |e| e.name == name).pop().unwrap()
         }
 
+        fn open_attention(&self) -> Vec<attention::AttentionItem> {
+            self.store.lock().unwrap().open_attention().unwrap()
+        }
+
         fn session(&self) -> crate::store::Session {
             self.store
                 .lock()
@@ -529,6 +542,11 @@ mod tests {
             e.name == "session-status" && e.payload["status"] == "AWAITING_USER"
         });
         assert_eq!(h.session().status, status::AWAITING_USER);
+        let open = h.open_attention();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].kind, attention::kind::PERMISSION);
+        assert_eq!(open[0].request_id.as_deref(), Some(request_id.as_str()));
+        assert_eq!(open[0].summary, "Approve the plan");
 
         h.manager
             .respond_permission(&h.session_id, &request_id, Decision::AllowOnce)
@@ -536,6 +554,10 @@ mod tests {
         h.until("resolved", |e| {
             e.name == "session-permission" && e.payload["requestId"] == request_id.as_str()
         });
+        let item = h.until_named("attention-changed");
+        assert_eq!(item.payload["item"]["requestId"], request_id.as_str());
+        assert!(item.payload["item"]["resolvedAt"].is_string());
+        assert!(h.open_attention().is_empty());
         h.until_named("session-turn");
         let sent = h.fakes.lock().unwrap()[0].sent_json();
         assert!(
@@ -560,12 +582,16 @@ mod tests {
         });
         assert_eq!(h.session().status, status::ERROR);
         assert!(!h.manager.is_running(&h.session_id));
+        let open = h.open_attention();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].kind, attention::kind::ERROR);
 
         h.manager
             .send_message(&h.session_id, "again", false)
             .unwrap();
         h.until_named("session-turn");
         assert!(h.launches.lock().unwrap()[1].resume);
+        assert!(h.open_attention().is_empty(), "running again clears the error");
     }
 
     #[test]
@@ -579,6 +605,14 @@ mod tests {
         h.until_named("session-problem");
         assert_eq!(h.session().status, status::ERROR);
         assert!(!h.manager.is_running(&h.session_id));
+        let item = h.until_named("attention-changed");
+        assert_eq!(item.payload["item"]["kind"], "ERROR");
+        assert!(
+            item.payload["item"]["summary"]
+                .as_str()
+                .unwrap()
+                .starts_with("Could not start the agent")
+        );
     }
 
     #[test]
@@ -628,21 +662,12 @@ mod tests {
         let mut stale = Vec::new();
         for name in ["basic", "permissions", "interrupt", "plan"] {
             let recorded = record_frontend_events(name);
-            let text = serde_json::to_string_pretty(&recorded).unwrap()
-                + "
-";
+            let text = serde_json::to_string_pretty(&recorded).unwrap() + "\n";
             let path = dir.join(format!("{name}.json"));
             if update {
                 std::fs::create_dir_all(&dir).unwrap();
                 std::fs::write(&path, &text).unwrap();
-            } else if std::fs::read_to_string(&path).ok().as_deref().map(|t| {
-                t.replace(
-                    "
-", "
-",
-                )
-            }) != Some(text)
-            {
+            } else if !fixture_matches(std::fs::read_to_string(&path).ok().as_deref(), &text) {
                 stale.push(name);
             }
         }
@@ -652,17 +677,45 @@ mod tests {
         );
     }
 
+    /// A checkout with CRLF line endings holds the same content.
+    fn fixture_matches(on_disk: Option<&str>, expected: &str) -> bool {
+        on_disk.is_some_and(|t| t.replace("\r\n", "\n") == expected)
+    }
+
+    #[test]
+    fn fixture_comparison_ignores_crlf_checkouts() {
+        // Regression: the CRLF -> LF replacement was written with literal line breaks,
+        // so it replaced "\n" with "\n" and a CRLF checkout always looked stale.
+        assert!(fixture_matches(Some("[\r\n  1\r\n]\r\n"), "[\n  1\n]\n"));
+        assert!(!fixture_matches(Some("[\n  2\n]\n"), "[\n  1\n]\n"));
+        assert!(!fixture_matches(None, "[]\n"));
+    }
+
     /// Drives one recorded session like a user would and returns every event, in order,
     /// with the user's actions (`user-send`, `user-answer`, `user-interrupt`) between them.
     fn record_frontend_events(fixture: &'static str) -> Vec<Value> {
         let h = harness(&[fixture]);
         let mut log: Vec<Value> = Vec::new();
         let id = h.session_id.clone();
+        // Attention item ids and times differ on every run; number the ids in order of
+        // appearance and fix the times, so the files only change when behavior does.
+        let item_ids = std::cell::RefCell::new(HashMap::<String, String>::new());
         let record = |e: AppEvent| {
             let mut v = e.payload;
             v["sessionId"] = "s1".into();
             if e.name == "session-info" {
                 v["info"] = json!({});
+            }
+            if let Some(item) = v.get_mut("item").and_then(Value::as_object_mut) {
+                let mut ids = item_ids.borrow_mut();
+                let n = ids.len() + 1;
+                let id = item["id"].as_str().unwrap_or_default().to_string();
+                item["id"] = ids.entry(id).or_insert_with(|| format!("item-{n}")).clone().into();
+                item["sessionId"] = "s1".into();
+                item["createdAt"] = "2026-01-01T00:00:00.000Z".into();
+                if item["resolvedAt"].is_string() {
+                    item["resolvedAt"] = "2026-01-01T00:00:01.000Z".into();
+                }
             }
             v["name"] = e.name.into();
             v

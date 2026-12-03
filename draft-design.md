@@ -321,7 +321,8 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Event | `session-problem` | `{ sessionId, message }` | Something failed but the session goes on (e.g. a refused control request). |
 | Event | `session-exited` | `{ sessionId, error }` | The process ended; `error` is set if it wasn't asked to stop. |
 | Event | `session-info` | `{ sessionId, info }` | The `initialize` handshake response (commands, skills, models), without the account. |
-| Event | `attention-changed` | `{ item }` | Item created or resolved. |
+| Command | `list_attention` | — | Open attention items across all sessions, most urgent first. |
+| Event | `attention-changed` | `{ sessionId, item }` | Item created or resolved (`resolvedAt` set). |
 | Event | `diff-changed` | `{ sessionId }` | Worktree changed; frontend refreshes the diff and re-anchors comments. |
 
 ---
@@ -347,8 +348,9 @@ Re-checked against CLI 2.1.334 while recording fixtures (`scripts/record-cli-fix
 11. **`total_cost_usd` is a running total for the CLI process**, not the turn's cost, and starts again from zero when the process restarts (including `--resume`). Per-session cost tracking adds up the differences between results and handles restarts.
 12. **`set_permission_mode` takes the reported names** (`default`, `auto`, `acceptEdits`, `plan`, ...); `manual` is accepted as an alias and reported back as `default`. Unknown names get an error response listing the valid modes. Needs no model call, so `real_cli_set_permission_mode_names` re-checks it for free.
 13. **The `initialize` response includes the user's account** (email, organization). Don't put it in logs or anything shared; the recording script redacts it.
+14. **Agent questions** (CLI 2.1.335, `question` fixture): `AskUserQuestion` arrives as a `can_use_tool` request with `input.questions` (each with `question`, `header`, `options[{label, description}]`, `multiSelect`) and `requires_user_interaction: true`. Allowing it with `updatedInput` set to the input plus `answers: { "<question text>": "<label>" }` answers it: the agent's tool result reads `"Which color do you prefer?"="Blue"`. The app files these as `QUESTION` attention items.
 
-Still unverified: whether `auto`'s classifier ever escalates to the host, agent questions (`AskUserQuestion`) in headless mode, rewriting a suggestion's `destination` to `session` (see §5.4), and whether the CLI accepts the app's error response to a control request it doesn't support.
+Still unverified: whether `auto`'s classifier ever escalates to the host, rewriting a suggestion's `destination` to `session` (see §5.4), and whether the CLI accepts the app's error response to a control request it doesn't support.
 
 ### Phase 1: Foundation
 1. Scaffold Tauri 2 + Vue 3 + Tailwind; SQLite store.

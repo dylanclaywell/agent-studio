@@ -9,6 +9,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+use crate::attention::{self, AttentionItem, NewItem};
 use crate::error::{AppError, AppResult};
 
 const MIGRATIONS: &[&str] = &[
@@ -43,7 +44,23 @@ const MIGRATIONS: &[&str] = &[
     // 3: session cost, and whether the CLI conversation exists yet (--session-id vs --resume)
     "ALTER TABLE sessions ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
     ALTER TABLE sessions ADD COLUMN conversation_started INTEGER NOT NULL DEFAULT 0;",
+    // 4: attention items (things waiting on the user)
+    "CREATE TABLE attention_items (
+        id          TEXT PRIMARY KEY,
+        session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,
+        priority    INTEGER NOT NULL,
+        summary     TEXT NOT NULL,
+        payload     TEXT NOT NULL DEFAULT 'null',
+        request_id  TEXT,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        resolved_at TEXT
+    );
+    CREATE INDEX attention_items_open ON attention_items(session_id) WHERE resolved_at IS NULL;",
 ];
+
+const ATTENTION_COLUMNS: &str =
+    "id, session_id, kind, priority, summary, payload, request_id, created_at, resolved_at";
 
 /// Statuses that mean a CLI process was running. No process survives an app restart.
 const LIVE_STATUSES: &[&str] = &["PLANNING", "RUNNING", "AWAITING_USER"];
@@ -296,6 +313,115 @@ impl Store {
             .execute("DELETE FROM sessions WHERE id = ?1", [id])?;
         Ok(())
     }
+
+    pub fn insert_attention(&self, session_id: &str, item: &NewItem) -> AppResult<AttentionItem> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.conn.execute(
+            "INSERT INTO attention_items (id, session_id, kind, priority, summary, payload, request_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                id,
+                session_id,
+                item.kind,
+                attention::priority(item.kind),
+                item.summary,
+                item.payload.to_string(),
+                item.request_id
+            ],
+        )?;
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {ATTENTION_COLUMNS} FROM attention_items WHERE id = ?1"),
+                [&id],
+                row_to_attention,
+            )?)
+    }
+
+    /// Open items across all sessions, most urgent first, then oldest first.
+    pub fn open_attention(&self) -> AppResult<Vec<AttentionItem>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ATTENTION_COLUMNS} FROM attention_items WHERE resolved_at IS NULL
+             ORDER BY priority, created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([], row_to_attention)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn open_attention_of_kind(
+        &self,
+        session_id: &str,
+        kind: &str,
+    ) -> AppResult<Option<AttentionItem>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {ATTENTION_COLUMNS} FROM attention_items
+                     WHERE session_id = ?1 AND kind = ?2 AND resolved_at IS NULL"
+                ),
+                [session_id, kind],
+                row_to_attention,
+            )
+            .optional()?)
+    }
+
+    pub fn resolve_attention_for_request(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> AppResult<Vec<AttentionItem>> {
+        self.resolve_attention_where("session_id = ?1 AND request_id = ?2", params![
+            session_id, request_id
+        ])
+    }
+
+    pub fn resolve_attention_of_kinds(
+        &self,
+        session_id: &str,
+        kinds: &[&str],
+    ) -> AppResult<Vec<AttentionItem>> {
+        let kinds = serde_json::to_string(kinds).unwrap_or_default();
+        self.resolve_attention_where(
+            "session_id = ?1 AND kind IN (SELECT value FROM json_each(?2))",
+            params![session_id, kinds],
+        )
+    }
+
+    pub fn resolve_all_attention_of_kinds(&self, kinds: &[&str]) -> AppResult<Vec<AttentionItem>> {
+        let kinds = serde_json::to_string(kinds).unwrap_or_default();
+        self.resolve_attention_where("kind IN (SELECT value FROM json_each(?1))", params![kinds])
+    }
+
+    /// Resolves the open items matching `filter`, and returns them as resolved.
+    fn resolve_attention_where(
+        &self,
+        filter: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> AppResult<Vec<AttentionItem>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "UPDATE attention_items SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE resolved_at IS NULL AND {filter} RETURNING {ATTENTION_COLUMNS}"
+        ))?;
+        let rows = stmt.query_map(params, row_to_attention)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+fn row_to_attention(row: &rusqlite::Row) -> rusqlite::Result<AttentionItem> {
+    let payload: String = row.get(5)?;
+    Ok(AttentionItem {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        kind: row.get(2)?,
+        priority: row.get(3)?,
+        summary: row.get(4)?,
+        // Written by insert_attention from a Value, so it parses; fall back rather than fail.
+        payload: serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null),
+        request_id: row.get(6)?,
+        created_at: row.get(7)?,
+        resolved_at: row.get(8)?,
+    })
 }
 
 fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
