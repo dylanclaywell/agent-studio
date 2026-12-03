@@ -25,21 +25,25 @@ export async function stop(sessionId: string) {
   await report(sessionId, () => api.stopSession(sessionId));
 }
 
-/** `label` is what the card shows as the answer. */
+/**
+ * Answers a permission or question card (`itemId` is its attention item). `label` is
+ * what the card shows as the answer; `answers` is for questions.
+ */
 export async function answerPermission(
   sessionId: string,
-  requestId: string,
+  itemId: string,
   decision: PermissionDecision,
   label: string,
   message?: string,
+  answers?: Record<string, string>,
 ) {
   const chat = chatFor(sessionId);
-  markAnswered(chat, requestId, label);
+  markAnswered(chat, itemId, label);
   try {
-    await api.respondPermission(sessionId, requestId, decision, message);
+    await api.respondPermission(itemId, decision, message, answers);
   } catch (e) {
     // Put the card back so it can be answered again.
-    const card = chat.items.find((i) => i.kind === "permission" && i.id === requestId);
+    const card = chat.items.find((i) => i.kind === "permission" && i.id === itemId);
     if (card?.kind === "permission") {
       card.state = "pending";
       card.answer = null;

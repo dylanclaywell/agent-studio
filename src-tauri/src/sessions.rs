@@ -120,16 +120,31 @@ impl SessionManager {
         self.command(session_id, Command::Interrupt)
     }
 
-    pub fn respond_permission(
-        &self,
-        session_id: &str,
-        request_id: &str,
-        decision: Decision,
-    ) -> AppResult<()> {
+    /// Answers the permission request or question behind an open attention item.
+    pub fn respond_permission(&self, item_id: &str, decision: Decision) -> AppResult<()> {
+        let item = lock(&self.store)?.get_attention(item_id)?;
+        if item.resolved_at.is_some() {
+            return Err(AppError::Invalid("this request has already been answered".into()));
+        }
+        let Some(request_id) = item.request_id else {
+            return Err(AppError::Invalid("this item isn't a request to answer".into()));
+        };
+        // Either can be denied; a question is otherwise answered, a permission allowed.
+        let is_question = item.kind == attention::kind::QUESTION;
+        let fits = match decision {
+            Decision::Deny(_) => true,
+            Decision::Answer(_) => is_question,
+            Decision::AllowOnce | Decision::AllowForSession => !is_question,
+        };
+        if !fits {
+            return Err(AppError::Invalid(
+                "a question takes answers, and a permission takes allow or deny".into(),
+            ));
+        }
         self.command(
-            session_id,
+            &item.session_id,
             Command::Answer {
-                request_id: request_id.into(),
+                request_id,
                 decision,
             },
         )
@@ -282,20 +297,8 @@ impl SessionManager {
                     send("session-stream", json!({ "event": event }));
                     r
                 }
-                Update::PermissionPending(request) => {
-                    send(
-                        "session-permission",
-                        json!({ "state": "pending", "request": request }),
-                    );
-                    Ok(())
-                }
-                Update::PermissionResolved { request_id } => {
-                    send(
-                        "session-permission",
-                        json!({ "state": "resolved", "requestId": request_id }),
-                    );
-                    Ok(())
-                }
+                // Reported as attention items (below).
+                Update::PermissionPending(_) | Update::PermissionResolved { .. } => Ok(()),
                 Update::TurnEnded { result, cost_usd } => {
                     let r = with_store(&store, |st| st.add_session_cost(&id, cost_usd));
                     send(
@@ -531,11 +534,12 @@ mod tests {
         assert_eq!(h.launches.lock().unwrap()[0].permission_mode, "plan");
 
         let pending = h.until("permission", |e| {
-            e.name == "session-permission" && e.payload["state"] == "pending"
+            e.name == "attention-changed" && e.payload["item"]["resolvedAt"].is_null()
         });
-        let request = &pending.last().unwrap().payload["request"];
-        assert_eq!(request["toolName"], "ExitPlanMode");
-        let request_id = request["requestId"].as_str().unwrap().to_string();
+        let item = &pending.last().unwrap().payload["item"];
+        assert_eq!(item["payload"]["toolName"], "ExitPlanMode");
+        let item_id = item["id"].as_str().unwrap().to_string();
+        let request_id = item["requestId"].as_str().unwrap().to_string();
         // Regression: the status event used to be sent before the status was saved, so
         // reading the store on the event could see the old status.
         h.until("awaiting user", |e| {
@@ -548,16 +552,19 @@ mod tests {
         assert_eq!(open[0].request_id.as_deref(), Some(request_id.as_str()));
         assert_eq!(open[0].summary, "Approve the plan");
 
+        // A plan approval is a permission, not a question.
+        let answers = Decision::Answer([("q".to_string(), "a".to_string())].into());
+        assert!(h.manager.respond_permission(&item_id, answers).is_err());
+
         h.manager
-            .respond_permission(&h.session_id, &request_id, Decision::AllowOnce)
+            .respond_permission(&item_id, Decision::AllowOnce)
             .unwrap();
-        h.until("resolved", |e| {
-            e.name == "session-permission" && e.payload["requestId"] == request_id.as_str()
-        });
         let item = h.until_named("attention-changed");
-        assert_eq!(item.payload["item"]["requestId"], request_id.as_str());
+        assert_eq!(item.payload["item"]["id"], item_id.as_str());
         assert!(item.payload["item"]["resolvedAt"].is_string());
         assert!(h.open_attention().is_empty());
+        let again = h.manager.respond_permission(&item_id, Decision::AllowOnce);
+        assert!(again.unwrap_err().to_string().contains("already been answered"));
         h.until_named("session-turn");
         let sent = h.fakes.lock().unwrap()[0].sent_json();
         assert!(
@@ -619,11 +626,23 @@ mod tests {
     fn commands_need_a_running_session() {
         let h = harness(&[]);
         assert!(h.manager.interrupt(&h.session_id).is_err());
-        assert!(
-            h.manager
-                .respond_permission(&h.session_id, "r", Decision::AllowOnce)
-                .is_err()
-        );
+        assert!(h.manager.respond_permission("no-such-item", Decision::AllowOnce).is_err());
+        let item = h
+            .store
+            .lock()
+            .unwrap()
+            .insert_attention(
+                &h.session_id,
+                &attention::NewItem {
+                    kind: attention::kind::PERMISSION,
+                    summary: "Run: ls".into(),
+                    payload: Value::Null,
+                    request_id: Some("r".into()),
+                },
+            )
+            .unwrap();
+        let err = h.manager.respond_permission(&item.id, Decision::AllowOnce).unwrap_err();
+        assert!(err.to_string().contains("isn't running"));
         // Stopping something that isn't running is fine.
         h.manager.stop(&h.session_id).unwrap();
     }
@@ -660,7 +679,7 @@ mod tests {
             .collect();
         let update = std::env::var_os("AGENT_STUDIO_UPDATE_FIXTURES").is_some();
         let mut stale = Vec::new();
-        for name in ["basic", "permissions", "interrupt", "plan"] {
+        for name in ["basic", "permissions", "interrupt", "plan", "question"] {
             let recorded = record_frontend_events(name);
             let text = serde_json::to_string_pretty(&recorded).unwrap() + "\n";
             let path = dir.join(format!("{name}.json"));
@@ -724,11 +743,16 @@ mod tests {
             log.push(json!({ "name": "user-send", "text": text }));
             h.manager.send_message(&id, text, plan).unwrap();
         };
-        let answer = |log: &mut Vec<Value>, request_id: &str, decision: Decision, label: &str| {
-            log.push(json!({ "name": "user-answer", "requestId": request_id, "answer": label }));
-            h.manager
-                .respond_permission(&id, request_id, decision)
+        // Answers by the item id the log shows, which stands for the real one.
+        let answer = |log: &mut Vec<Value>, item_id: &str, decision: Decision, label: &str| {
+            log.push(json!({ "name": "user-answer", "itemId": item_id, "answer": label }));
+            let real = item_ids
+                .borrow()
+                .iter()
+                .find(|(_, shown)| shown.as_str() == item_id)
+                .map(|(real, _)| real.clone())
                 .unwrap();
+            h.manager.respond_permission(&real, decision).unwrap();
         };
         // Reads events into the log until one matches; returns it.
         let wait = |log: &mut Vec<Value>, pred: &dyn Fn(&Value) -> bool| -> Value {
@@ -742,8 +766,8 @@ mod tests {
             }
         };
         let is = |name: &'static str| move |v: &Value| v["name"] == name;
-        let pending = |v: &Value| v["name"] == "session-permission" && v["state"] == "pending";
-        let request_id = |v: &Value| v["request"]["requestId"].as_str().unwrap().to_string();
+        let pending = |v: &Value| v["name"] == "attention-changed" && v["item"]["resolvedAt"].is_null();
+        let item_id = |v: &Value| v["item"]["id"].as_str().unwrap().to_string();
 
         match fixture {
             "basic" => {
@@ -756,7 +780,7 @@ mod tests {
                 let p = wait(&mut log, &pending);
                 answer(
                     &mut log,
-                    &request_id(&p),
+                    &item_id(&p),
                     Decision::AllowForSession,
                     "allowForSession",
                 );
@@ -767,7 +791,7 @@ mod tests {
                 let deny = "Not now. Tell me you were denied and stop.";
                 answer(
                     &mut log,
-                    &request_id(&p),
+                    &item_id(&p),
                     Decision::Deny(deny.into()),
                     "deny",
                 );
@@ -796,7 +820,18 @@ mod tests {
                     true,
                 );
                 let p = wait(&mut log, &pending);
-                answer(&mut log, &request_id(&p), Decision::AllowOnce, "allowOnce");
+                answer(&mut log, &item_id(&p), Decision::AllowOnce, "allowOnce");
+                wait(&mut log, &is("session-turn"));
+            }
+            "question" => {
+                send(&mut log, "Ask me which color I prefer.", false);
+                let p = wait(&mut log, &pending);
+                let q = p["item"]["payload"]["input"]["questions"][0]["question"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                let answers = [(q, "Blue".to_string())].into();
+                answer(&mut log, &item_id(&p), Decision::Answer(answers), "Blue");
                 wait(&mut log, &is("session-turn"));
             }
             other => panic!("no script for {other}"),

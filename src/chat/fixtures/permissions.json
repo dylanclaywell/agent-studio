@@ -253,34 +253,6 @@
     "sessionId": "s1"
   },
   {
-    "name": "session-permission",
-    "request": {
-      "description": "a.txt",
-      "displayName": "Write",
-      "input": {
-        "content": "a",
-        "file_path": "<REPO>\\a.txt"
-      },
-      "permissionSuggestions": [
-        {
-          "destination": "session",
-          "mode": "acceptEdits",
-          "type": "setMode"
-        }
-      ],
-      "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3",
-      "toolName": "Write",
-      "toolUseId": "toolu_016vf91TKhLZNC1Gf2VHFUuk"
-    },
-    "sessionId": "s1",
-    "state": "pending"
-  },
-  {
-    "answer": "allowForSession",
-    "name": "user-answer",
-    "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3"
-  },
-  {
     "item": {
       "createdAt": "2026-01-01T00:00:00.000Z",
       "id": "item-1",
@@ -313,15 +285,14 @@
     "sessionId": "s1"
   },
   {
+    "answer": "allowForSession",
+    "itemId": "item-1",
+    "name": "user-answer"
+  },
+  {
     "name": "session-status",
     "sessionId": "s1",
     "status": "AWAITING_USER"
-  },
-  {
-    "name": "session-permission",
-    "requestId": "5620dab9-2caf-49f7-bac9-e3434909b3f3",
-    "sessionId": "s1",
-    "state": "resolved"
   },
   {
     "item": {
@@ -1283,40 +1254,6 @@
     "sessionId": "s1"
   },
   {
-    "name": "session-permission",
-    "request": {
-      "description": "Stage a.txt in git",
-      "displayName": "Bash",
-      "input": {
-        "command": "git add a.txt",
-        "description": "Stage a.txt in git"
-      },
-      "permissionSuggestions": [
-        {
-          "behavior": "allow",
-          "destination": "localSettings",
-          "rules": [
-            {
-              "ruleContent": "git add *",
-              "toolName": "Bash"
-            }
-          ],
-          "type": "addRules"
-        }
-      ],
-      "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0",
-      "toolName": "Bash",
-      "toolUseId": "toolu_01V325wtLd7TbkK7NcCGbgjC"
-    },
-    "sessionId": "s1",
-    "state": "pending"
-  },
-  {
-    "answer": "deny",
-    "name": "user-answer",
-    "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0"
-  },
-  {
     "item": {
       "createdAt": "2026-01-01T00:00:00.000Z",
       "id": "item-2",
@@ -1355,15 +1292,14 @@
     "sessionId": "s1"
   },
   {
+    "answer": "deny",
+    "itemId": "item-2",
+    "name": "user-answer"
+  },
+  {
     "name": "session-status",
     "sessionId": "s1",
     "status": "AWAITING_USER"
-  },
-  {
-    "name": "session-permission",
-    "requestId": "b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0",
-    "sessionId": "s1",
-    "state": "resolved"
   },
   {
     "item": {

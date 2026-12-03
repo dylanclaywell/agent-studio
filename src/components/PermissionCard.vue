@@ -6,6 +6,7 @@ import { answerPermission } from "../chat/actions";
 
 const props = defineProps<{
   sessionId: string;
+  itemId: string;
   request: PermissionRequest;
   state: "pending" | "answered";
   answer: string | null;
@@ -43,7 +44,7 @@ const busy = ref(false);
 async function decide(decision: PermissionDecision, label: string, msg?: string) {
   busy.value = true;
   try {
-    await answerPermission(props.sessionId, props.request.requestId, decision, label, msg);
+    await answerPermission(props.sessionId, props.itemId, decision, label, msg);
   } finally {
     busy.value = false;
     writingMessage.value = false;

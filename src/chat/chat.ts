@@ -22,6 +22,7 @@ export type ChatItem =
       result: unknown;
     }
   | {
+      /** A permission request or a question; `id` is its attention item's id. */
       kind: "permission";
       id: string;
       request: PermissionRequest;
@@ -98,8 +99,8 @@ export function addUserMessage(state: ChatState, text: string) {
 }
 
 /** Marks a permission card as answered locally, before the backend confirms. */
-export function markAnswered(state: ChatState, requestId: string, answer: string) {
-  const item = find(state, "permission", requestId);
+export function markAnswered(state: ChatState, itemId: string, answer: string) {
+  const item = find(state, "permission", itemId);
   if (item) {
     item.state = "answered";
     item.answer = answer;
@@ -142,25 +143,28 @@ export function applyEvent(state: ChatState, ev: SessionEvent): ChatState {
     case "session-mode":
       state.mode = ev.mode;
       break;
-    case "session-permission":
-      if (ev.state === "pending") {
-        if (!find(state, "permission", ev.request.requestId)) {
+    case "attention-changed": {
+      // Permissions and questions are cards in the chat; errors and review-ready
+      // items are already shown there as notices and turn endings.
+      const item = ev.item;
+      if (item.kind !== "PERMISSION" && item.kind !== "QUESTION") break;
+      const card = find(state, "permission", item.id);
+      if (item.resolvedAt === null) {
+        if (!card) {
           push(state, {
             kind: "permission",
-            id: ev.request.requestId,
-            request: ev.request,
+            id: item.id,
+            request: item.payload as PermissionRequest,
             state: "pending",
             answer: null,
           });
         }
-      } else {
-        const item = find(state, "permission", ev.requestId);
-        if (item && item.state === "pending") {
-          // Resolved without an answer from this view, e.g. the turn ended.
-          item.state = "answered";
-        }
+      } else if (card && card.state === "pending") {
+        // Resolved without an answer from this view, e.g. the process stopped.
+        card.state = "answered";
       }
       break;
+    }
     case "session-problem":
       notice(state, "error", ev.message);
       break;

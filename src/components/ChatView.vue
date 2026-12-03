@@ -5,6 +5,8 @@ import { setMode } from "../chat/actions";
 import { WORKING_MODES, modeLabel, type PermissionMode, type Session } from "../types";
 import ToolCallRow from "./ToolCallRow.vue";
 import PermissionCard from "./PermissionCard.vue";
+import QuestionCard from "./QuestionCard.vue";
+import { isQuestion } from "../chat/question";
 import ChatComposer from "./ChatComposer.vue";
 
 const props = defineProps<{ session: Session }>();
@@ -108,9 +110,19 @@ watch(
           :result="item.result"
         />
 
+        <QuestionCard
+          v-else-if="item.kind === 'permission' && isQuestion(item.request)"
+          :session-id="session.id"
+          :item-id="item.id"
+          :request="item.request"
+          :state="item.state"
+          :answer="item.answer"
+        />
+
         <PermissionCard
           v-else-if="item.kind === 'permission'"
           :session-id="session.id"
+          :item-id="item.id"
           :request="item.request"
           :state="item.state"
           :answer="item.answer"

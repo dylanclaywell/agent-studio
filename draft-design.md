@@ -305,7 +305,7 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Command | `preview_worktree` | `{ repoId, branchName }` | Returns the copy list and the session preview. |
 | Command | `create_session` | `{ repoId, branchName, baseBranch, prompt, planMode }` | Provision the worktree, start the agent. |
 | Command | `send_message` | `{ sessionId, text, plan? }` | Chat message (queued if the agent is mid-turn). Starts the process if it isn't running (`--resume` once the conversation exists); `plan` starts it in plan mode. |
-| Command | `respond_permission` | `{ sessionId, requestId, decision, message? }` | Answer an approval card: `decision` is `allowOnce`, `allowForSession` or `deny`. Plan approval is one of these (the `ExitPlanMode` request). Moves to attention item ids in Phase 2.3. |
+| Command | `respond_permission` | `{ itemId, decision, message?, answers? }` | Answer the request behind a PERMISSION or QUESTION attention item: `decision` is `allowOnce`, `allowForSession` or `deny` for a permission (plan approval is the `ExitPlanMode` request), and `answer` (with `answers`: question text → label) or `deny` for a question. |
 | Command | `set_permission_mode` | `{ sessionId, mode }` | Change the session's permission mode (`set_permission_mode` control request). |
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
@@ -317,7 +317,6 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Event | `session-turn` | `{ sessionId, result, costUsd }` | A turn ended; `costUsd` is that turn's cost. |
 | Event | `session-status` | `{ sessionId, status }` | Status changes. |
 | Event | `session-mode` | `{ sessionId, mode }` | The CLI reported a new permission mode. |
-| Event | `session-permission` | `{ sessionId, state, request \| requestId }` | A permission request is `pending` (with the request) or `resolved`. Becomes `attention-changed` in Phase 2.3. |
 | Event | `session-problem` | `{ sessionId, message }` | Something failed but the session goes on (e.g. a refused control request). |
 | Event | `session-exited` | `{ sessionId, error }` | The process ended; `error` is set if it wasn't asked to stop. |
 | Event | `session-info` | `{ sessionId, info }` | The `initialize` handshake response (commands, skills, models), without the account. |

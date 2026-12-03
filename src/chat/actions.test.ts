@@ -7,6 +7,7 @@ vi.mock("../api", () => ({
     stopSession: vi.fn(),
     respondPermission: vi.fn(),
     setPermissionMode: vi.fn(),
+    listAttention: vi.fn(),
   },
   errorMessage: (e: unknown) => String(e),
 }));
@@ -16,8 +17,23 @@ import { answerPermission, sendMessage, setMode, stop } from "./actions";
 import { applyEvent, emptyChat, type ChatItem } from "./chat";
 import { composerControls, isSendKey } from "./composer";
 import { chatFor } from "./store";
+import type { AttentionItem, PermissionRequest } from "./events";
 
 const mocked = vi.mocked(api);
+
+function attentionItem(sessionId: string, request: PermissionRequest): AttentionItem {
+  return {
+    id: "item-1",
+    sessionId,
+    kind: "PERMISSION",
+    priority: 1,
+    summary: "Use Bash",
+    payload: request,
+    requestId: request.requestId,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    resolvedAt: null,
+  };
+}
 let n = 0;
 const freshSession = () => `session-${++n}`;
 
@@ -55,17 +71,26 @@ describe("actions", () => {
       permissionSuggestions: [],
       toolUseId: null,
     };
-    applyEvent(chat, { name: "session-permission", sessionId: id, state: "pending", request });
+    applyEvent(chat, { name: "attention-changed", sessionId: id, item: attentionItem(id, request) });
 
     mocked.respondPermission.mockRejectedValueOnce("the session isn't running");
-    await answerPermission(id, "r1", "deny", "Denied", "no");
-    expect(mocked.respondPermission).toHaveBeenCalledWith(id, "r1", "deny", "no");
+    await answerPermission(id, "item-1", "deny", "Denied", "no");
+    expect(mocked.respondPermission).toHaveBeenCalledWith("item-1", "deny", "no", undefined);
     expect(chat.items[0]).toMatchObject({ kind: "permission", state: "pending", answer: null });
     expect(chat.items[1]).toMatchObject({ kind: "notice", level: "error" });
 
     mocked.respondPermission.mockResolvedValueOnce(undefined);
-    await answerPermission(id, "r1", "allowOnce", "Allowed once");
+    await answerPermission(id, "item-1", "allowOnce", "Allowed once");
     expect(chat.items[0]).toMatchObject({ state: "answered", answer: "Allowed once" });
+  });
+
+  it("sends a question's answers with the item id", async () => {
+    const id = freshSession();
+    mocked.respondPermission.mockResolvedValueOnce(undefined);
+    await answerPermission(id, "item-9", "answer", "Blue", undefined, { "Which color?": "Blue" });
+    expect(mocked.respondPermission).toHaveBeenCalledWith("item-9", "answer", undefined, {
+      "Which color?": "Blue",
+    });
   });
 
   it("reports other failures as notices", async () => {
@@ -110,10 +135,9 @@ describe("composer controls", () => {
   it("notices a pending permission request", () => {
     const chat = emptyChat();
     applyEvent(chat, {
-      name: "session-permission",
+      name: "attention-changed",
       sessionId: "s",
-      state: "pending",
-      request: {
+      item: attentionItem("s", {
         requestId: "r",
         toolName: "Bash",
         displayName: null,
@@ -121,7 +145,7 @@ describe("composer controls", () => {
         description: null,
         permissionSuggestions: [],
         toolUseId: null,
-      },
+      }),
     });
     expect(composerControls(chat).waitingOnYou).toBe(true);
   });

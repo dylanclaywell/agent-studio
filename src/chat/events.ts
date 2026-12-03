@@ -31,6 +31,23 @@ export interface PermissionRequest {
   toolUseId: string | null;
 }
 
+export type AttentionKind = "PERMISSION" | "QUESTION" | "ERROR" | "REVIEW_READY";
+
+/** Something waiting on the user (src-tauri/src/attention.rs). */
+export interface AttentionItem {
+  id: string;
+  sessionId: string;
+  kind: AttentionKind;
+  /** Lower is more urgent. */
+  priority: number;
+  summary: string;
+  /** For PERMISSION and QUESTION, the request. */
+  payload: unknown;
+  requestId: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 export interface TurnResult {
   subtype: string;
   isError: boolean;
@@ -65,8 +82,7 @@ export type SessionEvent =
   | { name: "session-turn"; sessionId: string; result: TurnResult; costUsd: number }
   | { name: "session-status"; sessionId: string; status: string }
   | { name: "session-mode"; sessionId: string; mode: string }
-  | { name: "session-permission"; sessionId: string; state: "pending"; request: PermissionRequest }
-  | { name: "session-permission"; sessionId: string; state: "resolved"; requestId: string }
+  | { name: "attention-changed"; sessionId: string; item: AttentionItem }
   | { name: "session-problem"; sessionId: string; message: string }
   | { name: "session-exited"; sessionId: string; error: string | null }
   | { name: "session-info"; sessionId: string; info: Record<string, unknown> };
@@ -76,7 +92,7 @@ export const SESSION_EVENT_NAMES = [
   "session-turn",
   "session-status",
   "session-mode",
-  "session-permission",
+  "attention-changed",
   "session-problem",
   "session-exited",
   "session-info",

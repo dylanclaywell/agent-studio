@@ -2,6 +2,7 @@
 // argument names to the snake_case parameters of the Rust functions.
 import { invoke } from "@tauri-apps/api/core";
 import type { PermissionMode, Repository, Session, WorktreePlan } from "./types";
+import type { AttentionItem } from "./chat/events";
 
 export const api = {
   addRepository: (path: string) => invoke<Repository>("add_repository", { path }),
@@ -34,18 +35,22 @@ export const api = {
 
   stopSession: (sessionId: string) => invoke<void>("stop_session", { sessionId }),
 
+  /** Answers the request behind an attention item; `answers` is for questions. */
   respondPermission: (
-    sessionId: string,
-    requestId: string,
+    itemId: string,
     decision: PermissionDecision,
     message?: string,
-  ) => invoke<void>("respond_permission", { sessionId, requestId, decision, message }),
+    answers?: Record<string, string>,
+  ) => invoke<void>("respond_permission", { itemId, decision, message, answers }),
+
+  /** Open attention items across all sessions, most urgent first. */
+  listAttention: () => invoke<AttentionItem[]>("list_attention"),
 
   setPermissionMode: (sessionId: string, mode: PermissionMode) =>
     invoke<void>("set_permission_mode", { sessionId, mode }),
 };
 
-export type PermissionDecision = "allowOnce" | "allowForSession" | "deny";
+export type PermissionDecision = "allowOnce" | "allowForSession" | "deny" | "answer";
 
 /** Backend errors arrive as plain strings; anything else is stringified. */
 export function errorMessage(e: unknown): string {

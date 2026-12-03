@@ -52,6 +52,8 @@ pub enum Decision {
     AllowForSession,
     /// The message is what the agent sees as the tool's error.
     Deny(String),
+    /// Answers an `AskUserQuestion` request: question text -> chosen label(s).
+    Answer(std::collections::BTreeMap<String, String>),
 }
 
 #[derive(Debug, Clone)]
@@ -249,6 +251,7 @@ impl Actor {
             Decision::AllowOnce => protocol::allow(&req, &[]),
             Decision::AllowForSession => protocol::allow(&req, &session_permissions(&req)),
             Decision::Deny(message) => protocol::deny(&req, message),
+            Decision::Answer(answers) => protocol::allow_with_answers(&req, answers),
         };
         if let Err(e) = self.conn.send(&line) {
             self.problem(format!("could not answer the permission request: {e}"));
@@ -550,6 +553,26 @@ mod tests {
         let msgs = h.sent_of_type("user");
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0]["session_id"], h.session_id.as_str());
+    }
+
+    #[test]
+    fn a_question_is_answered_with_the_chosen_labels() {
+        let h = start("question", "default", "default", false);
+        h.send(Command::Send("ask me a color".into()));
+        let q = h.permission();
+        assert_eq!(q.tool_name, "AskUserQuestion");
+        let text = q.input["questions"][0]["question"].as_str().unwrap().to_string();
+        h.send(Command::Answer {
+            request_id: q.request_id.clone(),
+            decision: Decision::Answer([(text.clone(), "Blue".into())].into()),
+        });
+        let (result, _, _) = h.turn_ended();
+        assert_eq!(result.result.as_deref(), Some("You chose Blue."));
+        let sent = h.sent_of_type("control_response");
+        let body = &sent.last().unwrap()["response"]["response"];
+        assert_eq!(body["behavior"], "allow");
+        assert_eq!(body["updatedInput"]["answers"][&text], "Blue");
+        assert_eq!(body["updatedInput"]["questions"], q.input["questions"]);
     }
 
     /// Covers queuing, allow-for-session, deny, and cost totals across turns.

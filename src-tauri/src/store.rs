@@ -329,13 +329,18 @@ impl Store {
                 item.request_id
             ],
         )?;
-        Ok(self
-            .conn
+        self.get_attention(&id)
+    }
+
+    pub fn get_attention(&self, id: &str) -> AppResult<AttentionItem> {
+        self.conn
             .query_row(
                 &format!("SELECT {ATTENTION_COLUMNS} FROM attention_items WHERE id = ?1"),
-                [&id],
+                [id],
                 row_to_attention,
-            )?)
+            )
+            .optional()?
+            .ok_or_else(|| AppError::Invalid(format!("no attention item with id {id}")))
     }
 
     /// Open items across all sessions, most urgent first, then oldest first.

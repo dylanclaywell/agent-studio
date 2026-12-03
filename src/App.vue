@@ -10,6 +10,7 @@ import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
 import ChatView from "./components/ChatView.vue";
 import { onSessionEvent, startSessionEvents } from "./chat/store";
 import { syncSession } from "./chat/sessionSync";
+import { attention, dropSession, startAttention } from "./attention";
 
 const repos = ref<Repository[]>([]);
 const sessions = ref<Session[]>([]);
@@ -27,9 +28,11 @@ const openSession = computed(() => sessions.value.find((s) => s.id === openSessi
 
 // Live updates from running agents. Listening starts once and lasts as long as the app.
 let stopListening: (() => void) | null = null;
+let stopAttention: (() => void) | null = null;
 const stopSync = onSessionEvent((e) => syncSession(sessions.value, e));
 onUnmounted(() => {
   stopSync();
+  stopAttention?.();
   stopListening?.();
 });
 
@@ -65,6 +68,7 @@ function onCreated() {
 }
 
 function onRemoved() {
+  if (removing.value) dropSession(attention.items, removing.value.id);
   removing.value = null;
   loadSessions();
 }
@@ -73,6 +77,7 @@ watch(selectedRepoId, loadSessions);
 onMounted(async () => {
   try {
     stopListening = await startSessionEvents();
+    stopAttention = await startAttention();
   } catch (e) {
     loadError.value = `Could not listen for agent updates: ${errorMessage(e)}`;
   }

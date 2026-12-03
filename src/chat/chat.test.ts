@@ -13,6 +13,8 @@ import basic from "./fixtures/basic.json";
 import permissions from "./fixtures/permissions.json";
 import interrupt from "./fixtures/interrupt.json";
 import plan from "./fixtures/plan.json";
+import question from "./fixtures/question.json";
+import { isQuestion, questionsOf } from "./question";
 
 // The fixtures are what the backend emitted for recorded CLI sessions, interleaved with
 // the user's actions (see `sessions::tests::frontend_fixtures_are_current` in Rust).
@@ -22,7 +24,7 @@ function replay(entries: Entry[]): ChatState {
   const state = emptyChat();
   for (const e of entries) {
     if (e.name === "user-send") addUserMessage(state, e.text as string);
-    else if (e.name === "user-answer") markAnswered(state, e.requestId as string, e.answer as string);
+    else if (e.name === "user-answer") markAnswered(state, e.itemId as string, e.answer as string);
     else if (e.name === "user-interrupt") continue;
     else applyEvent(state, e as unknown as SessionEvent);
   }
@@ -96,6 +98,18 @@ describe("replaying recorded sessions", () => {
     expect(writes.some((w) => toolSummary(w.name, w.input).endsWith("notes.txt"))).toBe(true);
     expectSettled(s);
   });
+
+  it("shows an agent question as a card with its options, answered once", () => {
+    const s = replay(question as Entry[]);
+    const cards = ofKind(s, "permission");
+    expect(cards).toHaveLength(1);
+    expect(isQuestion(cards[0].request)).toBe(true);
+    expect(questionsOf(cards[0].request)[0].options.map((o) => o.label)).toEqual(["Red", "Green", "Blue"]);
+    expect(cards[0].answer).toBe("Blue");
+    const texts = ofKind(s, "text");
+    expect(texts[texts.length - 1].text).toBe("You chose Blue.");
+    expectSettled(s);
+  });
 });
 
 describe("individual events", () => {
@@ -112,12 +126,39 @@ describe("individual events", () => {
       permissionSuggestions: [],
       toolUseId: "t1",
     };
-    applyEvent(s, ev({ name: "session-permission", sessionId: "s", state: "pending", request }));
-    applyEvent(s, ev({ name: "session-permission", sessionId: "s", state: "pending", request }));
-    expect(ofKind(s, "permission")).toHaveLength(1);
-    applyEvent(s, ev({ name: "session-permission", sessionId: "s", state: "resolved", requestId: "r1" }));
+    const item = {
+      id: "item-1",
+      sessionId: "s",
+      kind: "PERMISSION" as const,
+      priority: 1,
+      summary: "Run: ls",
+      payload: request,
+      requestId: "r1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      resolvedAt: null,
+    };
+    applyEvent(s, ev({ name: "attention-changed", sessionId: "s", item }));
+    applyEvent(s, ev({ name: "attention-changed", sessionId: "s", item }));
+    expect(ofKind(s, "permission").map((c) => c.id)).toEqual(["item-1"]);
+    const resolved = { ...item, resolvedAt: "2026-01-01T00:00:01.000Z" };
+    applyEvent(s, ev({ name: "attention-changed", sessionId: "s", item: resolved }));
     expect(ofKind(s, "permission")[0].state).toBe("answered");
     expect(ofKind(s, "permission")[0].answer).toBeNull();
+  });
+
+  it("leaves errors and review-ready items out of the chat", () => {
+    const s = emptyChat();
+    for (const kind of ["ERROR", "REVIEW_READY"] as const) {
+      applyEvent(s, ev({
+        name: "attention-changed",
+        sessionId: "s",
+        item: {
+          id: kind, sessionId: "s", kind, priority: 3, summary: "x", payload: null,
+          requestId: null, createdAt: "2026-01-01T00:00:00.000Z", resolvedAt: null,
+        },
+      }));
+    }
+    expect(s.items).toEqual([]);
   });
 
   it("reports problems, crashes and failed turns as error notices", () => {

@@ -1,6 +1,7 @@
 //! Tauri commands. Each is a thin wrapper over a plain function that tests can call
 //! without a running app.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -204,17 +205,19 @@ pub fn stop_session(sessions: State<'_, SessionManager>, session_id: String) -> 
     sessions.stop(&session_id)
 }
 
-/// `decision` is `allowOnce`, `allowForSession` or `deny` (with an optional message).
+/// Answers the request behind an attention item. `decision` is `allowOnce`,
+/// `allowForSession`, `deny` (with an optional message), or `answer` for a question,
+/// with `answers` mapping each question's text to the chosen label(s).
 #[tauri::command]
 pub fn respond_permission(
     sessions: State<'_, SessionManager>,
-    session_id: String,
-    request_id: String,
+    item_id: String,
     decision: String,
     message: Option<String>,
+    answers: Option<BTreeMap<String, String>>,
 ) -> AppResult<()> {
-    let decision = parse_decision(&decision, message)?;
-    sessions.respond_permission(&session_id, &request_id, decision)
+    let decision = parse_decision(&decision, message, answers)?;
+    sessions.respond_permission(&item_id, decision)
 }
 
 #[tauri::command]
@@ -226,8 +229,16 @@ pub fn set_permission_mode(
     sessions.set_working_mode(&session_id, &mode)
 }
 
-fn parse_decision(decision: &str, message: Option<String>) -> AppResult<Decision> {
+fn parse_decision(
+    decision: &str,
+    message: Option<String>,
+    answers: Option<BTreeMap<String, String>>,
+) -> AppResult<Decision> {
     match decision {
+        "answer" => match answers {
+            Some(a) if !a.is_empty() => Ok(Decision::Answer(a)),
+            _ => Err(AppError::Invalid("an answer needs at least one answered question".into())),
+        },
         "allowOnce" => Ok(Decision::AllowOnce),
         "allowForSession" => Ok(Decision::AllowForSession),
         "deny" => Ok(Decision::Deny(
@@ -253,21 +264,28 @@ mod tests {
     #[test]
     fn decisions_parse_and_deny_has_a_default_message() {
         assert_eq!(
-            parse_decision("allowOnce", None).unwrap(),
+            parse_decision("allowOnce", None, None).unwrap(),
             Decision::AllowOnce
         );
         assert_eq!(
-            parse_decision("allowForSession", None).unwrap(),
+            parse_decision("allowForSession", None, None).unwrap(),
             Decision::AllowForSession
         );
         assert_eq!(
-            parse_decision("deny", Some("no".into())).unwrap(),
+            parse_decision("deny", Some("no".into()), None).unwrap(),
             Decision::Deny("no".into())
         );
         assert!(
-            matches!(parse_decision("deny", Some(" ".into())).unwrap(), Decision::Deny(m) if !m.trim().is_empty())
+            matches!(parse_decision("deny", Some(" ".into()), None).unwrap(), Decision::Deny(m) if !m.trim().is_empty())
         );
-        assert!(parse_decision("maybe", None).is_err());
+        assert!(parse_decision("maybe", None, None).is_err());
+        let answers: BTreeMap<_, _> = [("Which color?".to_string(), "Blue".to_string())].into();
+        assert_eq!(
+            parse_decision("answer", None, Some(answers.clone())).unwrap(),
+            Decision::Answer(answers)
+        );
+        assert!(parse_decision("answer", None, None).is_err());
+        assert!(parse_decision("answer", None, Some(BTreeMap::new())).is_err());
     }
 
     #[test]

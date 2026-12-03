@@ -418,6 +418,23 @@ pub fn allow(req: &PermissionRequest, updated_permissions: &[Value]) -> String {
     control_response(&req.request_id, body)
 }
 
+/// Answers an `AskUserQuestion` request: allows it with the input plus `answers`, a map
+/// from each question's text to the chosen label (verified, design doc §9 item 14).
+pub fn allow_with_answers(
+    req: &PermissionRequest,
+    answers: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let mut input = match &req.input {
+        Value::Object(o) => o.clone(),
+        _ => serde_json::Map::new(),
+    };
+    input.insert("answers".into(), json!(answers));
+    control_response(
+        &req.request_id,
+        json!({ "behavior": "allow", "updatedInput": input }),
+    )
+}
+
 /// Denies a tool call. The agent sees `message` as the tool's error result.
 pub fn deny(req: &PermissionRequest, message: &str) -> String {
     control_response(
@@ -647,6 +664,12 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
+        let answers = [(q["question"].as_str().unwrap().to_string(), chosen.clone())].into();
+        assert_eq!(
+            serde_json::from_str::<Value>(&allow_with_answers(reqs[0], &answers)).unwrap(),
+            answer,
+            "the builder sends what was verified"
+        );
         let results: Vec<_> = evs
             .iter()
             .filter_map(|e| match e {
