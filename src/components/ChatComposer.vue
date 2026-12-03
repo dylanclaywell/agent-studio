@@ -7,17 +7,14 @@ import { interrupt, sendMessage, stop } from "../chat/actions";
 const props = defineProps<{ sessionId: string; chat: ChatState }>();
 
 const text = ref("");
-const plan = ref(false);
 const stopping = ref(false);
 const controls = computed(() => composerControls(props.chat));
 
 function send() {
   const message = text.value.trim();
   if (!controls.value.canSend(message)) return;
-  const usePlan = controls.value.showPlanOption && plan.value;
   text.value = "";
-  plan.value = false;
-  sendMessage(props.sessionId, message, usePlan);
+  sendMessage(props.sessionId, message, false);
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -54,10 +51,6 @@ async function onStop() {
       @keydown="onKeydown"
     />
     <div class="flex items-center gap-3">
-      <label v-if="controls.showPlanOption" class="flex items-center gap-1.5 text-xs">
-        <input v-model="plan" type="checkbox" />
-        Start with a plan
-      </label>
       <div class="ml-auto flex gap-2">
         <button
           v-if="controls.canInterrupt"

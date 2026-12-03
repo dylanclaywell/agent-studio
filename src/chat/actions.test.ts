@@ -111,9 +111,9 @@ describe("actions", () => {
 });
 
 describe("composer controls", () => {
-  it("offers plan mode and nothing else before a process starts", () => {
+  it("offers only sending before a process starts", () => {
     const c = composerControls(emptyChat());
-    expect(c).toMatchObject({ showPlanOption: true, canInterrupt: false, canStop: false });
+    expect(c).toMatchObject({ canInterrupt: false, canStop: false });
     expect(c.canSend("  ")).toBe(false);
     expect(c.canSend("go")).toBe(true);
   });
@@ -122,14 +122,13 @@ describe("composer controls", () => {
     const chat = emptyChat();
     applyEvent(chat, { name: "session-info", sessionId: "s", info: {} });
     expect(composerControls(chat)).toMatchObject({
-      showPlanOption: false,
       canInterrupt: false,
       canStop: true,
     });
     chat.pendingTurns = 1;
     expect(composerControls(chat).canInterrupt).toBe(true);
     applyEvent(chat, { name: "session-exited", sessionId: "s", error: null });
-    expect(composerControls(chat)).toMatchObject({ showPlanOption: true, canStop: false, canInterrupt: false });
+    expect(composerControls(chat)).toMatchObject({ canStop: false, canInterrupt: false });
   });
 
   it("notices a pending permission request", () => {

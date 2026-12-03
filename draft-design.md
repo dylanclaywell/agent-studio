@@ -100,7 +100,7 @@ The home screen is a prioritized list of sessions.
 ### 5.2 Worktree Manager
 
 * **New Feature dialog:**
-  * Inputs: feature/branch name, base branch (default `main`), the initial prompt, and whether to start in plan mode (default on).
+  * Inputs: feature/branch name, base branch (default `main`), the initial prompt, and the initial prompt is typically a planning skill invocation (see §5.3, Planning).
   * **Copy preview:** before anything is created, shows the exact list of files that will be copied into the worktree (from `.worktreeinclude`), so you can see what `.claude/` content, env files, etc. the session will receive.
   * **Session preview:** a "this session will have…" panel built by reading the files on disk (§5.6).
 * **Provisioning:**
@@ -147,7 +147,7 @@ Behavior:
   * The session header has a mode switcher that changes the running session with a `set_permission_mode` control request. No restart needed.
   * The app always passes `--permission-mode` explicitly, so it knows the mode rather than inferring it from settings.
   * Verified: `auto` works headless. Routine edits are accepted by the mode (`reason_type: "mode"`), and Bash commands go through auto mode's classifier (`reason_type: "classifier"`). In the spike, an explicitly requested `git push --force` was accepted by the classifier with no card. Whether the classifier ever escalates to the host as a `can_use_tool` request, or only denies, is unverified.
-* **Plan mode** is a separate "start with a plan" checkbox, not a working mode. When the agent finishes planning it calls the `ExitPlanMode` tool, which arrives as a `can_use_tool` request whose `input.plan` holds the plan text. That request **is** the "Approve plan & start" card. Denying it with a message keeps the agent planning, with the message as feedback. Allowing it switches the session to `default` (manual), and the agent starts implementing in the same turn. So **on approval the app immediately sends `set_permission_mode` with the session's working mode**, so an `auto` session doesn't fall back to manual prompts.
+* **Planning** is not Claude Code's plan mode. The user plans with a skill in the normal conversation: it writes a spec to `.claude/specs/<feature or ticket>.md` in the worktree (gitignored, so it lives and dies with the worktree), split into small committable slices, and the agent works through it. The chat shows the spec in a **Plan panel** (§5.6). The UI doesn't offer starting in plan mode, but the app still handles it if the agent enters plan mode itself: when the agent finishes planning it calls the `ExitPlanMode` tool, which arrives as a `can_use_tool` request whose `input.plan` holds the plan text. That request **is** the "Approve plan & start" card. Denying it with a message keeps the agent planning, with the message as feedback. Allowing it switches the session to `default` (manual), and the agent starts implementing in the same turn. So **on approval the app immediately sends `set_permission_mode` with the session's working mode**, so an `auto` session doesn't fall back to manual prompts.
 * **Stop / interrupt:** the user can interrupt the current turn (control request `{"subtype":"interrupt"}`; the turn ends with a `result` of subtype `error_during_execution`, and the process keeps accepting messages) or stop the process. Idle processes may be shut down after a timeout and restarted with `--resume` on the next message.
 * **Crash recovery:** on app start, sessions that were `RUNNING` are marked `ERROR` with a "Resume" action. The session ID is stable, so resuming is just restarting the process with `--resume`.
 * **Windows:** resolve the actual `claude` executable (the native install is `%USERPROFILE%\.local\bin\claude.exe`; an npm install would be a `.cmd` shim) before spawning; watch for long-path issues in worktree paths.
@@ -174,6 +174,7 @@ Behavior:
 
 ### 5.6 Chat Panel & Session Info
 
+* **Plan panel:** beside the chat, the newest spec in the worktree's `.claude/specs/` (or the one picked), rendered as markdown with raw HTML disabled. It opens itself when a spec first appears and reloads when the agent writes the spec or a turn ends. Links open in the browser.
 * **Chat tab:** the full conversation with the session, with streaming text, collapsible tool calls, inline approval cards, and submitted reviews shown as a single entry. Used for planning a feature, follow-ups, and discussing the change set as a whole.
 * **Open in terminal:** an escape hatch for the full interactive CLI.
   * The controller first stops its own process for the session, then opens a terminal in the worktree running `claude --resume <uuid>` (Windows Terminal via `wt -d <path> ...` when available; terminal is configurable).
@@ -303,8 +304,8 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | --- | --- | --- | --- |
 | Command | `add_repository` | `{ path }` | Register a repo. |
 | Command | `preview_worktree` | `{ repoId, branchName }` | Returns the copy list and the session preview. |
-| Command | `create_session` | `{ repoId, branchName, baseBranch, prompt, planMode }` | Provision the worktree, start the agent. |
-| Command | `send_message` | `{ sessionId, text, plan? }` | Chat message (queued if the agent is mid-turn). Starts the process if it isn't running (`--resume` once the conversation exists); `plan` starts it in plan mode. |
+| Command | `create_session` | `{ repoId, branchName, baseBranch, prompt }` | Provision the worktree, start the agent. |
+| Command | `send_message` | `{ sessionId, text, plan? }` | Chat message (queued if the agent is mid-turn). Starts the process if it isn't running (`--resume` once the conversation exists); `plan` starts it in plan mode (kept for tests; not offered in the UI). |
 | Command | `respond_permission` | `{ itemId, decision, message?, answers? }` | Answer the request behind a PERMISSION or QUESTION attention item: `decision` is `allowOnce`, `allowForSession` or `deny` for a permission (plan approval is the `ExitPlanMode` request), and `answer` (with `answers`: question text → label) or `deny` for a question. |
 | Command | `set_permission_mode` | `{ sessionId, mode }` | Change the session's permission mode (`set_permission_mode` control request). |
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
@@ -362,7 +363,7 @@ Still unverified: whether `auto`'s classifier ever escalates to the host, rewrit
 1. Session controller: long-lived process, message queue, interrupt/stop, crash recovery.
 2. Chat tab with streaming text and tool calls.
 3. Approval cards and the attention service; dashboard ordering; OS notifications.
-4. Plan mode flow with "Approve plan & start".
+4. Plan panel: the spec a planning skill writes to `.claude/specs/`, shown beside the chat (replaces the plan-mode flow).
 5. Info tab (live and pre-launch); Open in terminal handoff.
 
 ### Phase 3: Review Studio
@@ -385,3 +386,5 @@ Still unverified: whether `auto`'s classifier ever escalates to the host, rewrit
 * **Comment reply parsing** relies on the agent following the `C<n>:` convention; consider a structured-output turn if it's unreliable.
 * **Background agents:** the CLI has `claude agents` / background sessions and a `--worktree` flag. The app manages worktrees itself for control over include copying and future port handling, but this is worth revisiting.
 * **Merge strategy** settings (squash, merge commit) per repo.
+* **Plan panel layout:** drag to resize, a full-size view, and a better place for the Plan toggle than the chat header.
+* **Specs folder setting:** `.claude/specs` is fixed; a per-repo override if another layout is needed.
