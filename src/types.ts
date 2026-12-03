@@ -71,3 +71,12 @@ export interface SpecFile {
   modifiedMs: number;
   size: number;
 }
+
+/** A Claude settings file that applies to a session (settings.rs). */
+export type SettingsKind = "user" | "project" | "local" | "mcp";
+
+export interface SettingsFile {
+  kind: SettingsKind;
+  path: string;
+  exists: boolean;
+}

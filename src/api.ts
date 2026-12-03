@@ -1,7 +1,15 @@
 // Typed wrappers around the backend's Tauri commands. Tauri maps these camelCase
 // argument names to the snake_case parameters of the Rust functions.
 import { invoke } from "@tauri-apps/api/core";
-import type { PermissionMode, Repository, Session, SpecFile, WorktreePlan } from "./types";
+import type {
+  PermissionMode,
+  Repository,
+  Session,
+  SettingsFile,
+  SettingsKind,
+  SpecFile,
+  WorktreePlan,
+} from "./types";
 import type { AttentionItem } from "./chat/events";
 
 export const api = {
@@ -47,6 +55,18 @@ export const api = {
   listSpecs: (sessionId: string) => invoke<SpecFile[]>("list_specs", { sessionId }),
 
   readSpec: (sessionId: string, name: string) => invoke<string>("read_spec", { sessionId, name }),
+
+  /** The Claude settings files that apply to the session, and whether each exists. */
+  listSettingsFiles: (sessionId: string) =>
+    invoke<SettingsFile[]>("list_settings_files", { sessionId }),
+
+  /** Opens a settings file in the default editor. */
+  openSettingsFile: (sessionId: string, kind: SettingsKind) =>
+    invoke<void>("open_settings_file", { sessionId, kind }),
+
+  /** Creates the worktree's `.claude/settings.local.json`, kept out of git. */
+  createLocalSettings: (sessionId: string) =>
+    invoke<SettingsFile>("create_local_settings", { sessionId }),
 
   /** Open attention items across all sessions, most urgent first. */
   listAttention: () => invoke<AttentionItem[]>("list_attention"),

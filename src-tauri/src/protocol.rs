@@ -56,6 +56,14 @@ pub enum Event {
     Malformed { error: String },
 }
 
+/// A list field that reads as empty when the CLI sends something other than a list.
+fn lenient_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Value>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct SystemInit {
@@ -70,6 +78,19 @@ pub struct SystemInit {
     pub claude_code_version: Option<String>,
     #[serde(default)]
     pub tools: Vec<String>,
+    // Shown in the Info tab. Kept as raw values (names, or objects with a `name`) so a
+    // shape change in a CLI version can't make the whole init event malformed; anything
+    // that isn't a list reads as empty.
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub mcp_servers: Vec<Value>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub skills: Vec<Value>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub agents: Vec<Value>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub slash_commands: Vec<Value>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub plugins: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -949,5 +970,18 @@ mod frontend_shape {
         );
         assert_eq!(v["type"], "systemInit");
         assert_eq!(v["claudeCodeVersion"], "2");
+        assert_eq!(v["mcpServers"], json!([]));
+
+        let v = json(
+            r#"{"type":"system","subtype":"init","session_id":"s","mcp_servers":[{"name":"db","status":"failed"}],"skills":["a"],"agents":[{"name":"x"}],"plugins":"not a list"}"#,
+        );
+        assert_eq!(v["type"], "systemInit", "{v}");
+        assert_eq!(v["plugins"], json!([]), "a list field that isn't a list reads as empty");
+        let v = json(
+            r#"{"type":"system","subtype":"init","session_id":"s","mcp_servers":[{"name":"db","status":"failed"}],"skills":["a"],"agents":[{"name":"x"}]}"#,
+        );
+        assert_eq!(v["mcpServers"][0]["status"], "failed");
+        assert_eq!(v["skills"], json!(["a"]));
+        assert_eq!(v["agents"][0]["name"], "x");
     }
 }

@@ -53,6 +53,11 @@ describe("syncSession", () => {
         permissionMode: "auto",
         claudeCodeVersion: null,
         tools: [],
+        mcpServers: [],
+        skills: [],
+        agents: [],
+        slashCommands: [],
+        plugins: [],
       },
     });
 

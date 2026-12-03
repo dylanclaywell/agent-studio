@@ -65,6 +65,12 @@ export interface SystemInit {
   permissionMode: string | null;
   claudeCodeVersion: string | null;
   tools: string[];
+  // Raw lists for the Info tab: names, or objects with a `name` (see info.ts).
+  mcpServers: unknown[];
+  skills: unknown[];
+  agents: unknown[];
+  slashCommands: unknown[];
+  plugins: unknown[];
 }
 
 /** The CLI events the backend forwards in `session-stream`. */

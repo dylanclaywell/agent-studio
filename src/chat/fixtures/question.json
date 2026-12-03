@@ -20,11 +20,298 @@
   },
   {
     "event": {
+      "agents": [
+        "claude",
+        "Explore",
+        "general-purpose",
+        "Plan",
+        "statusline-setup",
+        "web-fetch"
+      ],
       "claudeCodeVersion": "2.1.335",
       "cwd": "<REPO>",
+      "mcpServers": [
+        {
+          "name": "claude.ai Claude Data",
+          "source": "claudeai",
+          "status": "pending"
+        },
+        {
+          "name": "claude.ai Claude Docs",
+          "source": "claudeai",
+          "status": "pending"
+        },
+        {
+          "name": "claude.ai Meetings",
+          "source": "claudeai",
+          "status": "pending"
+        },
+        {
+          "name": "claude.ai Function Health",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Google Slides",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Google Sheets",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Google Docs",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Google Calendar",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Microsoft Learn",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Postman",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Atlassian MCP",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Gmail",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Atlassian Rovo",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Clinical Trials",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai PubMed",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai ChEMBL",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai bioRxiv",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Resend",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Todoist",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Google Drive",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Slack",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Microsoft 365",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai rivet-design-system",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Notion",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai monday.com",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Linear",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Intercom",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai HubSpot",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Figma",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Canva",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Box",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Atlassian",
+          "source": "claudeai",
+          "status": "needs-auth"
+        },
+        {
+          "name": "claude.ai Asana",
+          "source": "claudeai",
+          "status": "needs-auth"
+        }
+      ],
       "model": "claude-haiku-5-5",
       "permissionMode": "default",
+      "plugins": [
+        {
+          "name": "cc-plugin-sec-default",
+          "path": "builtin",
+          "source": "cc-plugin-sec-default@builtin"
+        },
+        {
+          "name": "cc-plugin-agents-md",
+          "path": "builtin",
+          "source": "cc-plugin-agents-md@builtin"
+        },
+        {
+          "name": "cc-plugin-telemetry",
+          "path": "builtin",
+          "source": "cc-plugin-telemetry@builtin"
+        },
+        {
+          "name": "cc-plugin-privacy",
+          "path": "builtin",
+          "source": "cc-plugin-privacy@builtin"
+        },
+        {
+          "name": "cc-plugin-plugin-authoring",
+          "path": "builtin",
+          "source": "cc-plugin-plugin-authoring@builtin"
+        },
+        {
+          "name": "cc-plugin-verbs",
+          "path": "builtin",
+          "source": "cc-plugin-verbs@builtin"
+        }
+      ],
       "sessionId": "9e1b2d84-05b2-48e2-97de-4a3735c426a1",
+      "skills": [
+        "deep-research",
+        "design",
+        "design-sync",
+        "dataviz",
+        "update-config",
+        "verify",
+        "debug",
+        "code-review",
+        "simplify",
+        "batch",
+        "fewer-permission-prompts",
+        "doctor",
+        "claude-approvals",
+        "loop",
+        "schedule",
+        "claude-api",
+        "workflow-authoring",
+        "run",
+        "run-skill-generator",
+        "plugin-authoring"
+      ],
+      "slashCommands": [
+        "deep-research",
+        "design",
+        "design-sync",
+        "dataviz",
+        "update-config",
+        "verify",
+        "debug",
+        "code-review",
+        "simplify",
+        "batch",
+        "fewer-permission-prompts",
+        "doctor",
+        "claude-approvals",
+        "loop",
+        "schedule",
+        "claude-api",
+        "workflow-authoring",
+        "run",
+        "run-skill-generator",
+        "plugin-authoring",
+        "advisor",
+        "agents",
+        "auto-mode-setup",
+        "autocompact",
+        "clear",
+        "color",
+        "compact",
+        "config",
+        "output-style",
+        "context",
+        "effort",
+        "fast",
+        "focus",
+        "heapdump",
+        "init",
+        "mcp",
+        "import",
+        "model",
+        "__remote-workflow",
+        "workflow-launch-exec",
+        "reload-plugins",
+        "reload-skills",
+        "rename",
+        "ultrareview",
+        "security-review",
+        "usage-credits",
+        "extra-usage",
+        "usage",
+        "insights",
+        "recap",
+        "skill-doctor",
+        "goal",
+        "design-consent",
+        "design-revoke",
+        "list-agents",
+        "team-onboarding"
+      ],
       "tools": [
         "Task",
         "AskUserQuestion",

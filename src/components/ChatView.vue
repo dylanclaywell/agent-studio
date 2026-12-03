@@ -9,6 +9,7 @@ import QuestionCard from "./QuestionCard.vue";
 import { isQuestion } from "../chat/question";
 import ChatComposer from "./ChatComposer.vue";
 import PlanPanel from "./PlanPanel.vue";
+import InfoPanel from "./InfoPanel.vue";
 import { specWriteCount } from "../plan";
 import { useSpecs } from "../useSpecs";
 
@@ -40,17 +41,23 @@ const spec = useSpecs(
   () => props.session.id,
   () => `${specWriteCount(chat.value)}:${props.session.status}`,
 );
-const showPlan = ref(false);
+// One side panel at a time: the plan or the session info.
+const panel = ref<"plan" | "info" | null>(null);
 let planToggled = false;
 watch(
   () => spec.specs.value.length > 0,
   (has) => {
-    if (has && !planToggled) showPlan.value = true;
+    if (has && !planToggled && panel.value === null) panel.value = "plan";
   },
 );
-function togglePlan() {
-  planToggled = true;
-  showPlan.value = !showPlan.value;
+function togglePanel(which: "plan" | "info") {
+  if (which === "plan") planToggled = true;
+  panel.value = panel.value === which ? null : which;
+}
+function panelButton(which: "plan" | "info") {
+  return panel.value === which
+    ? "border-zinc-400 bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800"
+    : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800";
 }
 
 const scroller = ref<HTMLElement | null>(null);
@@ -110,15 +117,19 @@ watch(
       </div>
       <button
         class="shrink-0 rounded border px-2 py-1 text-xs"
-        :class="
-          showPlan
-            ? 'border-zinc-400 bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800'
-            : 'border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800'
-        "
+        :class="panelButton('plan')"
         title="Show the spec the agent is working from (.claude/specs/ in the worktree)"
-        @click="togglePlan"
+        @click="togglePanel('plan')"
       >
         Plan<template v-if="spec.specs.value.length"> ({{ spec.specs.value.length }})</template>
+      </button>
+      <button
+        class="shrink-0 rounded border px-2 py-1 text-xs"
+        :class="panelButton('info')"
+        title="Session details, settings files and what the agent has loaded"
+        @click="togglePanel('info')"
+      >
+        Info
       </button>
       <label class="flex shrink-0 items-center gap-2 text-xs text-zinc-500">
         Mode
@@ -199,7 +210,7 @@ watch(
       </div>
 
       <PlanPanel
-        v-if="showPlan"
+        v-if="panel === 'plan'"
         class="w-[45%] max-w-2xl shrink-0"
         :specs="spec.specs.value"
         :selected="spec.selected.value"
@@ -207,7 +218,14 @@ watch(
         :error="spec.error.value"
         @select="spec.select"
         @refresh="spec.reload"
-        @close="togglePlan"
+        @close="togglePanel('plan')"
+      />
+      <InfoPanel
+        v-else-if="panel === 'info'"
+        class="w-[45%] max-w-md shrink-0"
+        :session="session"
+        :chat="chat"
+        @close="togglePanel('info')"
       />
     </div>
   </div>

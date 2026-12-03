@@ -6,7 +6,7 @@
 // input), so text never appears twice. Events from subagents (`parentToolUseId` set)
 // are skipped for now; the subagent's tool row shows its final result.
 
-import type { ContentBlock, PermissionRequest, SessionEvent, StreamEvent } from "./events";
+import type { ContentBlock, PermissionRequest, SessionEvent, StreamEvent, SystemInit } from "./events";
 
 export type ChatItem =
   | { kind: "user"; id: string; text: string }
@@ -39,6 +39,8 @@ export interface ChatState {
   costUsd: number;
   model: string | null;
   cliVersion: string | null;
+  /** The latest init event: what the running agent has loaded (Info tab). */
+  init: SystemInit | null;
   /** The agent is thinking (a thinking block is open). */
   thinking: boolean;
   /** Item ids of the open stream blocks in the current message, by block index. */
@@ -60,6 +62,7 @@ export function emptyChat(): ChatState {
     costUsd: 0,
     model: null,
     cliVersion: null,
+    init: null,
     thinking: false,
     openBlocks: {},
     interrupted: false,
@@ -115,6 +118,7 @@ export function applyEvent(state: ChatState, ev: SessionEvent): ChatState {
       if (e.type === "systemInit") {
         state.model = e.model;
         state.cliVersion = e.claudeCodeVersion;
+        state.init = e;
         if (e.permissionMode) state.mode = e.permissionMode;
       } else if (e.type === "stream") {
         if (e.parentToolUseId === null) applyStream(state, e.event);
