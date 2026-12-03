@@ -8,6 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::attention::{self, AttentionItem, NewItem};
 use crate::error::{AppError, AppResult};
@@ -57,6 +58,14 @@ const MIGRATIONS: &[&str] = &[
         resolved_at TEXT
     );
     CREATE INDEX attention_items_open ON attention_items(session_id) WHERE resolved_at IS NULL;",
+    // 5: chat history (history.rs): the events a session's chat is rebuilt from
+    "CREATE TABLE chat_history (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        name       TEXT NOT NULL,
+        payload    TEXT NOT NULL
+    );
+    CREATE INDEX chat_history_session ON chat_history(session_id, id);",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -103,6 +112,14 @@ pub struct Session {
     pub cost_usd: f64,
     /// The CLI has a conversation for `claude_session_id`, so the next launch resumes it.
     pub conversation_started: bool,
+}
+
+/// One saved chat history event: what was sent to the frontend as `name` with `payload`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HistoryEvent {
+    pub id: i64,
+    pub name: String,
+    pub payload: Value,
 }
 
 /// The fields a caller supplies when recording a new session.
@@ -343,6 +360,39 @@ impl Store {
             .ok_or_else(|| AppError::Invalid(format!("no attention item with id {id}")))
     }
 
+    /// Saves one chat history event (see history.rs). Returns its row id.
+    pub fn append_history(&self, session_id: &str, name: &str, payload: &Value) -> AppResult<i64> {
+        self.conn.execute(
+            "INSERT INTO chat_history (session_id, name, payload) VALUES (?1, ?2, ?3)",
+            params![session_id, name, payload.to_string()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// The newest history row id, 0 if there are none. Rows up to it are "earlier".
+    pub fn history_cutoff(&self) -> AppResult<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM chat_history", [], |r| r.get(0))?)
+    }
+
+    /// A session's history events up to row `up_to`, oldest first.
+    pub fn chat_history(&self, session_id: &str, up_to: i64) -> AppResult<Vec<HistoryEvent>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, payload FROM chat_history
+             WHERE session_id = ?1 AND id <= ?2 ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![session_id, up_to], |r| {
+            let payload: String = r.get(2)?;
+            Ok(HistoryEvent {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Open items across all sessions, most urgent first, then oldest first.
     pub fn open_attention(&self) -> AppResult<Vec<AttentionItem>> {
         let mut stmt = self.conn.prepare(&format!(
@@ -565,6 +615,29 @@ mod tests {
 
         store.delete_session(&s.id).unwrap();
         assert!(store.list_sessions(Some(&a.id)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn chat_history_is_per_session_ordered_and_deleted_with_the_session() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let s1 = store.insert_session(&new_session(&repo.id, "C:\\a\\wt1", &[])).unwrap();
+        let s2 = store.insert_session(&new_session(&repo.id, "C:\\a\\wt2", &[])).unwrap();
+        assert_eq!(store.history_cutoff().unwrap(), 0);
+
+        store.append_history(&s1.id, "user-message", &serde_json::json!({ "text": "one" })).unwrap();
+        store.append_history(&s2.id, "user-message", &serde_json::json!({ "text": "other" })).unwrap();
+        let last = store.append_history(&s1.id, "session-turn", &serde_json::json!({})).unwrap();
+        assert_eq!(store.history_cutoff().unwrap(), last);
+
+        let rows = store.chat_history(&s1.id, last).unwrap();
+        let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["user-message", "session-turn"]);
+        assert_eq!(rows[0].payload["text"], "one");
+
+        store.delete_session(&s1.id).unwrap();
+        assert!(store.chat_history(&s1.id, last).unwrap().is_empty());
+        assert_eq!(store.chat_history(&s2.id, last).unwrap().len(), 1);
     }
 
     #[test]

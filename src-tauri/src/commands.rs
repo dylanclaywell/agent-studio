@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
-use crate::store::{NewSession, Repository, Session, Store};
+use crate::store::{HistoryEvent, NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
 use crate::{git, modes};
 
@@ -196,6 +196,23 @@ pub fn open_settings_file(
 pub fn create_local_settings(store: State<'_, StoreState>, session_id: String) -> AppResult<SettingsFile> {
     let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
     settings::create_local(Path::new(&worktree))
+}
+
+/// The newest saved chat history row. The frontend calls this once it is listening for
+/// events: rows up to it are earlier history, anything later arrives live.
+#[tauri::command]
+pub fn chat_history_cutoff(store: State<'_, StoreState>) -> AppResult<i64> {
+    lock(&store)?.history_cutoff()
+}
+
+/// A session's saved chat events up to `up_to` (from `chat_history_cutoff`), oldest first.
+#[tauri::command]
+pub fn chat_history(
+    store: State<'_, StoreState>,
+    session_id: String,
+    up_to: i64,
+) -> AppResult<Vec<HistoryEvent>> {
+    lock(&store)?.chat_history(&session_id, up_to)
 }
 
 /// Open attention items across all sessions, most urgent first.

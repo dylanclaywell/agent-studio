@@ -176,6 +176,7 @@ Behavior:
 
 * **Plan panel:** beside the chat, the newest spec in the worktree's `.claude/specs/` (or the one picked), rendered as markdown with raw HTML disabled. It opens itself when a spec first appears and reloads when the agent writes the spec or a turn ends. Links open in the browser.
 * **Chat tab:** the full conversation with the session, with streaming text, collapsible tool calls, inline approval cards, and submitted reviews shown as a single entry. Used for planning a feature, follow-ups, and discussing the change set as a whole.
+* **Chat history:** the app saves the events a chat is rebuilt from (what the user sent, the agent's complete messages and tool results, turn endings, problems, exits with an error) to SQLite as it sends them, and a reopened chat replays them through the same reducer as live events. Streaming deltas and subagent messages aren't saved; very long strings (mostly tool output) are shortened. To avoid showing anything twice, the frontend asks for the newest saved row once it is listening, and loads only rows up to it. Turns taken outside the app (a terminal) aren't recorded, and the CLI's own transcript files aren't read: they're an internal format, outside the stream protocol the app verifies.
 * **The terminal is the escape hatch for everything interactive** (plugins, MCP logins, `/login`, settings commands), so the app doesn't rebuild the CLI's settings workflows. Two actions, in Windows Terminal (`wt -d <worktree> ...`):
   * **Open a terminal:** a fresh `claude` in the worktree. It doesn't touch the session's conversation, so it needs no handoff and can be used at any time.
   * **Continue in terminal:** `claude --resume <uuid>`, to carry on this conversation interactively. Allowed only from rest: no turn running and no open permission or question. If the app's process is alive but idle, it is stopped first (the next message resumes it).
@@ -324,6 +325,8 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Event | `session-info` | `{ sessionId, info }` | The `initialize` handshake response (commands, skills, models), without the account. |
 | Command | `list_specs` / `read_spec` | `{ sessionId }` / `{ sessionId, name }` | Spec files (markdown plans) in the worktree's `.claude/specs/`, newest first / one spec's text. Only files directly in that folder can be read. |
 | Command | `list_attention` | — | Open attention items across all sessions, most urgent first. |
+| Command | `list_settings_files` / `open_settings_file` / `create_local_settings` | `{ sessionId }` / `{ sessionId, kind }` / `{ sessionId }` | The settings files that apply to a session (`user`, `project`, `local`, `mcp`) / open one in the default editor / create `.claude/settings.local.json`, kept out of git. |
+| Command | `chat_history_cutoff` / `chat_history` | — / `{ sessionId, upTo }` | The newest saved history row / a session's saved chat events up to it, oldest first. |
 | Event | `attention-changed` | `{ sessionId, item }` | Item created or resolved (`resolvedAt` set). |
 | Event | `diff-changed` | `{ sessionId }` | Worktree changed; frontend refreshes the diff and re-anchors comments. |
 
@@ -365,7 +368,8 @@ Still unverified: whether `auto`'s classifier ever escalates to the host, rewrit
 2. Chat tab with streaming text and tool calls.
 3. Approval cards and the attention service; dashboard ordering; OS notifications.
 4. Plan panel: the spec a planning skill writes to `.claude/specs/`, shown beside the chat (replaces the plan-mode flow).
-5. Info tab (live, pre-launch, settings files); Open a terminal; Continue in terminal with the check before every start.
+5. Info tab (live, settings files) — done. Open a terminal; Continue in terminal with the check before every start — paused.
+6. Chat history saved by the app and replayed when a chat is reopened.
 
 ### Phase 3: Review Studio
 1. Merge-base change set, file tree, Monaco diff.

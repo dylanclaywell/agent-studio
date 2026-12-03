@@ -3,6 +3,7 @@ mod commands;
 mod controller;
 mod error;
 mod git;
+mod history;
 mod launch;
 mod modes;
 mod notify;
@@ -104,6 +105,8 @@ pub fn run() {
             commands::create_session,
             commands::list_sessions,
             commands::list_attention,
+            commands::chat_history_cutoff,
+            commands::chat_history,
             commands::list_specs,
             commands::read_spec,
             commands::list_settings_files,

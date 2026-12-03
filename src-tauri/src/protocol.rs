@@ -26,7 +26,8 @@ pub struct ParsedLine {
 )]
 pub enum Event {
     /// `system/init`, sent at the start of every turn.
-    SystemInit(SystemInit),
+    // Boxed: much larger than the other variants.
+    SystemInit(Box<SystemInit>),
     /// `system/status`: `"requesting"` while waiting on the API, and the new
     /// `permission_mode` when the mode changes.
     Status {
@@ -251,7 +252,7 @@ fn parse_value(v: &Value) -> Result<Event, String> {
     let ty = str_field(v, "type").unwrap_or_default();
     let subtype = str_field(v, "subtype");
     Ok(match (ty.as_str(), subtype.as_deref()) {
-        ("system", Some("init")) => Event::SystemInit(typed(v)?),
+        ("system", Some("init")) => Event::SystemInit(Box::new(typed(v)?)),
         ("system", Some("status")) => Event::Status {
             status: str_field(v, "status"),
             permission_mode: str_field(v, "permissionMode"),

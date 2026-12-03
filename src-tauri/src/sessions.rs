@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::process::Connection;
 use crate::protocol::Event;
 use crate::store::Store;
-use crate::{attention, git, launch, modes};
+use crate::{attention, git, history, launch, modes};
 
 /// How long the CLI gets to answer the startup handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -87,6 +87,8 @@ impl SessionManager {
     /// Sends a message, starting the session's process first if it isn't running.
     /// `plan` starts a new process in plan mode; it has no effect on a running one.
     pub fn send_message(&self, session_id: &str, text: &str, plan: bool) -> AppResult<()> {
+        // Saved before sending, so it comes before the agent's reply in the history.
+        record_history(&self.store, session_id, history::USER_MESSAGE, &json!({ "text": text }));
         if self.try_send(session_id, text)? {
             return Ok(());
         }
@@ -268,6 +270,7 @@ impl SessionManager {
         let mut started = conversation_started;
         move |update| {
             let send = |name, mut payload: Value| {
+                record_history(&store, &id, name, &payload);
                 payload["sessionId"] = id.clone().into();
                 emit(AppEvent { name, payload });
             };
@@ -338,8 +341,23 @@ impl SessionManager {
     }
 
     fn send_event(&self, name: &'static str, session_id: &str, mut payload: Value) {
+        record_history(&self.store, session_id, name, &payload);
         payload["sessionId"] = session_id.into();
         (self.emit)(AppEvent { name, payload });
+    }
+}
+
+/// Saves an event to the session's chat history if it belongs there. A failure is
+/// logged; the live chat still gets the event.
+fn record_history(store: &Mutex<Store>, session_id: &str, name: &str, payload: &Value) {
+    if !history::keep(name, payload) {
+        return;
+    }
+    let saved = with_store(store, |st| {
+        st.append_history(session_id, name, &history::compact(payload))
+    });
+    if let Err(e) = saved {
+        eprintln!("[session {session_id}] could not save chat history: {e}");
     }
 }
 
@@ -501,6 +519,35 @@ mod tests {
                 resume: false,
             }
         );
+    }
+
+    #[test]
+    fn a_turn_is_saved_to_the_chat_history() {
+        let h = harness(&["basic"]);
+        h.manager
+            .send_message(&h.session_id, "Reply with exactly the word: pineapple", false)
+            .unwrap();
+        h.until_named("session-turn");
+        h.manager.stop(&h.session_id).unwrap();
+        h.until_named("session-exited");
+
+        let store = h.store.lock().unwrap();
+        let rows = store.chat_history(&h.session_id, store.history_cutoff().unwrap()).unwrap();
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names.first(), Some(&history::USER_MESSAGE));
+        assert_eq!(rows[0].payload["text"], "Reply with exactly the word: pineapple");
+        assert_eq!(names.last(), Some(&"session-turn"), "a normal stop isn't saved: {names:?}");
+        let types: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.name == "session-stream")
+            .filter_map(|r| r.payload["event"]["type"].as_str())
+            .collect();
+        assert!(types.contains(&"assistant"), "{types:?}");
+        assert!(types.iter().all(|t| *t == "assistant" || *t == "user"), "no deltas: {types:?}");
+        assert!(rows.iter().all(|r| r.payload.get("sessionId").is_none()));
+
+        // Rows after the cutoff are left for the live chat.
+        assert!(store.chat_history(&h.session_id, rows[0].id).unwrap().len() == 1);
     }
 
     #[test]
