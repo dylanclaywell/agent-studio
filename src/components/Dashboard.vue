@@ -15,7 +15,11 @@ const props = defineProps<{
   showRepo: boolean;
   items: AttentionItem[];
 }>();
-const emit = defineEmits<{ remove: [session: Session]; open: [session: Session, itemId?: string] }>();
+const emit = defineEmits<{
+  remove: [session: Session];
+  open: [session: Session, itemId?: string];
+  review: [session: Session];
+}>();
 
 const groups = computed(() => groupSessions(props.sessions, props.items));
 
@@ -44,6 +48,7 @@ const request = (i: AttentionItem) => i.payload as PermissionRequest;
           :repo-name="repoName(g.session.repoId)"
           @open="emit('open', g.session, g.items.find(answerable)?.id)"
           @remove="emit('remove', g.session)"
+          @review="emit('review', g.session)"
         >
           <div class="mt-2 space-y-2">
             <template v-for="item in g.items" :key="item.id">
@@ -73,7 +78,7 @@ const request = (i: AttentionItem) => i.payload as PermissionRequest;
                     ? 'border-red-300 text-red-700 dark:border-red-800 dark:text-red-400'
                     : 'border-emerald-300 dark:border-emerald-800'
                 "
-                @click="emit('open', g.session, item.id)"
+                @click="item.kind === 'ERROR' ? emit('open', g.session, item.id) : emit('review', g.session)"
               >
                 <span class="text-xs font-semibold uppercase">
                   {{ item.kind === "ERROR" ? "Error" : "Ready" }}
@@ -98,6 +103,7 @@ const request = (i: AttentionItem) => i.payload as PermissionRequest;
           :activity="latestActivity(peekChat(s.id))"
           @open="emit('open', s)"
           @remove="emit('remove', s)"
+          @review="emit('review', s)"
         />
       </ul>
     </section>
@@ -112,6 +118,7 @@ const request = (i: AttentionItem) => i.payload as PermissionRequest;
           :repo-name="repoName(s.repoId)"
           @open="emit('open', s)"
           @remove="emit('remove', s)"
+          @review="emit('review', s)"
         />
       </ul>
     </section>

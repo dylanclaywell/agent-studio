@@ -3,7 +3,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { modeLabel, type Session } from "../types";
 
 defineProps<{ session: Session; repoName: string | null; activity?: string | null }>();
-const emit = defineEmits<{ remove: []; open: [] }>();
+const emit = defineEmits<{ remove: []; open: []; review: [] }>();
 </script>
 
 <template>
@@ -38,6 +38,12 @@ const emit = defineEmits<{ remove: []; open: [] }>();
           @click="emit('open')"
         >
           Chat
+        </button>
+        <button
+          class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          @click="emit('review')"
+        >
+          Review
         </button>
         <button
           class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"

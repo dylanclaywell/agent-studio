@@ -14,7 +14,7 @@ import { specWriteCount } from "../plan";
 import { useSpecs } from "../useSpecs";
 
 const props = defineProps<{ session: Session; focusItemId?: string | null }>();
-const emit = defineEmits<{ back: [] }>();
+const emit = defineEmits<{ back: []; review: [] }>();
 
 // The session object is kept current from events by the app (see App.vue).
 const chat = computed(() => chatFor(props.session.id));
@@ -132,6 +132,13 @@ watch(
         @click="togglePanel('info')"
       >
         Info
+      </button>
+      <button
+        class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        title="Review the session's changes"
+        @click="emit('review')"
+      >
+        Review
       </button>
       <label class="flex shrink-0 items-center gap-2 text-xs text-zinc-500">
         Mode

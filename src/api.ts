@@ -2,6 +2,8 @@
 // argument names to the snake_case parameters of the Rust functions.
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ChangeSet,
+  FileDiff,
   PermissionMode,
   Repository,
   Session,
@@ -56,6 +58,12 @@ export const api = {
   listSpecs: (sessionId: string) => invoke<SpecFile[]>("list_specs", { sessionId }),
 
   readSpec: (sessionId: string, name: string) => invoke<string>("read_spec", { sessionId, name }),
+
+  /** The session's changes against the merge base with its base branch. */
+  listChanges: (sessionId: string) => invoke<ChangeSet>("list_changes", { sessionId }),
+
+  /** Both sides of one changed file. */
+  fileDiff: (sessionId: string, path: string) => invoke<FileDiff>("file_diff", { sessionId, path }),
 
   /** The Claude settings files that apply to the session, and whether each exists. */
   listSettingsFiles: (sessionId: string) =>

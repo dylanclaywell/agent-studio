@@ -8,6 +8,7 @@ import Dashboard from "./components/Dashboard.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
 import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
 import ChatView from "./components/ChatView.vue";
+import ReviewView from "./components/ReviewView.vue";
 import { onSessionEvent, startSessionEvents } from "./chat/store";
 import { syncSession } from "./chat/sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -28,8 +29,18 @@ const openSession = computed(() => sessions.value.find((s) => s.id === openSessi
 /** The attention item to scroll to when the chat opens. */
 const focusItemId = ref<string | null>(null);
 
+/** Which view of the open session is showing. */
+const openView = ref<"chat" | "review">("chat");
+
 function openChat(session: Session, itemId?: string) {
   focusItemId.value = itemId ?? null;
+  openView.value = "chat";
+  openSessionId.value = session.id;
+}
+
+function openReview(session: Session) {
+  focusItemId.value = null;
+  openView.value = "review";
   openSessionId.value = session.id;
 }
 
@@ -108,11 +119,20 @@ onMounted(async () => {
     />
 
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
+      <ReviewView
+        v-if="openView === 'review'"
+        :key="`review-${openSession.id}`"
+        :session="openSession"
+        @back="openSessionId = null"
+        @chat="openChat(openSession)"
+      />
       <ChatView
+        v-else
         :key="openSession.id"
         :session="openSession"
         :focus-item-id="focusItemId"
         @back="openSessionId = null"
+        @review="openReview(openSession)"
       />
     </main>
 
@@ -158,6 +178,7 @@ onMounted(async () => {
           :items="attention.items"
           @remove="removing = $event"
           @open="openChat"
+          @review="openReview"
         />
       </section>
     </main>

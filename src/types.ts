@@ -80,3 +80,33 @@ export interface SettingsFile {
   path: string;
   exists: boolean;
 }
+
+/** A session's change set against the merge base with its base branch (review.rs). */
+export interface ChangeSet {
+  baseBranch: string;
+  mergeBase: string;
+  files: ChangedFile[];
+}
+
+export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "conflicted";
+
+export interface ChangedFile {
+  /** Repo-relative, forward slashes. */
+  path: string;
+  oldPath: string | null;
+  status: ChangeStatus;
+  untracked: boolean;
+  binary: boolean;
+  additions: number | null;
+  deletions: number | null;
+}
+
+/** Both sides of one changed file; text sides are null when absent or not shown. */
+export interface FileDiff {
+  path: string;
+  oldPath: string | null;
+  original: string | null;
+  modified: string | null;
+  binary: boolean;
+  tooLarge: boolean;
+}
