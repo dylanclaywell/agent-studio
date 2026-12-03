@@ -4,7 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "./api";
 import type { Repository, Session } from "./types";
 import RepoSidebar from "./components/RepoSidebar.vue";
-import SessionList from "./components/SessionList.vue";
+import Dashboard from "./components/Dashboard.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
 import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
 import ChatView from "./components/ChatView.vue";
@@ -25,6 +25,13 @@ const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRep
 
 const openSessionId = ref<string | null>(null);
 const openSession = computed(() => sessions.value.find((s) => s.id === openSessionId.value));
+/** The attention item to scroll to when the chat opens. */
+const focusItemId = ref<string | null>(null);
+
+function openChat(session: Session, itemId?: string) {
+  focusItemId.value = itemId ?? null;
+  openSessionId.value = session.id;
+}
 
 // Live updates from running agents. Listening starts once and lasts as long as the app.
 let stopListening: (() => void) | null = null;
@@ -101,7 +108,12 @@ onMounted(async () => {
     />
 
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
-      <ChatView :session="openSession" @back="openSessionId = null" />
+      <ChatView
+        :key="openSession.id"
+        :session="openSession"
+        :focus-item-id="focusItemId"
+        @back="openSessionId = null"
+      />
     </main>
 
     <main v-else class="flex min-w-0 flex-1 flex-col">
@@ -114,6 +126,13 @@ onMounted(async () => {
           </h1>
           <p v-if="selectedRepo" class="truncate text-xs text-zinc-500">{{ selectedRepo.path }}</p>
         </div>
+        <span
+          v-if="attention.items.length"
+          class="mr-auto ml-3 shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+          title="Open items across all sessions"
+        >
+          {{ attention.items.length }} waiting on you
+        </span>
         <button
           :disabled="repos.length === 0"
           class="rounded bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
@@ -131,13 +150,14 @@ onMounted(async () => {
         <p v-else-if="sessions.length === 0" class="py-10 text-center text-sm text-zinc-500">
           No sessions yet. Start one with “New feature”.
         </p>
-        <SessionList
+        <Dashboard
           v-else
           :sessions="sessions"
           :repos="repos"
           :show-repo="selectedRepoId === null"
+          :items="attention.items"
           @remove="removing = $event"
-          @open="openSessionId = $event.id"
+          @open="openChat"
         />
       </section>
     </main>

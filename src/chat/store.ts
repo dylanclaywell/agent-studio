@@ -19,6 +19,11 @@ export function chatFor(sessionId: string): ChatState {
   return chat;
 }
 
+/** The chat state for a session if it has one, without creating it (safe in render). */
+export function peekChat(sessionId: string): ChatState | undefined {
+  return chats.get(sessionId);
+}
+
 /** Calls `fn` for every session event, after the chat state is updated. */
 export function onSessionEvent(fn: (e: SessionEvent) => void): () => void {
   subscribers.add(fn);

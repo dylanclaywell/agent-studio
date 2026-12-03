@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { chatFor } from "../chat/store";
 import { setMode } from "../chat/actions";
 import { WORKING_MODES, modeLabel, type PermissionMode, type Session } from "../types";
@@ -9,7 +9,7 @@ import QuestionCard from "./QuestionCard.vue";
 import { isQuestion } from "../chat/question";
 import ChatComposer from "./ChatComposer.vue";
 
-const props = defineProps<{ session: Session }>();
+const props = defineProps<{ session: Session; focusItemId?: string | null }>();
 const emit = defineEmits<{ back: [] }>();
 
 // The session object is kept current from events by the app (see App.vue).
@@ -37,6 +37,22 @@ function onScroll() {
   const el = scroller.value;
   if (el) pinned.value = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
+
+// Opened from a dashboard item: show its card. Otherwise start at the newest output.
+onMounted(async () => {
+  await nextTick();
+  const el = scroller.value;
+  if (!el) return;
+  const card = props.focusItemId
+    ? el.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(props.focusItemId)}"]`)
+    : null;
+  if (card) {
+    card.scrollIntoView({ block: "center" });
+    onScroll();
+  } else {
+    el.scrollTo({ top: el.scrollHeight });
+  }
+});
 
 // Follow new output, unless the user has scrolled up to read.
 watch(
@@ -112,6 +128,7 @@ watch(
 
         <QuestionCard
           v-else-if="item.kind === 'permission' && isQuestion(item.request)"
+          :data-item-id="item.id"
           :session-id="session.id"
           :item-id="item.id"
           :request="item.request"
@@ -121,6 +138,7 @@ watch(
 
         <PermissionCard
           v-else-if="item.kind === 'permission'"
+          :data-item-id="item.id"
           :session-id="session.id"
           :item-id="item.id"
           :request="item.request"

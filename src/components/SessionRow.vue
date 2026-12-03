@@ -1,0 +1,58 @@
+<script setup lang="ts">
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { modeLabel, type Session } from "../types";
+
+defineProps<{ session: Session; repoName: string | null; activity?: string | null }>();
+const emit = defineEmits<{ remove: []; open: [] }>();
+</script>
+
+<template>
+  <li class="py-3">
+    <div class="flex items-start gap-4">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2">
+          <button class="truncate font-medium hover:underline" title="Open chat" @click="emit('open')">
+            {{ session.branchName }}
+          </button>
+          <span
+            class="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+          >
+            {{ session.status }}
+          </span>
+        </div>
+        <div class="mt-0.5 text-xs text-zinc-500">
+          <span v-if="repoName">{{ repoName }} · </span>
+          from {{ session.baseBranch }} · {{ modeLabel(session.workingMode) }} ·
+          {{ session.copiedFiles.length }} file{{ session.copiedFiles.length === 1 ? "" : "s" }} copied
+        </div>
+        <div v-if="activity" class="mt-0.5 truncate text-xs text-zinc-600 dark:text-zinc-400" :title="activity">
+          {{ activity }}
+        </div>
+        <div v-else class="mt-0.5 truncate font-mono text-xs text-zinc-500" :title="session.worktreePath">
+          {{ session.worktreePath }}
+        </div>
+      </div>
+      <div class="flex shrink-0 gap-2">
+        <button
+          class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          @click="emit('open')"
+        >
+          Chat
+        </button>
+        <button
+          class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          @click="revealItemInDir(session.worktreePath)"
+        >
+          Show folder
+        </button>
+        <button
+          class="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
+          @click="emit('remove')"
+        >
+          Remove
+        </button>
+      </div>
+    </div>
+    <slot />
+  </li>
+</template>
