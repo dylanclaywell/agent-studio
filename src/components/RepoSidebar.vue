@@ -2,7 +2,7 @@
 import type { Repository } from "../types";
 
 defineProps<{ repos: Repository[]; selectedId: string | null; error: string | null }>();
-const emit = defineEmits<{ select: [id: string | null]; add: [] }>();
+const emit = defineEmits<{ select: [id: string | null]; add: []; collapse: [] }>();
 
 function itemClass(active: boolean) {
   return [
@@ -16,7 +16,16 @@ function itemClass(active: boolean) {
 
 <template>
   <aside class="flex w-64 shrink-0 flex-col border-r border-zinc-200 dark:border-zinc-800">
-    <div class="px-4 pb-2 pt-4 text-sm font-semibold tracking-wide">Agent Studio</div>
+    <div class="flex items-center pb-2 pl-4 pr-2 pt-3">
+      <span class="flex-1 text-sm font-semibold tracking-wide">Agent Studio</span>
+      <button
+        class="rounded px-1.5 py-0.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        title="Hide the sidebar"
+        @click="emit('collapse')"
+      >
+        «
+      </button>
+    </div>
     <nav class="flex-1 space-y-0.5 overflow-y-auto px-2">
       <button :class="itemClass(selectedId === null)" @click="emit('select', null)">
         All repositories

@@ -12,6 +12,7 @@ import ReviewView from "./components/ReviewView.vue";
 import { onSessionEvent, startSessionEvents } from "./chat/store";
 import { syncSession } from "./chat/sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
+import { saveSidebarCollapsed, savedSidebarCollapsed } from "./sidebar";
 
 const repos = ref<Repository[]>([]);
 const sessions = ref<Session[]>([]);
@@ -20,6 +21,13 @@ const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 
 const showNewFeature = ref(false);
+
+// Collapsing the sidebar gives the open view (e.g. a diff) the whole window.
+const sidebarCollapsed = ref(savedSidebarCollapsed());
+function setSidebarCollapsed(collapsed: boolean) {
+  sidebarCollapsed.value = collapsed;
+  saveSidebarCollapsed(collapsed);
+}
 const removing = ref<Session | null>(null);
 
 const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRepoId.value));
@@ -110,12 +118,22 @@ onMounted(async () => {
 
 <template>
   <div class="flex h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <button
+      v-if="sidebarCollapsed"
+      class="flex w-6 shrink-0 justify-center border-r border-zinc-200 pt-3 text-sm text-zinc-500 hover:bg-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-900"
+      title="Show the sidebar"
+      @click="setSidebarCollapsed(false)"
+    >
+      »
+    </button>
     <RepoSidebar
+      v-else
       :repos="repos"
       :selected-id="selectedRepoId"
       :error="repoError"
       @select="selectedRepoId = $event"
       @add="addRepository"
+      @collapse="setSidebarCollapsed(true)"
     />
 
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
