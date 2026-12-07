@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { createApp, h, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type App } from "vue";
+import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
 import {
   commentActions,
   commentRange,
   languageFor,
+  linesLabel,
   menuPosition,
   statusLook,
   timeAgo,
@@ -23,6 +25,16 @@ const props = defineProps<{
   version: number;
   /** This file's comments. */
   comments: ReviewComment[];
+  /** The comment being written or edited here, shown under its lines. */
+  composer: {
+    /** Set when editing a saved draft; its thread is hidden meanwhile. */
+    commentId: string | null;
+    side: CommentSide;
+    range: LineRange;
+    initialBody: string;
+    error: string | null;
+    busy: boolean;
+  } | null;
 }>();
 const emit = defineEmits<{
   /** Start a comment on these lines; `snippet` is their text, for the composer. */
@@ -31,6 +43,9 @@ const emit = defineEmits<{
   open: [comment: ReviewComment];
   delete: [comment: ReviewComment];
   resolve: [comment: ReviewComment];
+  composerSave: [body: string];
+  composerDelete: [];
+  composerCancel: [];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -90,13 +105,17 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
     if (l.contentWidth === width) return;
     width = l.contentWidth;
     renderComments();
+    if (open?.side === s) fitCard(s.editor, open.node);
   });
   // Monaco only reports the position of zones on screen, so a card whose zone scrolled
   // out of view would stay behind over the code. Hide them all; the next render shows
   // the visible ones again (onDomNodeTop).
   ed.onDidScrollChange((e) => {
     closeMenu();
-    if (e.scrollTopChanged) s.cards.forEach((w) => (w.getDomNode().style.display = "none"));
+    if (!e.scrollTopChanged) return;
+    s.cards.forEach((w) => (w.getDomNode().style.display = "none"));
+    // Hidden elements lose focus, so the composer is moved away instead.
+    if (open?.side === s) open.node.style.top = "-100000px";
   });
   const gutter = (t: Monaco.editor.MouseTargetType) =>
     t === m.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||
@@ -165,6 +184,89 @@ function fitCard(ed: Monaco.editor.ICodeEditor, card: HTMLElement) {
   card.style.width = `${Math.max(160, layout.contentWidth - layout.verticalScrollbarWidth - 24)}px`;
 }
 
+/**
+ * The open composer: a Vue component mounted in an overlay widget over a view zone, like
+ * a thread. The zone follows the composer's height as its text box grows.
+ */
+let open: {
+  key: string;
+  side: SideState;
+  node: HTMLElement;
+  widget: Monaco.editor.IOverlayWidget;
+  zone: Monaco.editor.IViewZone;
+  zoneId: string;
+  app: App;
+  observer: ResizeObserver;
+  state: { error: string | null; busy: boolean };
+} | null = null;
+
+const composerKey = (c: NonNullable<typeof props.composer>) =>
+  `${c.side}:${c.commentId ?? "new"}:${c.range.startLine}-${c.range.endLine}`;
+
+function closeComposer() {
+  if (!open) return;
+  const o = open;
+  open = null;
+  o.observer.disconnect();
+  o.app.unmount();
+  o.side.editor.removeOverlayWidget(o.widget);
+  o.side.editor.changeViewZones((zones) => zones.removeZone(o.zoneId));
+}
+
+/** Opens the composer the props describe (closing any other), or just closes it. */
+function renderComposer() {
+  closeComposer();
+  const c = props.composer;
+  const s = sides.find((x) => x.side === c?.side);
+  if (!c || !s || !s.editor.getModel()) return;
+
+  const node = document.createElement("div");
+  node.style.position = "absolute";
+  node.style.visibility = "hidden";
+  fitCard(s.editor, node);
+  const state = reactive({ error: c.error, busy: c.busy });
+  const app = createApp({
+    render: () =>
+      h(InlineComposer, {
+        where: linesLabel(c.range),
+        existing: c.commentId !== null,
+        initialBody: c.initialBody,
+        error: state.error,
+        busy: state.busy,
+        onSave: (body: string) => emit("composerSave", body),
+        onDelete: () => emit("composerDelete"),
+        onCancel: () => emit("composerCancel"),
+      }),
+  });
+  app.mount(node);
+  const widget: Monaco.editor.IOverlayWidget = {
+    getId: () => "agent-studio.comment-composer",
+    getDomNode: () => node,
+    getPosition: () => null,
+  };
+  s.editor.addOverlayWidget(widget);
+  const zone: Monaco.editor.IViewZone = {
+    afterLineNumber: c.range.endLine,
+    heightInPx: node.offsetHeight + 2 * THREAD_GAP,
+    domNode: document.createElement("div"),
+    onDomNodeTop: (top) => {
+      node.style.top = `${top + THREAD_GAP}px`;
+      node.style.visibility = "";
+    },
+  };
+  let zoneId = "";
+  s.editor.changeViewZones((zones) => (zoneId = zones.addZone(zone)));
+  const observer = new ResizeObserver(() => {
+    const height = node.offsetHeight + 2 * THREAD_GAP;
+    if (!open || open.node !== node || height === zone.heightInPx) return;
+    zone.heightInPx = height;
+    s.editor.changeViewZones((zones) => zones.layoutZone(zoneId));
+  });
+  observer.observe(node);
+  open = { key: composerKey(c), side: s, node, widget, zone, zoneId, app, observer, state };
+  s.editor.revealLinesInCenterIfOutsideViewport(c.range.startLine, c.range.endLine + 1);
+}
+
 /** Space kept above and below each thread, so it doesn't touch the code. */
 const THREAD_GAP = 6;
 /** Resolved threads the user has opened again; the rest show as one line. */
@@ -177,6 +279,8 @@ function renderComments() {
   if (!m) return;
   for (const s of sides) {
     const mine = props.comments.filter((c) => c.side === s.side);
+    const editing = props.composer?.commentId;
+    const shown = mine.filter((c) => c.id !== editing);
     s.markers.set(
       mine.map((c) => ({
         range: new m.Range(c.startLine, 1, c.endLine, 1),
@@ -184,7 +288,7 @@ function renderComments() {
       })),
     );
     s.cards.forEach((w) => s.editor.removeOverlayWidget(w));
-    s.cards = mine.map((c) => {
+    s.cards = shown.map((c) => {
       const node = commentCard(c);
       node.style.position = "absolute";
       // Laid out but unseen, so it can be measured; shown once its zone is placed.
@@ -203,7 +307,7 @@ function renderComments() {
     const heights = s.cards.map((w) => w.getDomNode().offsetHeight);
     s.editor.changeViewZones((zones) => {
       s.zones.forEach((id) => zones.removeZone(id));
-      s.zones = mine.map((c, i) => {
+      s.zones = shown.map((c, i) => {
         const card = s.cards[i].getDomNode();
         return zones.addZone({
           afterLineNumber: c.endLine,
@@ -399,6 +503,7 @@ async function load() {
     models.forEach((model) => model.dispose());
     models = next;
     renderComments();
+    renderComposer();
   } catch (e) {
     if (run === latest) error.value = errorMessage(e);
   }
@@ -410,6 +515,24 @@ onMounted(() => {
 });
 watch(() => [props.file.path, props.version], load);
 watch(() => props.comments, renderComments);
+// A different comment, side or lines opens a new composer; an error or busy state only
+// updates the open one.
+watch(
+  () => (props.composer ? composerKey(props.composer) : null),
+  (key) => {
+    if (key === open?.key) return;
+    renderComposer();
+    renderComments();
+  },
+);
+watch(
+  () => [props.composer?.error, props.composer?.busy] as const,
+  ([error, busy]) => {
+    if (!open) return;
+    open.state.error = error ?? null;
+    open.state.busy = busy ?? false;
+  },
+);
 watch(
   () => props.layout,
   (layout) => editor.value?.updateOptions({ renderSideBySide: layout === "split" }),
@@ -417,6 +540,7 @@ watch(
 onBeforeUnmount(() => {
   dark.removeEventListener("change", onScheme);
   closeMenu();
+  closeComposer();
   editor.value?.dispose();
   models.forEach((model) => model.dispose());
 });
@@ -606,6 +730,73 @@ onBeforeUnmount(() => {
   border-top: 1px dashed var(--vscode-editorWidget-border, rgb(208 215 222));
   color: var(--vscode-descriptionForeground, rgb(101 109 118));
   font-size: 12px;
+}
+.thread-input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 80ch;
+  min-height: 64px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--vscode-input-border, rgb(208 215 222));
+  border-radius: 6px;
+  background: var(--vscode-input-background, white);
+  color: var(--vscode-input-foreground, rgb(31 35 40));
+  font: inherit;
+  resize: vertical;
+}
+.thread-input:focus {
+  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
+  outline-offset: -1px;
+}
+.thread-error {
+  margin-top: 4px;
+  color: var(--vscode-errorForeground, rgb(209 36 47));
+  font-size: 12px;
+}
+.thread-actions {
+  display: flex;
+  max-width: 80ch;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.thread-hint {
+  flex: 1;
+  color: var(--vscode-descriptionForeground, rgb(101 109 118));
+  font-size: 12px;
+  text-align: right;
+}
+.thread-button {
+  padding: 3px 12px;
+  border: 1px solid var(--vscode-editorWidget-border, rgb(208 215 222));
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.thread-button:hover:not(:disabled) {
+  background: rgb(127 127 127 / 0.15);
+}
+.thread-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.thread-button:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
+  outline-offset: 1px;
+}
+.thread-button-primary {
+  border-color: transparent;
+  background: var(--vscode-button-background, rgb(31 136 61));
+  color: var(--vscode-button-foreground, white);
+}
+.thread-button-primary:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground, rgb(26 127 55));
+}
+.thread-button-danger {
+  color: var(--vscode-errorForeground, rgb(209 36 47));
 }
 .thread-folded {
   display: flex;

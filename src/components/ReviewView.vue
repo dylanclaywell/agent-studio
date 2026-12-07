@@ -115,6 +115,20 @@ interface Composer {
   snippet: string;
 }
 const composer = ref<Composer | null>(null);
+// Opens inside the diff under its lines, unless the comment is outdated (it has no lines
+// there); then it opens in the panel under the diff.
+const inlineComposer = computed(() => {
+  const c = composer.value;
+  if (!c || c.filePath !== selected.value || c.comment?.outdated) return null;
+  return {
+    commentId: c.comment?.id ?? null,
+    side: c.side,
+    range: c.range,
+    initialBody: c.comment?.body ?? "",
+    error: composerError.value,
+    busy: composerBusy.value,
+  };
+});
 const composerError = ref<string | null>(null);
 const composerBusy = ref(false);
 
@@ -386,11 +400,15 @@ const STATUS_COLORS: Record<string, string> = {
             @open="openComment"
             @delete="deleteFromCard"
             @resolve="resolveComment"
+            :composer="inlineComposer"
+            @composer-save="saveComment"
+            @composer-delete="deleteComment"
+            @composer-cancel="composer = null"
           />
         </template>
         <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-zinc-500">Pick a file.</p>
         <CommentComposer
-          v-if="composer"
+          v-if="composer && !inlineComposer"
           class="mt-auto"
           :key="composer.comment?.id ?? `${composer.side}:${composer.range.startLine}-${composer.range.endLine}`"
           :file-path="composer.filePath"
