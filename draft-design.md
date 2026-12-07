@@ -119,8 +119,11 @@ One long-lived CLI process per active session:
 claude -p --input-format stream-json --output-format stream-json --verbose \
        --include-partial-messages --permission-prompt-tool stdio \
        --permission-mode <plan|manual|acceptEdits> \
-       (--session-id <uuid> | --resume <uuid>)
+       (--session-id <uuid> | --resume <uuid>) \
+       --append-system-prompt <review conventions>
 ```
+
+`--append-system-prompt` (checked against CLI 2.1.339) adds one line to the default system prompt describing the review and thread messages and their `[REVIEW REPLY]` block (`reviews::SYSTEM_PROMPT`), so the agent knows them from a session's start. The CLI records a conversation's system prompt on its first request and reuses it on every request and resume until the conversation is compacted (`--system-prompt-snapshot`, on by default), so the text reaches conversations started after it was added or changed. It's only passed when the CLI is a native executable: through an npm `.cmd` shim, `cmd` can mangle a quoted argument, and each message carries its own instructions anyway.
 
 Verified against CLI 2.1.322 in the Phase 0 spike (§9):
 

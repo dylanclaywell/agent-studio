@@ -107,6 +107,20 @@ pub fn prepare(
 pub const REPLY_START: &str = "[REVIEW REPLY]";
 pub const REPLY_END: &str = "[/REVIEW REPLY]";
 
+/// Added to the agent's system prompt (launch.rs), so it knows the review messages'
+/// conventions from the start of a session, not only from each message. One line, with
+/// no quotes or percent signs, since it's passed on the command line. The CLI records a
+/// conversation's system prompt on its first request, so this reaches conversations
+/// started after it was added (or changed), and others once they're compacted.
+pub const SYSTEM_PROMPT: &str = "Agent Studio, the app running this session, sends code \
+review messages headed [CODE REVIEW from Agent Studio] and follow-ups in a comment's \
+thread headed [REVIEW THREAD from Agent Studio]. They come from the user reviewing your \
+changes. Answer each in the [REVIEW REPLY] block the message asks for, one line per \
+comment ID: the user reads those replies in each comment's thread in the review view, \
+not in the chat, so put your whole answer to a comment there. If you need to ask the user \
+something about a comment, ask it inside the block on that comment's line. Write anything \
+else before the block.";
+
 const INSTRUCTIONS: &str = "
 Address each comment. If a comment asks a question, answer it without changing
 code; change code only where a comment asks for a change. If the overall message

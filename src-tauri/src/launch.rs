@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::error::{AppError, AppResult};
-use crate::modes;
+use crate::{modes, reviews};
 
 /// How to start the CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,12 +101,19 @@ pub fn args(spec: &LaunchSpec) -> AppResult<Vec<String>> {
 /// The command to start a session in `cwd`, with stdin, stdout and stderr piped and
 /// (on Windows) no console window.
 pub fn command(program: &Program, spec: &LaunchSpec, cwd: &Path) -> AppResult<Command> {
-    let args = args(spec)?;
+    let mut args = args(spec)?;
     let mut cmd = match program {
-        Program::Exe(path) => Command::new(path),
+        Program::Exe(path) => {
+            // Text with spaces is quoted safely for an executable, so the review
+            // conventions go in the system prompt.
+            args.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
+            Command::new(path)
+        }
         Program::CmdShim(path) => {
             // Safe without extra quoting only because every argument is a flag, a mode
             // name or a UUID: none contain spaces or characters cmd treats specially.
+            // So the system prompt text is left out; each review message carries its
+            // own instructions.
             let mut c = Command::new("cmd");
             c.arg("/D").arg("/C").arg(path);
             c
@@ -236,6 +243,8 @@ mod tests {
             [OsStr::new("/D"), OsStr::new("/C"), shim.as_os_str()]
         );
         assert_eq!(a[3], "-p");
+        // Text with spaces isn't safe through cmd, so the system prompt is left out.
+        assert!(!a.contains(&OsStr::new("--append-system-prompt")));
 
         // In the same directory, a real executable is preferred over the shim.
         touch(&bin.path().join("claude.exe"));
@@ -267,6 +276,20 @@ mod tests {
             .get_args()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(a, args(&spec("default", true)).unwrap());
+        // The review conventions go in the system prompt, on new sessions and resumes.
+        let mut expected = args(&spec("default", true)).unwrap();
+        expected.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
+        assert_eq!(a, expected);
+    }
+
+    /// The text goes on the command line as one argument: no line breaks, quotes or
+    /// percent signs, which could break it or be expanded.
+    #[test]
+    fn system_prompt_text_is_safe_on_a_command_line() {
+        let text = reviews::SYSTEM_PROMPT;
+        assert!(!text.contains(['\n', '\r', '"', '%']), "{text}");
+        assert!(text.contains("[CODE REVIEW from Agent Studio]") && text.contains("[REVIEW THREAD from Agent Studio]"));
+        assert!(text.contains(reviews::REPLY_START));
+        assert!(!text.contains("  "), "joined lines left a double space");
     }
 }
