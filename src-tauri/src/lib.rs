@@ -11,6 +11,7 @@ mod notify;
 mod process;
 mod protocol;
 mod review;
+mod reviews;
 mod sessions;
 mod settings;
 mod specs;
@@ -117,6 +118,7 @@ pub fn run() {
             commands::add_comment,
             commands::edit_comment,
             commands::delete_comment,
+            commands::submit_review,
             commands::list_settings_files,
             commands::open_settings_file,
             commands::create_local_settings,

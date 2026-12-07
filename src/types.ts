@@ -131,8 +131,26 @@ export interface ReviewComment {
   body: string;
   status: "draft" | "submitted" | "addressed" | "resolved" | "outdated";
   createdAt: string;
+  /** Its ID in the submitted review's message (C1, C2, ...); null for drafts. */
+  label: string | null;
   /** Its code isn't in the file any more, so it isn't shown on a line. */
   outdated: boolean;
+}
+
+/** A submitted review (reviews.rs). */
+export interface Review {
+  id: string;
+  sessionId: string;
+  summary: string | null;
+  /** In label order (C1 first). */
+  commentIds: string[];
+  submittedAt: string;
+}
+
+export interface SubmittedReview {
+  review: Review;
+  /** The message as sent. */
+  text: string;
 }
 
 export interface NewComment {

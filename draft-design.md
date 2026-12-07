@@ -251,6 +251,7 @@ interface ReviewComment {
   id: string;
   sessionId: string;
   reviewId?: string;         // set on submit
+  label?: string;            // its ID in the review message (C1, ...), set on submit
   filePath: string;
   side: 'original' | 'modified';
   startLine: number;
@@ -280,7 +281,8 @@ interface Review {
 Comments get short IDs so the agent can respond to each one, and the app can link replies to comments.
 
 ```text
-[CODE REVIEW]
+[CODE REVIEW from Agent Studio]
+Reviewing the working tree of branch feat/login against main (merge base 1a2b3c4d).
 Overall: <optional summary from the user>
 
 [C1] src/auth/login.ts, lines 42–43 (modified)
@@ -291,12 +293,22 @@ Comment: Wrap this in optional chaining and throw a 401 if missing.
     ...
 Comment: ...
 
-Address each comment. When done, reply with one line per comment
-starting with its ID (e.g. "C1: ...") describing what you changed,
-or why you didn't.
+Address each comment. If a comment asks a question, answer it without changing
+code; change code only where a comment asks for a change. If the overall message
+conflicts with these instructions, follow the overall message.
+
+End your reply with this block, one line per comment, starting with its ID,
+saying what you changed or why you didn't:
+[REVIEW REPLY]
+C1: ...
+C2: ...
+[/REVIEW REPLY]
+Write anything else before the block.
 ```
 
-The app parses `C<n>:` lines from the final response to mark comments `addressed` and attach the reply. If parsing fails, the full response still appears in chat.
+Comments are numbered in file and line order, with the lines they have when the review is sent. Outdated drafts aren't sent and stay drafts. If any comment is on the `original` side, a line explains that it means the base branch's version of the file. The message is sent like a chat message (queued if the agent is mid-turn), and the drafts are marked `submitted` only once it's sent. The header names the app, so the agent can tell the message didn't come from the user typing it.
+
+The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, and nothing outside it, to mark comments `addressed` and attach each reply; the agent can explain at length before the block. If there's no block, or it can't be read, the full response still appears in chat. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
 
 ---
 
@@ -312,7 +324,7 @@ The app parses `C<n>:` lines from the final response to mark comments `addressed
 | Command | `set_permission_mode` | `{ sessionId, mode }` | Change the session's permission mode (`set_permission_mode` control request). |
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
-| Command | `submit_review` | `{ sessionId, summary? }` | Batch the drafts into one message. |
+| Command | `submit_review` | `{ sessionId, summary? }` | Batch the drafts into one message (§7). Returns the review and the message text. |
 | Command | `interrupt_session` / `stop_session` | `{ sessionId }` | Interrupt the turn / stop the process. |
 | Command | `open_terminal` / `continue_in_terminal` | `{ sessionId }` | A fresh `claude` in the worktree / resume this session there (only from rest). |
 | Command | `merge_session` / `discard_session` | `{ sessionId }` | §5.7. |

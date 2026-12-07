@@ -161,3 +161,13 @@ export function menuPosition(
   top = Math.max(margin, Math.min(top, view.height - menu.height - margin));
   return { left, top };
 }
+
+/** What a submit would do: drafts that will be sent, and outdated drafts that won't. */
+export function reviewCounts(comments: { status: string; outdated: boolean }[]): {
+  toSend: number;
+  outdated: number;
+} {
+  const drafts = comments.filter((c) => c.status === "draft");
+  const outdated = drafts.filter((c) => c.outdated).length;
+  return { toSend: drafts.length - outdated, outdated };
+}

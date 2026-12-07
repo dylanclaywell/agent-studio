@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::attention::{self, AttentionItem, NewItem};
 use crate::comments::{Anchor, NewComment, ReviewComment, Side};
 use crate::error::{AppError, AppResult};
+use crate::reviews::{Review, SubmittedComment};
 
 const MIGRATIONS: &[&str] = &[
     // 1: registered repositories
@@ -85,6 +86,14 @@ const MIGRATIONS: &[&str] = &[
         created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     CREATE INDEX review_comments_session ON review_comments(session_id);",
+    // 7: submitted reviews (reviews.rs); a submitted comment's ID in the message (C1, ...)
+    "CREATE TABLE reviews (
+        id           TEXT PRIMARY KEY,
+        session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        summary      TEXT,
+        submitted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    ALTER TABLE review_comments ADD COLUMN label TEXT;",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -486,6 +495,64 @@ impl Store {
         Ok(())
     }
 
+    /// Records a submitted review: each comment gets the review, its label, and the
+    /// lines (and anchor) it was sent with, and stops being a draft. All or nothing.
+    pub fn insert_review(
+        &self,
+        session_id: &str,
+        summary: Option<&str>,
+        comments: &[SubmittedComment],
+    ) -> AppResult<Review> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO reviews (id, session_id, summary) VALUES (?1, ?2, ?3)",
+            params![id, session_id, summary],
+        )?;
+        for c in comments {
+            let changed = tx.execute(
+                "UPDATE review_comments SET review_id = ?2, label = ?3, status = 'submitted',
+                    start_line = ?4, end_line = ?5, code_snippet = ?6, context_before = ?7,
+                    context_after = ?8, anchor_ref = ?9
+                 WHERE id = ?1 AND session_id = ?10 AND status = 'draft'",
+                params![
+                    c.id,
+                    id,
+                    c.label,
+                    c.start_line,
+                    c.end_line,
+                    c.anchor.code_snippet,
+                    c.anchor.context_before,
+                    c.anchor.context_after,
+                    c.anchor.anchor_ref,
+                    session_id
+                ],
+            )?;
+            if changed == 0 {
+                return Err(AppError::Invalid(format!("no draft comment with id {}", c.id)));
+            }
+        }
+        tx.commit()?;
+        self.get_review(&id)
+    }
+
+    pub fn get_review(&self, id: &str) -> AppResult<Review> {
+        let (session_id, summary, submitted_at) = self
+            .conn
+            .query_row(
+                "SELECT session_id, summary, submitted_at FROM reviews WHERE id = ?1",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::Invalid(format!("no review with id {id}")))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM review_comments WHERE review_id = ?1 ORDER BY CAST(substr(label, 2) AS INTEGER)")?;
+        let comment_ids = stmt.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(Review { id: id.to_string(), session_id, summary, comment_ids, submitted_at })
+    }
+
     /// Open items across all sessions, most urgent first, then oldest first.
     pub fn open_attention(&self) -> AppResult<Vec<AttentionItem>> {
         let mut stmt = self.conn.prepare(&format!(
@@ -557,7 +624,7 @@ impl Store {
 }
 
 const COMMENT_COLUMNS: &str = "id, session_id, review_id, file_path, side, start_line, end_line,
-    code_snippet, context_before, context_after, anchor_ref, body, status, created_at";
+    code_snippet, context_before, context_after, anchor_ref, body, status, created_at, label";
 
 fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
     let side: String = row.get(4)?;
@@ -577,6 +644,7 @@ fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
         status: row.get(12)?,
         outdated: false,
         created_at: row.get(13)?,
+        label: row.get(14)?,
     })
 }
 

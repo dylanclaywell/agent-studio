@@ -13,6 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
 use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, ChangeSet, FileDiff};
+use crate::reviews::{self, Submitted};
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{HistoryEvent, NewSession, Repository, Session, Store};
@@ -169,21 +170,21 @@ pub fn read_spec(store: State<'_, StoreState>, session_id: String, name: String)
 
 /// The session's change set: every file that differs from the merge base with its base
 /// branch, committed or not.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_changes(store: State<'_, StoreState>, session_id: String) -> AppResult<ChangeSet> {
     let session = lock(&store)?.get_session(&session_id)?;
     review::change_set(Path::new(&session.worktree_path), &session.base_branch)
 }
 
 /// Both sides of one changed file, for the diff view.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn file_diff(store: State<'_, StoreState>, session_id: String, path: String) -> AppResult<FileDiff> {
     let session = lock(&store)?.get_session(&session_id)?;
     review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path)
 }
 
 /// A session's review comments, placed on their lines in the files as they are now.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_comments(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<ReviewComment>> {
     let store = lock(&store)?;
     let session = store.get_session(&session_id)?;
@@ -196,7 +197,7 @@ pub fn list_comments(store: State<'_, StoreState>, session_id: String) -> AppRes
 }
 
 /// Saves a draft comment on a line range of a changed file.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_comment(
     store: State<'_, StoreState>,
     session_id: String,
@@ -391,6 +392,26 @@ mod tests {
     use super::*;
     use crate::git::test_support::temp_repo;
 
+    /// A command without `async` runs on the main thread, and the window stops
+    /// responding until it returns. These run git or start the agent's process.
+    #[test]
+    fn slow_commands_run_off_the_main_thread() {
+        let source = include_str!("commands.rs");
+        for name in [
+            "list_changes",
+            "file_diff",
+            "list_comments",
+            "add_comment",
+            "submit_review",
+            "send_message",
+            "stop_session",
+        ] {
+            let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
+            let attribute = source[..at].lines().last().unwrap();
+            assert_eq!(attribute, "#[tauri::command(async)]", "{name}");
+        }
+    }
+
     #[test]
     fn decisions_parse_and_deny_has_a_default_message() {
         assert_eq!(
@@ -485,4 +506,32 @@ mod tests {
         assert!(!repo.path().join(".claude").exists());
         assert!(store.list_sessions(None).unwrap().is_empty());
     }
+}
+
+/// Sends the session's draft comments to the agent as one review message, then records
+/// them as submitted. If sending fails, they stay drafts.
+#[tauri::command(async)]
+pub fn submit_review(
+    store: State<'_, StoreState>,
+    sessions: State<'_, SessionManager>,
+    session_id: String,
+    summary: Option<String>,
+) -> AppResult<Submitted> {
+    let prepared = {
+        let store = lock(&store)?;
+        let session = store.get_session(&session_id)?;
+        reviews::prepare(
+            &store,
+            &session_id,
+            Path::new(&session.worktree_path),
+            &session.branch_name,
+            &session.base_branch,
+            summary.as_deref(),
+        )?
+    };
+    // The store lock is released first: sending records the message in the history.
+    sessions.send_message(&session_id, &prepared.text, false)?;
+    let store = lock(&store)?;
+    let review = reviews::record(&store, &session_id, &prepared)?;
+    Ok(Submitted { review, text: prepared.text })
 }

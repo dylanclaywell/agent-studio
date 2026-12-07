@@ -277,7 +277,8 @@ function commentCard(c: ReviewComment): HTMLElement {
 
   const card = el("div", "comment-card");
   const header = el("div", "comment-card-header");
-  header.append(el("span", "comment-card-label", c.status === "draft" ? "Draft" : c.status));
+  const status = c.status === "draft" ? "Draft" : c.status.charAt(0).toUpperCase() + c.status.slice(1);
+  header.append(el("span", "comment-card-label", c.label ? `${status} · ${c.label}` : status));
   if (c.status === "draft") {
     const more = el("button", "comment-card-more", "⋯");
     more.title = "Edit or delete";

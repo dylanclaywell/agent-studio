@@ -60,6 +60,8 @@ pub struct ReviewComment {
     /// `draft` until its review is submitted.
     pub status: String,
     pub created_at: String,
+    /// Its ID in the submitted review's message (C1, C2, ...); unset for drafts.
+    pub label: Option<String>,
     /// Its lines can't be found in the file as it is now (not stored; see `list`).
     pub outdated: bool,
 }
@@ -291,6 +293,7 @@ mod tests {
             body: "b".into(),
             status: "draft".into(),
             created_at: String::new(),
+            label: None,
             outdated: false,
         }
     }

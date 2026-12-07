@@ -13,6 +13,7 @@ import {
   statusLetter,
   totals,
   menuPosition,
+  reviewCounts,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -158,5 +159,16 @@ describe("menuPosition", () => {
       left: 10,
       top: 4,
     });
+  });
+});
+
+describe("reviewCounts", () => {
+  it("counts drafts to send and leaves out outdated and submitted ones", () => {
+    const c = (status: string, outdated = false) => ({ status, outdated });
+    expect(reviewCounts([c("draft"), c("draft"), c("draft", true), c("submitted"), c("submitted", true)])).toEqual({
+      toSend: 2,
+      outdated: 1,
+    });
+    expect(reviewCounts([])).toEqual({ toSend: 0, outdated: 0 });
   });
 });

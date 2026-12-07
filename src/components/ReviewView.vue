@@ -8,6 +8,7 @@ import {
   groupByFolder,
   keepSelection,
   linesLabel,
+  reviewCounts,
   saveLayout,
   savedLayout,
   statusLetter,
@@ -17,6 +18,9 @@ import {
 } from "../review";
 import DiffView from "./DiffView.vue";
 import CommentComposer from "./CommentComposer.vue";
+import SubmitReview from "./SubmitReview.vue";
+import { addUserMessage } from "../chat/chat";
+import { chatFor } from "../chat/store";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; chat: [] }>();
@@ -69,6 +73,37 @@ const fileComments = computed(() =>
 const outdated = computed(() => comments.value.filter((c) => c.outdated));
 const drafts = computed(() => draftCounts(comments.value));
 const draftTotal = computed(() => [...drafts.value.values()].reduce((a, b) => a + b, 0));
+const counts = computed(() => reviewCounts(comments.value));
+
+// Submitting: the drafts go to the agent as one message. The panel and the composer
+// share the space under the diff; opening one closes the other.
+const submitOpen = ref(false);
+const submitError = ref<string | null>(null);
+const submitBusy = ref(false);
+/** Shown after a review is sent, until the next comment is started. */
+const sent = ref<number | null>(null);
+
+function openSubmit() {
+  composer.value = null;
+  submitError.value = null;
+  submitOpen.value = true;
+}
+
+async function submitReview(summary: string) {
+  submitBusy.value = true;
+  try {
+    const res = await api.submitReview(props.session.id, summary.trim() || null);
+    // The CLI doesn't echo messages back; the chat shows it like one typed there.
+    addUserMessage(chatFor(props.session.id), res.text);
+    submitOpen.value = false;
+    sent.value = res.review.commentIds.length;
+    await loadComments();
+  } catch (e) {
+    submitError.value = errorMessage(e);
+  } finally {
+    submitBusy.value = false;
+  }
+}
 
 /** The comment being written or edited, shown under the diff. */
 interface Composer {
@@ -85,11 +120,14 @@ const composerBusy = ref(false);
 function startComment(side: CommentSide, range: LineRange, snippet: string) {
   if (!selected.value) return;
   composerError.value = null;
+  submitOpen.value = false;
+  sent.value = null;
   composer.value = { comment: null, filePath: selected.value, side, range, snippet };
 }
 
 function openComment(c: ReviewComment) {
   composerError.value = null;
+  submitOpen.value = false;
   // An outdated comment's file may have left the change set; then nothing is selected.
   if (changes.value?.files.some((f) => f.path === c.filePath)) selected.value = c.filePath;
   composer.value = {
@@ -201,6 +239,14 @@ const STATUS_COLORS: Record<string, string> = {
         </button>
       </div>
       <button
+        class="shrink-0 rounded bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+        :disabled="!counts.toSend || submitBusy"
+        :title="counts.toSend ? 'Send the draft comments to the agent as one message' : 'No draft comments to send'"
+        @click="openSubmit"
+      >
+        Submit review<template v-if="counts.toSend"> ({{ counts.toSend }})</template>
+      </button>
+      <button
         class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
         :disabled="loading"
         title="Reload the changes"
@@ -217,6 +263,20 @@ const STATUS_COLORS: Record<string, string> = {
     </header>
 
     <p v-if="error" class="px-6 py-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p
+      v-if="sent !== null"
+      class="flex items-center gap-2 border-b border-zinc-200 px-6 py-2 text-xs dark:border-zinc-800"
+    >
+      <span class="flex-1">
+        Review sent with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. The agent's reply is in the chat.
+      </span>
+      <button class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="emit('chat')">
+        Open chat
+      </button>
+      <button class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="sent = null">
+        Dismiss
+      </button>
+    </p>
 
     <div class="flex min-h-0 flex-1">
       <nav class="w-72 shrink-0 overflow-y-auto border-r border-zinc-200 py-2 text-sm dark:border-zinc-800">
@@ -312,6 +372,16 @@ const STATUS_COLORS: Record<string, string> = {
           @save="saveComment"
           @delete="deleteComment"
           @cancel="composer = null"
+        />
+        <SubmitReview
+          v-if="submitOpen"
+          class="mt-auto"
+          :to-send="counts.toSend"
+          :outdated="counts.outdated"
+          :error="submitError"
+          :busy="submitBusy"
+          @submit="submitReview"
+          @cancel="submitOpen = false"
         />
       </section>
     </div>
