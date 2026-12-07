@@ -8,6 +8,8 @@ import PermissionCard from "./PermissionCard.vue";
 import QuestionCard from "./QuestionCard.vue";
 import { isQuestion } from "../chat/question";
 import ChatComposer from "./ChatComposer.vue";
+import ReviewMessage from "./ReviewMessage.vue";
+import { parseReviewMessage } from "../chat/reviewMessage";
 import PlanPanel from "./PlanPanel.vue";
 import InfoPanel from "./InfoPanel.vue";
 import { specWriteCount } from "../plan";
@@ -161,7 +163,12 @@ watch(
           </p>
 
           <template v-for="item in chat.items" :key="item.id">
-            <div v-if="item.kind === 'user'" class="flex justify-end">
+            <ReviewMessage
+              v-if="item.kind === 'user' && parseReviewMessage(item.text)"
+              :review="parseReviewMessage(item.text)!"
+              :text="item.text"
+            />
+            <div v-else-if="item.kind === 'user'" class="flex justify-end">
               <div class="max-w-[80%] rounded-lg bg-zinc-900 px-3 py-2 text-sm whitespace-pre-wrap text-white dark:bg-zinc-100 dark:text-zinc-900">
                 {{ item.text }}
               </div>
