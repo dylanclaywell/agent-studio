@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::process::Connection;
 use crate::protocol::Event;
 use crate::store::Store;
-use crate::{attention, git, history, launch, modes};
+use crate::{attention, git, history, launch, modes, reviews};
 
 /// How long the CLI gets to answer the startup handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -304,6 +304,13 @@ impl SessionManager {
                 Update::PermissionPending(_) | Update::PermissionResolved { .. } => Ok(()),
                 Update::TurnEnded { result, cost_usd } => {
                     let r = with_store(&store, |st| st.add_session_cost(&id, cost_usd));
+                    // Replies to a review, saved before the turn is announced so the
+                    // review view reloads them on it.
+                    let replied = match result.result.as_deref() {
+                        Some(text) => with_store(&store, |st| reviews::apply_reply(st, &id, text).map(|_| ())),
+                        None => Ok(()),
+                    };
+                    let r = r.and(replied);
                     send(
                         "session-turn",
                         json!({ "result": result, "costUsd": cost_usd }),

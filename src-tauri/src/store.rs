@@ -94,6 +94,8 @@ const MIGRATIONS: &[&str] = &[
         submitted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     ALTER TABLE review_comments ADD COLUMN label TEXT;",
+    // 8: the agent's reply to a submitted comment (reviews.rs)
+    "ALTER TABLE review_comments ADD COLUMN reply TEXT;",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -536,6 +538,43 @@ impl Store {
         self.get_review(&id)
     }
 
+    /// The session's most recent review, if any.
+    pub fn latest_review_id(&self, session_id: &str) -> AppResult<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM reviews WHERE session_id = ?1
+                 ORDER BY submitted_at DESC, rowid DESC LIMIT 1",
+                [session_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Records the agent's reply to a review's comment, by label. A comment the user has
+    /// resolved is left alone. Returns whether a comment was updated.
+    pub fn set_comment_reply(&self, review_id: &str, label: &str, reply: &str) -> AppResult<bool> {
+        let changed = self.conn.execute(
+            "UPDATE review_comments SET reply = ?3, status = 'addressed'
+             WHERE review_id = ?1 AND label = ?2 AND status IN ('submitted', 'addressed')",
+            params![review_id, label, reply],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Marks a submitted or addressed comment resolved.
+    pub fn resolve_comment(&self, id: &str) -> AppResult<ReviewComment> {
+        let changed = self.conn.execute(
+            "UPDATE review_comments SET status = 'resolved'
+             WHERE id = ?1 AND status IN ('submitted', 'addressed')",
+            [id],
+        )?;
+        if changed == 0 {
+            return Err(AppError::Invalid(format!("no submitted comment with id {id}")));
+        }
+        self.get_comment(id)
+    }
+
     pub fn get_review(&self, id: &str) -> AppResult<Review> {
         let (session_id, summary, submitted_at) = self
             .conn
@@ -624,7 +663,7 @@ impl Store {
 }
 
 const COMMENT_COLUMNS: &str = "id, session_id, review_id, file_path, side, start_line, end_line,
-    code_snippet, context_before, context_after, anchor_ref, body, status, created_at, label";
+    code_snippet, context_before, context_after, anchor_ref, body, status, created_at, label, reply";
 
 fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
     let side: String = row.get(4)?;
@@ -645,6 +684,7 @@ fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
         outdated: false,
         created_at: row.get(13)?,
         label: row.get(14)?,
+        reply: row.get(15)?,
     })
 }
 

@@ -171,3 +171,19 @@ export function reviewCounts(comments: { status: string; outdated: boolean }[]):
   const outdated = drafts.filter((c) => c.outdated).length;
   return { toSend: drafts.length - outdated, outdated };
 }
+
+export type CommentAction = "edit" | "delete" | "resolve";
+
+/** What a comment card's menu offers: drafts are edited or deleted; sent ones resolved. */
+export function commentActions(status: string): CommentAction[] {
+  if (status === "draft") return ["edit", "delete"];
+  if (status === "submitted" || status === "addressed") return ["resolve"];
+  return [];
+}
+
+/** Lines of room a comment card needs: a header, the text, and the agent's reply. */
+export function cardLines(c: { body: string; reply: string | null }): number {
+  const lines = (s: string) => s.split("\n").length;
+  const reply = c.reply ? 1 + lines(c.reply) : 0;
+  return Math.min(16, 2 + lines(c.body) + reply);
+}

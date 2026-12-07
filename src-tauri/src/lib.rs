@@ -119,6 +119,7 @@ pub fn run() {
             commands::edit_comment,
             commands::delete_comment,
             commands::submit_review,
+            commands::resolve_comment,
             commands::list_settings_files,
             commands::open_settings_file,
             commands::create_local_settings,

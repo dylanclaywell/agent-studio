@@ -78,6 +78,7 @@ export const api = {
   editComment: (id: string, body: string) => invoke<ReviewComment>("edit_comment", { id, body }),
 
   deleteComment: (id: string) => invoke<void>("delete_comment", { id }),
+  resolveComment: (id: string) => invoke<ReviewComment>("resolve_comment", { id }),
   /** Sends the drafts as one review message; returns the review and the message. */
   submitReview: (sessionId: string, summary: string | null) =>
     invoke<SubmittedReview>("submit_review", { sessionId, summary }),

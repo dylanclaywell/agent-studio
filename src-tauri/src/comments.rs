@@ -62,6 +62,8 @@ pub struct ReviewComment {
     pub created_at: String,
     /// Its ID in the submitted review's message (C1, C2, ...); unset for drafts.
     pub label: Option<String>,
+    /// The agent's reply, once it has answered the review.
+    pub reply: Option<String>,
     /// Its lines can't be found in the file as it is now (not stored; see `list`).
     pub outdated: bool,
 }
@@ -294,6 +296,7 @@ mod tests {
             status: "draft".into(),
             created_at: String::new(),
             label: None,
+            reply: None,
             outdated: false,
         }
     }

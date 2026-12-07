@@ -535,3 +535,9 @@ pub fn submit_review(
     let review = reviews::record(&store, &session_id, &prepared)?;
     Ok(Submitted { review, text: prepared.text })
 }
+
+/// Marks a submitted or addressed comment resolved.
+#[tauri::command]
+pub fn resolve_comment(store: State<'_, StoreState>, id: String) -> AppResult<ReviewComment> {
+    lock(&store)?.resolve_comment(&id)
+}

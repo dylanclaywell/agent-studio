@@ -2,7 +2,16 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
-import { commentRange, languageFor, menuPosition, type DiffLayout, type LineRange } from "../review";
+import {
+  cardLines,
+  commentActions,
+  commentRange,
+  languageFor,
+  menuPosition,
+  type CommentAction,
+  type DiffLayout,
+  type LineRange,
+} from "../review";
 import type { ChangedFile, CommentSide, FileDiff, ReviewComment } from "../types";
 
 const props = defineProps<{
@@ -20,6 +29,7 @@ const emit = defineEmits<{
   /** Edit an existing comment. */
   open: [comment: ReviewComment];
   delete: [comment: ReviewComment];
+  resolve: [comment: ReviewComment];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -182,8 +192,7 @@ function renderComments() {
         const card = s.cards[i].getDomNode();
         return zones.addZone({
           afterLineNumber: c.endLine,
-          // The header line, the text, and a little padding.
-          heightInLines: Math.min(9, c.body.split("\n").length + 2),
+          heightInLines: cardLines(c),
           domNode: document.createElement("div"),
           onDomNodeTop: (top) => {
             card.style.top = `${top}px`;
@@ -199,7 +208,8 @@ function renderComments() {
 }
 
 /**
- * A comment card's menu (Edit, Delete), opened by ⋯ or a right-click. Plain DOM on the
+ * A comment card's menu (Edit and Delete for a draft, Resolve for a sent comment), opened
+ * by ⋯ or a right-click. Plain DOM on the
  * page body, so the editor's overflow doesn't clip it. One at a time; it closes on a
  * pick, a press elsewhere, Escape, scrolling, or the window losing focus.
  */
@@ -243,7 +253,12 @@ function showMenu(c: ReviewComment, x: number, y: number, alignRight: boolean) {
     });
     return b;
   };
-  node.append(item("Edit", () => emit("open", c)), item("Delete", () => emit("delete", c), true));
+  const items: Record<CommentAction, () => HTMLButtonElement> = {
+    edit: () => item("Edit", () => emit("open", c)),
+    delete: () => item("Delete", () => emit("delete", c), true),
+    resolve: () => item("Resolve", () => emit("resolve", c)),
+  };
+  node.append(...commentActions(c.status).map((a) => items[a]()));
   node.addEventListener("contextmenu", (e) => e.preventDefault());
   node.style.visibility = "hidden";
   document.body.append(node);
@@ -279,9 +294,9 @@ function commentCard(c: ReviewComment): HTMLElement {
   const header = el("div", "comment-card-header");
   const status = c.status === "draft" ? "Draft" : c.status.charAt(0).toUpperCase() + c.status.slice(1);
   header.append(el("span", "comment-card-label", c.label ? `${status} · ${c.label}` : status));
-  if (c.status === "draft") {
+  if (commentActions(c.status).length) {
     const more = el("button", "comment-card-more", "⋯");
-    more.title = "Edit or delete";
+    more.title = c.status === "draft" ? "Edit or delete" : "Resolve";
     more.dataset.menuFor = c.id;
     onPress(more, () => {
       if (menu?.comment === c.id) return closeMenu();
@@ -298,6 +313,12 @@ function commentCard(c: ReviewComment): HTMLElement {
     });
   }
   card.append(header, el("div", "comment-card-body", c.body));
+  if (c.reply) {
+    const reply = el("div", "comment-card-reply");
+    reply.append(el("span", "comment-card-reply-label", "Agent: "), c.reply);
+    card.append(reply);
+  }
+  if (c.status === "resolved") card.classList.add("comment-card-resolved");
   return card;
 }
 
@@ -412,6 +433,19 @@ onBeforeUnmount(() => {
 }
 .comment-card-body {
   white-space: pre-wrap;
+}
+.comment-card-reply {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgb(127 127 127 / 0.25);
+  white-space: pre-wrap;
+}
+.comment-card-reply-label {
+  font-weight: 600;
+}
+.comment-card-resolved {
+  border-left-color: rgb(127 127 127 / 0.6);
+  opacity: 0.7;
 }
 .comment-card-more {
   border-radius: 3px;

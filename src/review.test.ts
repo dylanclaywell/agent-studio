@@ -14,6 +14,8 @@ import {
   totals,
   menuPosition,
   reviewCounts,
+  commentActions,
+  cardLines,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -170,5 +172,20 @@ describe("reviewCounts", () => {
       outdated: 1,
     });
     expect(reviewCounts([])).toEqual({ toSend: 0, outdated: 0 });
+  });
+});
+
+describe("comment cards", () => {
+  it("offer edit and delete for drafts and resolve for sent comments", () => {
+    expect(commentActions("draft")).toEqual(["edit", "delete"]);
+    expect(commentActions("submitted")).toEqual(["resolve"]);
+    expect(commentActions("addressed")).toEqual(["resolve"]);
+    expect(commentActions("resolved")).toEqual([]);
+  });
+
+  it("make room for the reply, up to a limit", () => {
+    expect(cardLines({ body: "a", reply: null })).toBe(3);
+    expect(cardLines({ body: "a\nb", reply: "done" })).toBe(6);
+    expect(cardLines({ body: "a\n".repeat(30), reply: null })).toBe(16);
   });
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
 import type { ChangeSet, CommentSide, ReviewComment, Session } from "../types";
 import {
@@ -20,7 +20,7 @@ import DiffView from "./DiffView.vue";
 import CommentComposer from "./CommentComposer.vue";
 import SubmitReview from "./SubmitReview.vue";
 import { addUserMessage } from "../chat/chat";
-import { chatFor } from "../chat/store";
+import { chatFor, onSessionEvent } from "../chat/store";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; chat: [] }>();
@@ -70,7 +70,8 @@ async function loadComments() {
 const fileComments = computed(() =>
   comments.value.filter((c) => c.filePath === selected.value && !c.outdated),
 );
-const outdated = computed(() => comments.value.filter((c) => c.outdated));
+// Resolved ones are done with, so they aren't listed.
+const outdated = computed(() => comments.value.filter((c) => c.outdated && c.status !== "resolved"));
 const drafts = computed(() => draftCounts(comments.value));
 const draftTotal = computed(() => [...drafts.value.values()].reduce((a, b) => a + b, 0));
 const counts = computed(() => reviewCounts(comments.value));
@@ -166,6 +167,21 @@ function deleteComment() {
   const c = composer.value?.comment;
   if (c) composerAction(() => api.deleteComment(c.id));
 }
+
+async function resolveComment(c: ReviewComment) {
+  try {
+    await api.resolveComment(c.id);
+    await loadComments();
+  } catch (e) {
+    error.value = errorMessage(e);
+  }
+}
+
+// A turn's end may have brought the agent's replies to a review (saved before the event).
+const stopListening = onSessionEvent((e) => {
+  if (e.name === "session-turn" && e.sessionId === props.session.id) loadComments();
+});
+onBeforeUnmount(stopListening);
 
 /** Deleted from a card's menu. Closes the composer if it was editing that comment. */
 async function deleteFromCard(c: ReviewComment) {
@@ -323,19 +339,35 @@ const STATUS_COLORS: Record<string, string> = {
           <div class="px-4 pb-1 text-[11px] text-zinc-500" title="Their code isn't in the file any more">
             Outdated comments
           </div>
-          <button
-            v-for="c in outdated"
-            :key="c.id"
-            class="block w-full px-4 py-1 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900"
-            :class="composer?.comment?.id === c.id ? 'bg-zinc-200 dark:bg-zinc-800' : ''"
-            :title="c.codeSnippet"
-            @click="openComment(c)"
-          >
-            <span class="block truncate font-mono text-[11px] text-zinc-500">
-              {{ fileName(c.filePath) }} · {{ linesLabel({ startLine: c.startLine, endLine: c.endLine }) }}
-            </span>
-            <span class="block truncate text-xs">{{ c.body }}</span>
-          </button>
+          <template v-for="c in outdated" :key="c.id">
+            <button
+              v-if="c.status === 'draft'"
+              class="block w-full px-4 py-1 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900"
+              :class="composer?.comment?.id === c.id ? 'bg-zinc-200 dark:bg-zinc-800' : ''"
+              :title="c.codeSnippet"
+              @click="openComment(c)"
+            >
+              <span class="block truncate font-mono text-[11px] text-zinc-500">
+                {{ fileName(c.filePath) }} · {{ linesLabel({ startLine: c.startLine, endLine: c.endLine }) }}
+              </span>
+              <span class="block truncate text-xs">{{ c.body }}</span>
+            </button>
+            <div v-else class="flex items-start gap-2 px-4 py-1" :title="c.reply ?? c.codeSnippet">
+              <div class="min-w-0 flex-1">
+                <span class="block truncate font-mono text-[11px] text-zinc-500">
+                  {{ c.label }} · {{ c.status }} · {{ fileName(c.filePath) }}
+                </span>
+                <span class="block truncate text-xs">{{ c.body }}</span>
+                <span v-if="c.reply" class="block truncate text-xs text-zinc-500">Agent: {{ c.reply }}</span>
+              </div>
+              <button
+                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                @click="resolveComment(c)"
+              >
+                Resolve
+              </button>
+            </div>
+          </template>
         </div>
       </nav>
 
@@ -353,6 +385,7 @@ const STATUS_COLORS: Record<string, string> = {
             @comment="startComment"
             @open="openComment"
             @delete="deleteFromCard"
+            @resolve="resolveComment"
           />
         </template>
         <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-zinc-500">Pick a file.</p>

@@ -308,7 +308,7 @@ Write anything else before the block.
 
 Comments are numbered in file and line order, with the lines they have when the review is sent. Outdated drafts aren't sent and stay drafts. If any comment is on the `original` side, a line explains that it means the base branch's version of the file. The message is sent like a chat message (queued if the agent is mid-turn), and the drafts are marked `submitted` only once it's sent. The header names the app, so the agent can tell the message didn't come from the user typing it.
 
-The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, and nothing outside it, to mark comments `addressed` and attach each reply; the agent can explain at length before the block. If there's no block, or it can't be read, the full response still appears in chat. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
+The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, and nothing outside it, to mark comments `addressed` and attach each reply; the agent can explain at length before the block. It's read from each turn's final response and saved on the comments of the session's latest review before the turn's end is announced; a comment the user resolved keeps its reply. Parsing allows list markers and bold or code around the IDs, a missing end marker, and replies over several lines. If there's no block, or it can't be read, the full response still appears in chat. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
 
 ---
 
@@ -325,6 +325,7 @@ The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, 
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
 | Command | `submit_review` | `{ sessionId, summary? }` | Batch the drafts into one message (§7). Returns the review and the message text. |
+| Command | `resolve_comment` | `{ id }` | Mark a submitted or addressed comment resolved. |
 | Command | `interrupt_session` / `stop_session` | `{ sessionId }` | Interrupt the turn / stop the process. |
 | Command | `open_terminal` / `continue_in_terminal` | `{ sessionId }` | A fresh `claude` in the worktree / resume this session there (only from rest). |
 | Command | `merge_session` / `discard_session` | `{ sessionId }` | §5.7. |
