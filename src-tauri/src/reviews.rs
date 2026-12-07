@@ -73,6 +73,8 @@ pub fn prepare(
     drafts.sort_by(|a, b| {
         (&a.file_path, a.start_line, a.side.as_str()).cmp(&(&b.file_path, b.start_line, b.side.as_str()))
     });
+    // IDs carry on from the session's earlier reviews, so each names one comment.
+    let first = store.last_label_number(session_id)? + 1;
     let mut diffs: HashMap<String, review::FileDiff> = HashMap::new();
     let mut submitted = Vec::with_capacity(drafts.len());
     for (i, c) in drafts.iter().enumerate() {
@@ -88,7 +90,7 @@ pub fn prepare(
         .unwrap_or_default();
         submitted.push(SubmittedComment {
             id: c.id.clone(),
-            label: format!("C{}", i + 1),
+            label: format!("C{}", first + i as u32),
             start_line: c.start_line,
             end_line: c.end_line,
             anchor: comments::anchor(text, c.start_line, c.end_line)?,
@@ -547,13 +549,15 @@ mod tests {
         let first = add(2, "two?");
         let first_review = submit(); // first is C1
         let (second, third) = (add(1, "one?"), add(3, "three?"));
-        let second_review = submit(); // second is C1, third is C2
+        let second_review = submit();
+        // IDs carry on across the session's reviews, so each names one comment.
+        let label = |id: &str| get(id).label.unwrap();
+        assert_eq!([label(&first.id), label(&second.id), label(&third.id)], ["C1", "C2", "C3"]);
+        assert!(second_review.contains("[C2] a.txt, line 1") && !second_review.contains("[C1]"));
 
-        // The second review's turn answers C1 only. Its C1 is the second review's, since
-        // that's what the turn was asked about, even though the first review's C1 is
-        // still waiting too; C2 is left unanswered and flagged.
+        // The second review's turn answers C2 only; C3 is left unanswered and flagged.
         turn_started(&store, &sid, &second_review).unwrap();
-        let text = "Done.\n[REVIEW REPLY]\nC1: Kept.\nC9: no such comment\n[/REVIEW REPLY]";
+        let text = "Done.\n[REVIEW REPLY]\nC2: Kept.\nC9: no such comment\n[/REVIEW REPLY]";
         turn_ended(&store, &sid, Some(text)).unwrap();
         assert_eq!(thread(&second.id), [pair("agent", "Kept.")]);
         assert_eq!((get(&second.id).status.as_str(), get(&second.id).missed_reply), ("addressed", false));
@@ -563,13 +567,13 @@ mod tests {
         // A reply in the unanswered thread goes on its own, and the comment waits again.
         let text = reply_in_thread(&third.id, "  Why three?  ");
         assert!(text.starts_with(
-            "[REVIEW THREAD from Agent Studio]\nMore on review comment C2: a.txt, line 3 (modified)\n    three\n\
+            "[REVIEW THREAD from Agent Studio]\nMore on review comment C3: a.txt, line 3 (modified)\n    three\n\
              Comment: three?\nReviewer, now: Why three?\n"
         ));
-        assert!(text.ends_with("[REVIEW REPLY]\nC2: ...\n[/REVIEW REPLY]\n"));
+        assert!(text.ends_with("[REVIEW REPLY]\nC3: ...\n[/REVIEW REPLY]\n"));
         assert_eq!((get(&third.id).status.as_str(), get(&third.id).missed_reply), ("submitted", false));
         turn_started(&store, &sid, &text).unwrap();
-        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC2: Because\nit counts.\n[/REVIEW REPLY]")).unwrap();
+        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC3: Because\nit counts.\n[/REVIEW REPLY]")).unwrap();
         assert_eq!(thread(&third.id), [pair("user", "Why three?"), pair("agent", "Because\nit counts.")]);
         assert_eq!(get(&third.id).status, "addressed");
 
@@ -581,7 +585,7 @@ mod tests {
         turn_ended(&store, &sid, None).unwrap();
         assert!(get(&third.id).missed_reply);
 
-        // Outside any turn about it, a reply goes to the comment still waiting for one.
+        // A reply outside any turn about it still finds its comment by ID.
         turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC1: late answer")).unwrap();
         assert_eq!(thread(&first.id), [pair("agent", "late answer")]);
         assert_eq!(thread(&second.id).len(), 1);
@@ -595,7 +599,7 @@ mod tests {
         assert_eq!(store.resolve_comment(&second.id).unwrap().status, "resolved");
         assert!(prepare_thread_reply(&store, &sid, p, "main", &second.id, "x").is_err());
         // A resolved comment keeps its thread and takes no more replies.
-        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC1: again")).unwrap();
+        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC2: again")).unwrap();
         assert_eq!(thread(&second.id), [pair("agent", "Kept.")]);
     }
 

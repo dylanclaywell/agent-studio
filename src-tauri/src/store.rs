@@ -588,6 +588,16 @@ impl Store {
 
     /// Remembers which message carries these comments to the agent (`sent_ref` is its
     /// content hash), so the turn that message starts can be told apart (`mark_in_turn`).
+    /// The highest comment ID number (the 3 of C3) the session's reviews have used, or 0.
+    pub fn last_label_number(&self, session_id: &str) -> AppResult<u32> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(CAST(substr(label, 2) AS INTEGER)), 0) FROM review_comments
+             WHERE session_id = ?1 AND label IS NOT NULL",
+            [session_id],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn mark_sent(&self, ids: &[String], sent_ref: &str) -> AppResult<()> {
         for id in ids {
             self.conn.execute(
