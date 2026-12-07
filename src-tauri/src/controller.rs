@@ -67,6 +67,11 @@ pub enum Update {
     PermissionResolved {
         request_id: String,
     },
+    /// A message was sent to the CLI and its turn has begun. Messages sent while a turn
+    /// runs are queued, so this is when that message's turn starts, not when it was sent.
+    TurnStarted {
+        text: String,
+    },
     TurnEnded {
         result: TurnResult,
         /// This turn's cost (the CLI reports a running total).
@@ -223,7 +228,10 @@ impl Actor {
     fn start_turn(&mut self, text: &str) {
         let line = protocol::user_message(&self.config.claude_session_id, text);
         match self.conn.send(&line) {
-            Ok(()) => self.turn_running = true,
+            Ok(()) => {
+                self.turn_running = true;
+                self.emit(Update::TurnStarted { text: text.to_string() });
+            }
             Err(e) => self.problem(format!("could not send the message: {e}")),
         }
         self.refresh_status();
@@ -537,6 +545,11 @@ mod tests {
         let (result, cost, seen) = h.turn_ended();
         assert_eq!(result.result.as_deref(), Some("pineapple"));
         assert!(cost > 0.0);
+        // The turn's start names the message it began with.
+        assert!(seen.iter().any(|u| matches!(
+            u,
+            Update::TurnStarted { text } if text == "Reply with exactly the word: pineapple"
+        )));
         assert!(seen.iter().any(|u| matches!(
             u,
             Update::Cli(Event::Stream {

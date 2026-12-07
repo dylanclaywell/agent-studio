@@ -62,10 +62,23 @@ pub struct ReviewComment {
     pub created_at: String,
     /// Its ID in the submitted review's message (C1, C2, ...); unset for drafts.
     pub label: Option<String>,
-    /// The agent's reply, once it has answered the review.
-    pub reply: Option<String>,
+    /// The conversation after the comment: the agent's replies and the user's answers,
+    /// oldest first.
+    pub thread: Vec<ThreadMessage>,
+    /// A turn that was asked about it ended without replying in its thread.
+    pub missed_reply: bool,
     /// Its lines can't be found in the file as it is now (not stored; see `list`).
     pub outdated: bool,
+}
+
+/// One message in a comment's thread.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadMessage {
+    /// `user` or `agent`.
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
 }
 
 /// What `add` stores besides the caller's input.
@@ -296,7 +309,8 @@ mod tests {
             status: "draft".into(),
             created_at: String::new(),
             label: None,
-            reply: None,
+            thread: Vec::new(),
+            missed_reply: false,
             outdated: false,
         }
     }

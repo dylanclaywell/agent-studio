@@ -46,6 +46,8 @@ const emit = defineEmits<{
   composerSave: [body: string];
   composerDelete: [];
   composerCancel: [];
+  /** Show the chat, where an answer that missed its thread went. */
+  openChat: [];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -474,11 +476,27 @@ function commentCard(c: ReviewComment): HTMLElement {
   }
   thread.append(mine.row);
 
-  if (c.reply) {
-    const meta = c.label ? [el("span", "thread-time", `replying to ${c.label}`)] : [];
-    thread.append(entry("agent", "Agent", meta, c.reply).row);
+  // The conversation since: the agent's replies and your answers, oldest first.
+  for (const [i, m] of c.thread.entries()) {
+    const when = el("span", "thread-time", timeAgo(m.createdAt));
+    when.title = new Date(m.createdAt).toLocaleString();
+    const agent = m.author === "agent";
+    const meta = agent && i === 0 && c.label ? [el("span", "thread-time", `replying to ${c.label}`), when] : [when];
+    thread.append(entry(agent ? "agent" : "you", agent ? "Agent" : "You", meta, m.body).row);
+  }
+
+  if (c.status === "submitted" && c.missedReply) {
+    // Nothing blocks silently: the turn ended, so the answer went somewhere else.
+    const note = el("div", "thread-waiting thread-missed", "The agent's turn ended without a reply here. ");
+    const link = el("button", "thread-link", "Look in the chat");
+    onPress(link, () => emit("openChat"));
+    note.append(link);
+    thread.append(note);
   } else if (c.status === "submitted") {
-    thread.append(el("div", "thread-waiting", `Sent as ${c.label ?? "part of a review"}. The agent's reply will show here.`));
+    const text = c.thread.length
+      ? "Waiting for the agent's reply."
+      : `Sent as ${c.label ?? "part of a review"}. The agent's reply will show here.`;
+    thread.append(el("div", "thread-waiting", text));
   }
   return thread;
 }
@@ -797,6 +815,14 @@ onBeforeUnmount(() => {
 }
 .thread-button-danger {
   color: var(--vscode-errorForeground, rgb(209 36 47));
+}
+.thread-missed {
+  color: var(--vscode-editorWarning-foreground, rgb(154 103 0));
+}
+.thread-link {
+  color: var(--vscode-textLink-foreground, rgb(9 105 218));
+  text-decoration: underline;
+  cursor: pointer;
 }
 .thread-folded {
   display: flex;

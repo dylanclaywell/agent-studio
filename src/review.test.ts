@@ -17,6 +17,7 @@ import {
   commentActions,
   statusLook,
   timeAgo,
+  lastReply,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -202,5 +203,14 @@ describe("comment cards", () => {
     expect(ago(3 * 86400)).toBe("3 days ago");
     expect(ago(30 * 86400)).toMatch(/2026/);
     expect(timeAgo("not a date", now)).toBe("");
+  });
+});
+
+describe("lastReply", () => {
+  it("finds the agent's latest message, skipping yours", () => {
+    const m = (author: string, body: string) => ({ author, body });
+    expect(lastReply({ thread: [] })).toBeNull();
+    expect(lastReply({ thread: [m("user", "why?")] })).toBeNull();
+    expect(lastReply({ thread: [m("agent", "a"), m("user", "and?"), m("agent", "b"), m("user", "ok")] })).toBe("b");
   });
 });

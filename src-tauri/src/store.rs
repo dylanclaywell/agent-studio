@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::attention::{self, AttentionItem, NewItem};
-use crate::comments::{Anchor, NewComment, ReviewComment, Side};
+use crate::comments::{Anchor, NewComment, ReviewComment, Side, ThreadMessage};
 use crate::error::{AppError, AppResult};
 use crate::reviews::{Review, SubmittedComment};
 
@@ -96,6 +96,24 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE review_comments ADD COLUMN label TEXT;",
     // 8: the agent's reply to a submitted comment (reviews.rs)
     "ALTER TABLE review_comments ADD COLUMN reply TEXT;",
+    // 9: review threads (reviews.rs): the messages after a comment, the agent's replies
+    // included (moved from `reply`); which message carried a comment to the agent, whether
+    // the running turn was asked about it, and whether a turn ended without answering it
+    "CREATE TABLE comment_messages (
+        id         TEXT PRIMARY KEY,
+        comment_id TEXT NOT NULL REFERENCES review_comments(id) ON DELETE CASCADE,
+        author     TEXT NOT NULL,
+        body       TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX comment_messages_comment ON comment_messages(comment_id, created_at);
+    INSERT INTO comment_messages (id, comment_id, author, body)
+        SELECT lower(hex(randomblob(16))), id, 'agent', reply
+        FROM review_comments WHERE reply IS NOT NULL;
+    ALTER TABLE review_comments DROP COLUMN reply;
+    ALTER TABLE review_comments ADD COLUMN sent_ref TEXT;
+    ALTER TABLE review_comments ADD COLUMN in_turn INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE review_comments ADD COLUMN missed_reply INTEGER NOT NULL DEFAULT 0;",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -453,14 +471,19 @@ impl Store {
     }
 
     pub fn get_comment(&self, id: &str) -> AppResult<ReviewComment> {
-        self.conn
+        let comment = self
+            .conn
             .query_row(
                 &format!("SELECT {COMMENT_COLUMNS} FROM review_comments WHERE id = ?1"),
                 [id],
                 row_to_comment,
             )
             .optional()?
-            .ok_or_else(|| AppError::Invalid(format!("no comment with id {id}")))
+            .ok_or_else(|| AppError::Invalid(format!("no comment with id {id}")))?;
+        let mut comments = [comment];
+        self.fill_threads(&mut comments, "m.comment_id = ?1", id)?;
+        let [comment] = comments;
+        Ok(comment)
     }
 
     /// A session's comments, by file, then position, then age.
@@ -470,7 +493,32 @@ impl Store {
              ORDER BY file_path, start_line, created_at, rowid"
         ))?;
         let rows = stmt.query_map([session_id], row_to_comment)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut comments: Vec<ReviewComment> = rows.collect::<Result<_, _>>()?;
+        self.fill_threads(&mut comments, "c.session_id = ?1", session_id)?;
+        Ok(comments)
+    }
+
+    /// Puts each comment's thread messages on it, oldest first. `filter` picks the
+    /// messages (`m`, joined to their comment `c`) by `?1`.
+    fn fill_threads(&self, comments: &mut [ReviewComment], filter: &str, value: &str) -> AppResult<()> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT m.comment_id, m.author, m.body, m.created_at
+             FROM comment_messages m JOIN review_comments c ON c.id = m.comment_id
+             WHERE {filter} ORDER BY m.created_at, m.rowid"
+        ))?;
+        let rows = stmt.query_map([value], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                ThreadMessage { author: r.get(1)?, body: r.get(2)?, created_at: r.get(3)? },
+            ))
+        })?;
+        for row in rows {
+            let (comment_id, message) = row?;
+            if let Some(c) = comments.iter_mut().find(|c| c.id == comment_id) {
+                c.thread.push(message);
+            }
+        }
+        Ok(())
     }
 
     /// Changes a draft's text; submitted comments can't be edited.
@@ -538,28 +586,74 @@ impl Store {
         self.get_review(&id)
     }
 
-    /// The session's most recent review, if any.
-    pub fn latest_review_id(&self, session_id: &str) -> AppResult<Option<String>> {
+    /// Remembers which message carries these comments to the agent (`sent_ref` is its
+    /// content hash), so the turn that message starts can be told apart (`mark_in_turn`).
+    pub fn mark_sent(&self, ids: &[String], sent_ref: &str) -> AppResult<()> {
+        for id in ids {
+            self.conn.execute(
+                "UPDATE review_comments SET sent_ref = ?2 WHERE id = ?1",
+                params![id, sent_ref],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A turn began with the message whose hash is `sent_ref`: its comments are now the
+    /// ones the turn should answer. Returns how many.
+    pub fn mark_in_turn(&self, session_id: &str, sent_ref: &str) -> AppResult<usize> {
+        Ok(self.conn.execute(
+            "UPDATE review_comments SET in_turn = 1 WHERE session_id = ?1 AND sent_ref = ?2",
+            params![session_id, sent_ref],
+        )?)
+    }
+
+    /// The comment a reply labelled `label` (C1, ...) answers. Labels restart with each
+    /// review, so this prefers a comment the turn was asked about, then one still waiting
+    /// for a reply, then the newest review's. Resolved and draft comments aren't answered.
+    pub fn reply_target(&self, session_id: &str, label: &str) -> AppResult<Option<String>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT id FROM reviews WHERE session_id = ?1
-                 ORDER BY submitted_at DESC, rowid DESC LIMIT 1",
-                [session_id],
+                "SELECT c.id FROM review_comments c LEFT JOIN reviews r ON r.id = c.review_id
+                 WHERE c.session_id = ?1 AND c.label = ?2 AND c.status IN ('submitted', 'addressed')
+                 ORDER BY c.in_turn DESC, c.status = 'submitted' DESC, r.submitted_at DESC, r.rowid DESC
+                 LIMIT 1",
+                params![session_id, label],
                 |r| r.get(0),
             )
             .optional()?)
     }
 
-    /// Records the agent's reply to a review's comment, by label. A comment the user has
-    /// resolved is left alone. Returns whether a comment was updated.
-    pub fn set_comment_reply(&self, review_id: &str, label: &str, reply: &str) -> AppResult<bool> {
-        let changed = self.conn.execute(
-            "UPDATE review_comments SET reply = ?3, status = 'addressed'
-             WHERE review_id = ?1 AND label = ?2 AND status IN ('submitted', 'addressed')",
-            params![review_id, label, reply],
+    /// Adds a message to a comment's thread; `author` is `user` or `agent`. An agent's
+    /// message answers the comment; a user's asks it again.
+    pub fn add_thread_message(&self, comment_id: &str, author: &str, body: &str) -> AppResult<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO comment_messages (id, comment_id, author, body) VALUES (?1, ?2, ?3, ?4)",
+            params![uuid::Uuid::new_v4().to_string(), comment_id, author, body],
         )?;
-        Ok(changed > 0)
+        let status = if author == "agent" { "addressed" } else { "submitted" };
+        tx.execute(
+            "UPDATE review_comments SET status = ?2, missed_reply = 0 WHERE id = ?1",
+            params![comment_id, status],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A turn ended: the comments it was asked about and didn't answer are marked as
+    /// missed, so their threads don't wait for ever. Returns how many were missed.
+    pub fn finish_turn(&self, session_id: &str) -> AppResult<usize> {
+        let missed = self.conn.execute(
+            "UPDATE review_comments SET missed_reply = 1
+             WHERE session_id = ?1 AND in_turn = 1 AND status = 'submitted'",
+            [session_id],
+        )?;
+        self.conn.execute(
+            "UPDATE review_comments SET in_turn = 0 WHERE session_id = ?1 AND in_turn = 1",
+            [session_id],
+        )?;
+        Ok(missed)
     }
 
     /// Marks a submitted or addressed comment resolved.
@@ -663,7 +757,7 @@ impl Store {
 }
 
 const COMMENT_COLUMNS: &str = "id, session_id, review_id, file_path, side, start_line, end_line,
-    code_snippet, context_before, context_after, anchor_ref, body, status, created_at, label, reply";
+    code_snippet, context_before, context_after, anchor_ref, body, status, created_at, label, missed_reply";
 
 fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
     let side: String = row.get(4)?;
@@ -684,7 +778,8 @@ fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
         outdated: false,
         created_at: row.get(13)?,
         label: row.get(14)?,
-        reply: row.get(15)?,
+        missed_reply: row.get(15)?,
+        thread: Vec::new(),
     })
 }
 
@@ -786,6 +881,37 @@ mod tests {
         assert_eq!(s.cost_usd, 0.0);
         assert!(!s.conversation_started);
         assert_eq!(s.status, "IDLE");
+    }
+
+    /// Replies saved on comments before threads (migration 9) become thread messages.
+    #[test]
+    fn version_8_replies_move_into_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            for sql in &MIGRATIONS[..8] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 8).unwrap();
+            conn.execute_batch(
+                "INSERT INTO repositories (id, path, name, default_base) VALUES ('r', 'C:\\r', 'r', 'main');
+                 INSERT INTO sessions (id, repo_id, title, branch_name, base_branch, worktree_path,
+                     claude_session_id, status, working_mode)
+                 VALUES ('s', 'r', 't', 'b', 'main', 'C:\\r\\wt', 'c', 'IDLE', 'auto');
+                 INSERT INTO review_comments (id, session_id, file_path, side, start_line, end_line,
+                     code_snippet, context_before, context_after, anchor_ref, body, status, label, reply)
+                 VALUES ('a', 's', 'f', 'modified', 1, 1, 'x', '', '', 'h', 'why?', 'addressed', 'C1', 'Because.'),
+                        ('b', 's', 'f', 'modified', 2, 2, 'y', '', '', 'h', 'and?', 'submitted', 'C2', NULL);",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&db).unwrap();
+        let a = store.get_comment("a").unwrap();
+        assert_eq!(a.thread.len(), 1);
+        assert_eq!((a.thread[0].author.as_str(), a.thread[0].body.as_str()), ("agent", "Because."));
+        assert!(store.get_comment("b").unwrap().thread.is_empty());
+        assert!(!a.missed_reply);
     }
 
     #[test]

@@ -111,7 +111,9 @@ code; change code only where a comment asks for a change. If the overall message
 conflicts with these instructions, follow the overall message.
 
 End your reply with this block, one line per comment, starting with its ID,
-saying what you changed or why you didn't:
+saying what you changed or why you didn't. If you need to ask the reviewer
+something about a comment, ask it on that comment's line; they answer in the
+comment's thread:
 ";
 
 /// The review message (design doc §7).
@@ -159,9 +161,100 @@ pub fn prompt(
     out
 }
 
+/// Notes which message carries the review's comments, before it's sent: its turn may
+/// start before `send` returns.
+pub fn mark_sent(store: &Store, prepared: &Prepared) -> AppResult<()> {
+    let ids: Vec<String> = prepared.comments.iter().map(|c| c.id.clone()).collect();
+    store.mark_sent(&ids, &comments::content_ref(&prepared.text))
+}
+
 /// Records a review once its message is sent.
 pub fn record(store: &Store, session_id: &str, prepared: &Prepared) -> AppResult<Review> {
     store.insert_review(session_id, prepared.summary.as_deref(), &prepared.comments)
+}
+
+/// A reply in a submitted comment's thread, ready to send on its own.
+#[derive(Debug, Clone)]
+pub struct ThreadReply {
+    pub comment_id: String,
+    pub body: String,
+    pub text: String,
+}
+
+/// Puts the user's reply in a comment's thread in a message of its own: the comment,
+/// the thread so far, the reply, and the block to answer in.
+pub fn prepare_thread_reply(
+    store: &Store,
+    session_id: &str,
+    worktree: &Path,
+    base_branch: &str,
+    comment_id: &str,
+    body: &str,
+) -> AppResult<ThreadReply> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(AppError::Invalid("a reply needs some text".into()));
+    }
+    let comment = comments::list(store, session_id, worktree, base_branch)?
+        .into_iter()
+        .find(|c| c.id == comment_id)
+        .ok_or_else(|| AppError::Invalid(format!("no comment with id {comment_id} in this session")))?;
+    if !matches!(comment.status.as_str(), "submitted" | "addressed") || comment.label.is_none() {
+        return Err(AppError::Invalid(
+            "only a comment that has been sent, and isn't resolved, can be replied to".into(),
+        ));
+    }
+    Ok(ThreadReply {
+        comment_id: comment.id.clone(),
+        body: body.to_string(),
+        text: thread_prompt(&comment, body),
+    })
+}
+
+/// The message for a reply in a thread (design doc §7).
+pub fn thread_prompt(c: &ReviewComment, body: &str) -> String {
+    let label = c.label.as_deref().unwrap_or("C?");
+    let lines = if c.start_line == c.end_line {
+        format!("line {}", c.start_line)
+    } else {
+        format!("lines {}–{}", c.start_line, c.end_line)
+    };
+    let changed = if c.outdated { "; this code has since changed" } else { "" };
+    let mut out = format!(
+        "[REVIEW THREAD from Agent Studio]\n\
+         More on review comment {label}: {}, {lines} ({}{changed})\n",
+        c.file_path,
+        c.side.as_str()
+    );
+    for line in c.code_snippet.split('\n') {
+        out.push_str(format!("    {line}").trim_end());
+        out.push('\n');
+    }
+    out.push_str(&format!("Comment: {}\n", c.body));
+    for m in &c.thread {
+        let who = if m.author == "agent" { "You" } else { "Reviewer" };
+        out.push_str(&format!("{who}: {}\n", m.body));
+    }
+    out.push_str(&format!("Reviewer, now: {body}\n"));
+    out.push_str(&format!(
+        "\nAnswer in the review thread, not the chat: put your whole answer in this block,\n\
+         even if it's a question back to the reviewer, who reads and answers it in the\n\
+         thread. Change code only if the reviewer asks for a change.\n\
+         {REPLY_START}\n{label}: ...\n{REPLY_END}\n"
+    ));
+    out
+}
+
+/// Notes the thread reply's message before it's sent (see `mark_sent`).
+pub fn mark_thread_reply_sent(store: &Store, reply: &ThreadReply) -> AppResult<()> {
+    store.mark_sent(std::slice::from_ref(&reply.comment_id), &comments::content_ref(&reply.text))
+}
+
+/// Records a thread reply once its message is sent: it joins the thread, and the
+/// comment waits for the agent again.
+pub fn record_thread_reply(store: &Store, reply: &ThreadReply) -> AppResult<ReviewComment> {
+    store.add_thread_message(&reply.comment_id, "user", &reply.body)?;
+    store.get_comment(&reply.comment_id)
 }
 
 /// The per-comment replies in the last `[REVIEW REPLY]` block of `text`, as (label,
@@ -218,23 +311,43 @@ fn reply_line(line: &str) -> Option<(String, &str)> {
     Some((format!("C{}", &digits[..n]), reply.trim()))
 }
 
-/// Saves the agent's replies in `text` (a turn's final response) to the session's latest
-/// review. Returns how many comments got a reply.
+/// Saves the agent's replies in `text` (a turn's final response) to their comments'
+/// threads (see `Store::reply_target` for which comment a label means). Returns how
+/// many comments got a reply.
 pub fn apply_reply(store: &Store, session_id: &str, text: &str) -> AppResult<usize> {
-    let replies = parse_reply(text);
-    if replies.is_empty() {
-        return Ok(0);
-    }
-    let Some(review_id) = store.latest_review_id(session_id)? else {
-        return Ok(0);
-    };
     let mut updated = 0;
-    for (label, reply) in &replies {
-        if store.set_comment_reply(&review_id, label, reply)? {
+    for (label, reply) in parse_reply(text) {
+        if let Some(id) = store.reply_target(session_id, &label)? {
+            store.add_thread_message(&id, "agent", &reply)?;
             updated += 1;
         }
     }
     Ok(updated)
+}
+
+/// A turn began with `text`: if it carries review comments, they're what it should answer.
+pub fn turn_started(store: &Store, session_id: &str, text: &str) -> AppResult<()> {
+    store.mark_in_turn(session_id, &comments::content_ref(text))?;
+    Ok(())
+}
+
+/// A turn ended with `text` as its final response (none if it was interrupted): replies
+/// are saved, and comments it was asked about and didn't answer are marked missed.
+pub fn turn_ended(store: &Store, session_id: &str, text: Option<&str>) -> AppResult<()> {
+    if let Some(text) = text {
+        apply_reply(store, session_id, text)?;
+    }
+    store.finish_turn(session_id)?;
+    Ok(())
+}
+
+/// What `reply_to_comment` returns: the comment with its thread, and the message as
+/// sent (for the chat).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadReplySent {
+    pub comment: ReviewComment,
+    pub text: String,
 }
 
 /// What `submit_review` returns: the review, and the message as sent (for the chat).
@@ -322,7 +435,9 @@ mod tests {
              conflicts with these instructions, follow the overall message.\n\
              \n\
              End your reply with this block, one line per comment, starting with its ID,\n\
-             saying what you changed or why you didn't:\n\
+             saying what you changed or why you didn't. If you need to ask the reviewer\n\
+             something about a comment, ask it on that comment's line; they answer in the\n\
+             comment's thread:\n\
              [REVIEW REPLY]\n\
              C1: ...\n\
              C2: ...\n\
@@ -384,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn replies_mark_the_latest_reviews_comments_addressed() {
+    fn replies_land_in_threads_and_unanswered_comments_are_flagged() {
         let repo = temp_repo("main");
         let p = repo.path();
         std::fs::write(p.join("a.txt"), "one\n").unwrap();
@@ -409,30 +524,79 @@ mod tests {
             )
             .unwrap()
         };
+        // As the commands do: the message is noted before it's sent, recorded after.
         let submit = || {
             let prepared = prepare(&store, &sid, p, "feat", "main", None).unwrap();
-            record(&store, &sid, &prepared).unwrap()
+            mark_sent(&store, &prepared).unwrap();
+            record(&store, &sid, &prepared).unwrap();
+            prepared.text
         };
+        let reply_in_thread = |id: &str, body: &str| {
+            let reply = prepare_thread_reply(&store, &sid, p, "main", id, body).unwrap();
+            mark_thread_reply_sent(&store, &reply).unwrap();
+            record_thread_reply(&store, &reply).unwrap();
+            reply.text
+        };
+        let get = |id: &str| store.get_comment(id).unwrap();
+        let thread = |id: &str| {
+            get(id).thread.into_iter().map(|m| (m.author, m.body)).collect::<Vec<_>>()
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
 
         assert_eq!(apply_reply(&store, &sid, "[REVIEW REPLY]\nC1: x").unwrap(), 0, "no review yet");
         let first = add(2, "two?");
-        submit();
+        let first_review = submit(); // first is C1
         let (second, third) = (add(1, "one?"), add(3, "three?"));
-        submit(); // second is C1, third is C2
-        let reply = "Done.\n[REVIEW REPLY]\nC1: Kept.\nC2: Changed.\nC9: no such comment\n[/REVIEW REPLY]";
-        assert_eq!(apply_reply(&store, &sid, reply).unwrap(), 2);
-        let get = |id: &str| store.get_comment(id).unwrap();
-        assert_eq!((get(&second.id).status, get(&second.id).reply), ("addressed".into(), Some("Kept.".into())));
-        assert_eq!(get(&third.id).reply.as_deref(), Some("Changed."));
-        // The earlier review's C1 isn't touched.
-        assert_eq!((get(&first.id).status, get(&first.id).reply), ("submitted".into(), None));
+        let second_review = submit(); // second is C1, third is C2
 
-        // Resolving: only once submitted, and a resolved comment keeps its reply.
-        assert!(store.resolve_comment(&add(2, "draft").id).is_err());
+        // The second review's turn answers C1 only. Its C1 is the second review's, since
+        // that's what the turn was asked about, even though the first review's C1 is
+        // still waiting too; C2 is left unanswered and flagged.
+        turn_started(&store, &sid, &second_review).unwrap();
+        let text = "Done.\n[REVIEW REPLY]\nC1: Kept.\nC9: no such comment\n[/REVIEW REPLY]";
+        turn_ended(&store, &sid, Some(text)).unwrap();
+        assert_eq!(thread(&second.id), [pair("agent", "Kept.")]);
+        assert_eq!((get(&second.id).status.as_str(), get(&second.id).missed_reply), ("addressed", false));
+        assert_eq!((get(&third.id).status.as_str(), get(&third.id).missed_reply), ("submitted", true));
+        assert!(thread(&first.id).is_empty() && !get(&first.id).missed_reply, "not in that turn");
+
+        // A reply in the unanswered thread goes on its own, and the comment waits again.
+        let text = reply_in_thread(&third.id, "  Why three?  ");
+        assert!(text.starts_with(
+            "[REVIEW THREAD from Agent Studio]\nMore on review comment C2: a.txt, line 3 (modified)\n    three\n\
+             Comment: three?\nReviewer, now: Why three?\n"
+        ));
+        assert!(text.ends_with("[REVIEW REPLY]\nC2: ...\n[/REVIEW REPLY]\n"));
+        assert_eq!((get(&third.id).status.as_str(), get(&third.id).missed_reply), ("submitted", false));
+        turn_started(&store, &sid, &text).unwrap();
+        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC2: Because\nit counts.\n[/REVIEW REPLY]")).unwrap();
+        assert_eq!(thread(&third.id), [pair("user", "Why three?"), pair("agent", "Because\nit counts.")]);
+        assert_eq!(get(&third.id).status, "addressed");
+
+        // The next message shows the whole thread so far.
+        let text = reply_in_thread(&third.id, "OK, and four?");
+        assert!(text.contains("Comment: three?\nReviewer: Why three?\nYou: Because\nit counts.\nReviewer, now: OK, and four?\n"));
+        // A turn cut short (interrupted: no final text) leaves it flagged, not waiting.
+        turn_started(&store, &sid, &text).unwrap();
+        turn_ended(&store, &sid, None).unwrap();
+        assert!(get(&third.id).missed_reply);
+
+        // Outside any turn about it, a reply goes to the comment still waiting for one.
+        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC1: late answer")).unwrap();
+        assert_eq!(thread(&first.id), [pair("agent", "late answer")]);
+        assert_eq!(thread(&second.id).len(), 1);
+        let _ = first_review;
+
+        // Only sent, unresolved comments can be replied to, with some text.
+        let draft = add(2, "draft");
+        assert!(prepare_thread_reply(&store, &sid, p, "main", &draft.id, "x").is_err());
+        assert!(prepare_thread_reply(&store, &sid, p, "main", &second.id, "  ").is_err());
+        assert!(store.resolve_comment(&draft.id).is_err());
         assert_eq!(store.resolve_comment(&second.id).unwrap().status, "resolved");
-        assert_eq!(apply_reply(&store, &sid, "[REVIEW REPLY]\nC1: again\nC2: again").unwrap(), 1);
-        assert_eq!(get(&second.id).reply.as_deref(), Some("Kept."));
-        assert_eq!(get(&third.id).reply.as_deref(), Some("again"));
+        assert!(prepare_thread_reply(&store, &sid, p, "main", &second.id, "x").is_err());
+        // A resolved comment keeps its thread and takes no more replies.
+        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC1: again")).unwrap();
+        assert_eq!(thread(&second.id), [pair("agent", "Kept.")]);
     }
 
     #[test]
@@ -453,7 +617,8 @@ mod tests {
             status: "draft".into(),
             created_at: String::new(),
             label: None,
-            reply: None,
+            thread: Vec::new(),
+            missed_reply: false,
             outdated: false,
         };
         let s = SubmittedComment {

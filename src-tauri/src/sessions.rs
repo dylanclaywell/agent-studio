@@ -302,14 +302,14 @@ impl SessionManager {
                 }
                 // Reported as attention items (below).
                 Update::PermissionPending(_) | Update::PermissionResolved { .. } => Ok(()),
+                // Review comments carried by this turn's message are what it should answer.
+                Update::TurnStarted { text } => with_store(&store, |st| reviews::turn_started(st, &id, &text)),
                 Update::TurnEnded { result, cost_usd } => {
                     let r = with_store(&store, |st| st.add_session_cost(&id, cost_usd));
-                    // Replies to a review, saved before the turn is announced so the
-                    // review view reloads them on it.
-                    let replied = match result.result.as_deref() {
-                        Some(text) => with_store(&store, |st| reviews::apply_reply(st, &id, text).map(|_| ())),
-                        None => Ok(()),
-                    };
+                    // Replies to review comments, saved before the turn is announced so
+                    // the review view reloads them on it.
+                    let replied =
+                        with_store(&store, |st| reviews::turn_ended(st, &id, result.result.as_deref()));
                     let r = r.and(replied);
                     send(
                         "session-turn",
@@ -329,7 +329,8 @@ impl SessionManager {
                         }
                     }
                     send("session-exited", json!({ "error": error }));
-                    Ok(())
+                    // A turn cut short can't answer the review comments it was asked about.
+                    with_store(&store, |st| st.finish_turn(&id).map(|_| ()))
                 }
             };
             let attention = attention.map(|items| {

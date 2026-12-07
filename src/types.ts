@@ -133,10 +133,19 @@ export interface ReviewComment {
   createdAt: string;
   /** Its ID in the submitted review's message (C1, C2, ...); null for drafts. */
   label: string | null;
-  /** The agent's reply, from its review reply block; null until it answers. */
-  reply: string | null;
+  /** The conversation after the comment: the agent's replies and your answers. */
+  thread: ThreadMessage[];
+  /** A turn that was asked about it ended without replying in its thread. */
+  missedReply: boolean;
   /** Its code isn't in the file any more, so it isn't shown on a line. */
   outdated: boolean;
+}
+
+/** One message in a review comment's thread (comments.rs). */
+export interface ThreadMessage {
+  author: "user" | "agent";
+  body: string;
+  createdAt: string;
 }
 
 /** A submitted review (reviews.rs). */

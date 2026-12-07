@@ -170,7 +170,8 @@ Behavior:
 * **Anchoring:** each comment stores the file, line range, side, the code snippet, a few lines of surrounding context, and the commit/content hash it was written against. When the diff refreshes, comments are re-located by snippet + context. Comments that can't be placed are marked **outdated** (shown in a list, not on a line). Placement is worked out each time comments are listed and isn't written back, so a comment whose code returns is placed again.
 * **Submit review:** sends all draft comments plus an optional overall message as **one** message to the session (format in §7). The review then shows as submitted, and the session's next turn is linked to it.
 * **Ask about this:** from any file or hunk, a quick action inserts a reference into the chat composer for open-ended discussion.
-* **Comment lifecycle:** `draft` → `submitted` → `addressed` (agent replied to it) → `resolved` (user) — or `outdated`.
+* **Threads:** once the agent has replied, a comment is a thread: the user can answer in it, and each answer is sent to the agent **at once, on its own** (format in §7), queued if the agent is mid-turn. The first review is still one batched message; only follow-ups in a thread are sent singly. The agent answers in the reply block, questions back included, and the answer joins the thread.
+* **Comment lifecycle:** `draft` → `submitted` (waiting for a reply) → `addressed` (agent replied) → `resolved` (user) — or `outdated`. An answer in the thread puts it back to `submitted`. If a turn that was asked about a comment ends without answering it (no block for it, or the turn was interrupted or the process exited), the comment is flagged and its thread points the user to the chat rather than waiting for ever.
 
 ### 5.6 Chat Panel & Session Info
 
@@ -308,7 +309,27 @@ Write anything else before the block.
 
 Comments are numbered in file and line order, with the lines they have when the review is sent. Outdated drafts aren't sent and stay drafts. If any comment is on the `original` side, a line explains that it means the base branch's version of the file. The message is sent like a chat message (queued if the agent is mid-turn), and the drafts are marked `submitted` only once it's sent. The header names the app, so the agent can tell the message didn't come from the user typing it.
 
-The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, and nothing outside it, to mark comments `addressed` and attach each reply; the agent can explain at length before the block. It's read from each turn's final response and saved on the comments of the session's latest review before the turn's end is announced; a comment the user resolved keeps its reply. Parsing allows list markers and bold or code around the IDs, a missing end marker, and replies over several lines. If there's no block, or it can't be read, the full response still appears in chat. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
+The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, and nothing outside it, to mark comments `addressed` and attach each reply; the agent can explain at length before the block. It's read from each turn's final response and added to the matching comments' threads before the turn's end is announced; a resolved comment takes no more replies. IDs restart with each review, so a reply goes to the comment that turn was asked about (the app notes which comments a message carries before sending it, and which turn that message starts, since messages queue), then to one still waiting for a reply, then to the newest review's. Parsing allows list markers and bold or code around the IDs, a missing end marker, and replies over several lines. If there's no block, or it can't be read, the full response still appears in chat. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
+
+An answer in a comment's thread is sent as its own message:
+
+```text
+[REVIEW THREAD from Agent Studio]
+More on review comment C2: src/auth/session.ts, line 10 (modified)
+    const session = load(id);
+Comment: Why load it twice?
+You: The second load picks up the refreshed token.
+Reviewer, now: Can the refresh return it instead?
+
+Answer in the review thread, not the chat: put your whole answer in this block,
+even if it's a question back to the reviewer, who reads and answers it in the
+thread. Change code only if the reviewer asks for a change.
+[REVIEW REPLY]
+C2: ...
+[/REVIEW REPLY]
+```
+
+The thread so far is included, since the agent may have moved on since.
 
 ---
 
@@ -326,6 +347,7 @@ The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, 
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
 | Command | `submit_review` | `{ sessionId, summary? }` | Batch the drafts into one message (§7). Returns the review and the message text. |
 | Command | `resolve_comment` | `{ id }` | Mark a submitted or addressed comment resolved. |
+| Command | `reply_to_comment` | `{ sessionId, commentId, body }` | Send an answer in a comment's thread to the agent on its own (§7), then add it to the thread. Returns the comment and the message text. |
 | Command | `interrupt_session` / `stop_session` | `{ sessionId }` | Interrupt the turn / stop the process. |
 | Command | `open_terminal` / `continue_in_terminal` | `{ sessionId }` | A fresh `claude` in the worktree / resume this session there (only from rest). |
 | Command | `merge_session` / `discard_session` | `{ sessionId }` | §5.7. |

@@ -7,6 +7,7 @@ import {
   fileName,
   groupByFolder,
   keepSelection,
+  lastReply,
   linesLabel,
   reviewCounts,
   saveLayout,
@@ -366,13 +367,13 @@ const STATUS_COLORS: Record<string, string> = {
               </span>
               <span class="block truncate text-xs">{{ c.body }}</span>
             </button>
-            <div v-else class="flex items-start gap-2 px-4 py-1" :title="c.reply ?? c.codeSnippet">
+            <div v-else class="flex items-start gap-2 px-4 py-1" :title="lastReply(c) ?? c.codeSnippet">
               <div class="min-w-0 flex-1">
                 <span class="block truncate font-mono text-[11px] text-zinc-500">
                   {{ c.label }} · {{ c.status }} · {{ fileName(c.filePath) }}
                 </span>
                 <span class="block truncate text-xs">{{ c.body }}</span>
-                <span v-if="c.reply" class="block truncate text-xs text-zinc-500">Agent: {{ c.reply }}</span>
+                <span v-if="lastReply(c)" class="block truncate text-xs text-zinc-500">Agent: {{ lastReply(c) }}</span>
               </div>
               <button
                 class="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -400,6 +401,7 @@ const STATUS_COLORS: Record<string, string> = {
             @open="openComment"
             @delete="deleteFromCard"
             @resolve="resolveComment"
+            @open-chat="emit('chat')"
             :composer="inlineComposer"
             @composer-save="saveComment"
             @composer-delete="deleteComment"

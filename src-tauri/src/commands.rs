@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
 use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, ChangeSet, FileDiff};
-use crate::reviews::{self, Submitted};
+use crate::reviews::{self, Submitted, ThreadReplySent};
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{HistoryEvent, NewSession, Repository, Session, Store};
@@ -403,6 +403,7 @@ mod tests {
             "list_comments",
             "add_comment",
             "submit_review",
+            "reply_to_comment",
             "send_message",
             "stop_session",
         ] {
@@ -520,14 +521,16 @@ pub fn submit_review(
     let prepared = {
         let store = lock(&store)?;
         let session = store.get_session(&session_id)?;
-        reviews::prepare(
+        let prepared = reviews::prepare(
             &store,
             &session_id,
             Path::new(&session.worktree_path),
             &session.branch_name,
             &session.base_branch,
             summary.as_deref(),
-        )?
+        )?;
+        reviews::mark_sent(&store, &prepared)?;
+        prepared
     };
     // The store lock is released first: sending records the message in the history.
     sessions.send_message(&session_id, &prepared.text, false)?;
@@ -540,4 +543,34 @@ pub fn submit_review(
 #[tauri::command]
 pub fn resolve_comment(store: State<'_, StoreState>, id: String) -> AppResult<ReviewComment> {
     lock(&store)?.resolve_comment(&id)
+}
+
+/// Sends the user's reply in a submitted comment's thread to the agent on its own, then
+/// adds it to the thread. If sending fails, the thread is unchanged.
+#[tauri::command(async)]
+pub fn reply_to_comment(
+    store: State<'_, StoreState>,
+    sessions: State<'_, SessionManager>,
+    session_id: String,
+    comment_id: String,
+    body: String,
+) -> AppResult<ThreadReplySent> {
+    let reply = {
+        let store = lock(&store)?;
+        let session = store.get_session(&session_id)?;
+        let reply = reviews::prepare_thread_reply(
+            &store,
+            &session_id,
+            Path::new(&session.worktree_path),
+            &session.base_branch,
+            &comment_id,
+            &body,
+        )?;
+        reviews::mark_thread_reply_sent(&store, &reply)?;
+        reply
+    };
+    sessions.send_message(&session_id, &reply.text, false)?;
+    let store = lock(&store)?;
+    let comment = reviews::record_thread_reply(&store, &reply)?;
+    Ok(ThreadReplySent { comment, text: reply.text })
 }
