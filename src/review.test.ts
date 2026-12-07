@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  commentRange,
+  draftCounts,
   fileName,
   folderOf,
   groupByFolder,
   keepSelection,
   languageFor,
+  linesLabel,
   saveLayout,
   savedLayout,
   statusLetter,
   totals,
+  menuPosition,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -100,5 +104,59 @@ describe("diff view helpers", () => {
       },
     };
     expect(savedLayout(broken)).toBe("split");
+  });
+});
+
+describe("comment helpers", () => {
+  const sel = (startLineNumber: number, endLineNumber: number, endColumn = 5) => ({
+    startLineNumber,
+    endLineNumber,
+    endColumn,
+  });
+
+  it("comments on the selection when the click is inside it, else the clicked line", () => {
+    expect(commentRange(7, null)).toEqual({ startLine: 7, endLine: 7 });
+    expect(commentRange(5, sel(4, 6))).toEqual({ startLine: 4, endLine: 6 });
+    expect(commentRange(9, sel(4, 6))).toEqual({ startLine: 9, endLine: 9 });
+    // A selection ending at the start of line 7 covers lines 4-6.
+    expect(commentRange(7, sel(4, 7, 1))).toEqual({ startLine: 7, endLine: 7 });
+    expect(commentRange(6, sel(4, 7, 1))).toEqual({ startLine: 4, endLine: 6 });
+  });
+
+  it("labels line ranges", () => {
+    expect(linesLabel({ startLine: 3, endLine: 3 })).toBe("line 3");
+    expect(linesLabel({ startLine: 3, endLine: 5 })).toBe("lines 3–5");
+  });
+
+  it("counts drafts per file", () => {
+    const counts = draftCounts([
+      { filePath: "a.ts", status: "draft" },
+      { filePath: "a.ts", status: "draft" },
+      { filePath: "b.ts", status: "submitted" },
+    ]);
+    expect([...counts]).toEqual([["a.ts", 2]]);
+  });
+});
+
+describe("menuPosition", () => {
+  const menu = { width: 100, height: 60 };
+  const view = { width: 800, height: 600 };
+
+  it("opens at the point, or with its right edge there", () => {
+    expect(menuPosition({ x: 200, y: 100, alignRight: false }, menu, view)).toEqual({ left: 200, top: 100 });
+    expect(menuPosition({ x: 200, y: 100, alignRight: true }, menu, view)).toEqual({ left: 100, top: 100 });
+  });
+
+  it("flips above the point near the bottom", () => {
+    expect(menuPosition({ x: 200, y: 580, alignRight: false }, menu, view)).toEqual({ left: 200, top: 520 });
+  });
+
+  it("stays inside the window", () => {
+    expect(menuPosition({ x: 790, y: 100, alignRight: false }, menu, view)).toEqual({ left: 696, top: 100 });
+    expect(menuPosition({ x: 50, y: 100, alignRight: true }, menu, view)).toEqual({ left: 4, top: 100 });
+    expect(menuPosition({ x: 10, y: 30, alignRight: false }, menu, { width: 800, height: 50 })).toEqual({
+      left: 10,
+      top: 4,
+    });
   });
 });

@@ -110,3 +110,33 @@ export interface FileDiff {
   binary: boolean;
   tooLarge: boolean;
 }
+
+/** Which side of a diff: the merge base, or the worktree. */
+export type CommentSide = "original" | "modified";
+
+/** A review comment on a line range of one side of a file's diff (comments.rs). */
+export interface ReviewComment {
+  id: string;
+  sessionId: string;
+  reviewId: string | null;
+  filePath: string;
+  side: CommentSide;
+  /** 1-based, inclusive. */
+  startLine: number;
+  endLine: number;
+  codeSnippet: string;
+  contextBefore: string;
+  contextAfter: string;
+  anchorRef: string;
+  body: string;
+  status: "draft" | "submitted" | "addressed" | "resolved" | "outdated";
+  createdAt: string;
+}
+
+export interface NewComment {
+  filePath: string;
+  side: CommentSide;
+  startLine: number;
+  endLine: number;
+  body: string;
+}

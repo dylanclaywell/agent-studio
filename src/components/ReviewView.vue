@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import type { ChangeSet, Session } from "../types";
+import type { ChangeSet, CommentSide, ReviewComment, Session } from "../types";
 import {
+  draftCounts,
   fileName,
   groupByFolder,
   keepSelection,
@@ -11,8 +12,10 @@ import {
   statusLetter,
   totals,
   type DiffLayout,
+  type LineRange,
 } from "../review";
 import DiffView from "./DiffView.vue";
+import CommentComposer from "./CommentComposer.vue";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; chat: [] }>();
@@ -34,6 +37,7 @@ let latest = 0;
 async function reload() {
   const run = ++latest;
   loading.value = true;
+  loadComments();
   try {
     const set = await api.listChanges(props.session.id);
     if (run !== latest) return;
@@ -47,6 +51,92 @@ async function reload() {
     if (run === latest) loading.value = false;
   }
 }
+
+// Review comments: drafts until the review is submitted.
+const comments = ref<ReviewComment[]>([]);
+async function loadComments() {
+  try {
+    comments.value = await api.listComments(props.session.id);
+  } catch (e) {
+    error.value = errorMessage(e);
+  }
+}
+const fileComments = computed(() => comments.value.filter((c) => c.filePath === selected.value));
+const drafts = computed(() => draftCounts(comments.value));
+const draftTotal = computed(() => [...drafts.value.values()].reduce((a, b) => a + b, 0));
+
+/** The comment being written or edited, shown under the diff. */
+interface Composer {
+  comment: ReviewComment | null;
+  filePath: string;
+  side: CommentSide;
+  range: LineRange;
+  snippet: string;
+}
+const composer = ref<Composer | null>(null);
+const composerError = ref<string | null>(null);
+const composerBusy = ref(false);
+
+function startComment(side: CommentSide, range: LineRange, snippet: string) {
+  if (!selected.value) return;
+  composerError.value = null;
+  composer.value = { comment: null, filePath: selected.value, side, range, snippet };
+}
+
+function openComment(c: ReviewComment) {
+  composerError.value = null;
+  composer.value = {
+    comment: c,
+    filePath: c.filePath,
+    side: c.side,
+    range: { startLine: c.startLine, endLine: c.endLine },
+    snippet: c.codeSnippet,
+  };
+}
+
+async function composerAction(action: () => Promise<unknown>) {
+  composerBusy.value = true;
+  try {
+    await action();
+    composer.value = null;
+    await loadComments();
+  } catch (e) {
+    composerError.value = errorMessage(e);
+  } finally {
+    composerBusy.value = false;
+  }
+}
+
+function saveComment(body: string) {
+  const c = composer.value;
+  if (!c) return;
+  composerAction(() =>
+    c.comment
+      ? api.editComment(c.comment.id, body)
+      : api.addComment(props.session.id, { filePath: c.filePath, side: c.side, ...c.range, body }),
+  );
+}
+
+function deleteComment() {
+  const c = composer.value?.comment;
+  if (c) composerAction(() => api.deleteComment(c.id));
+}
+
+/** Deleted from a card's menu. Closes the composer if it was editing that comment. */
+async function deleteFromCard(c: ReviewComment) {
+  try {
+    await api.deleteComment(c.id);
+    if (composer.value?.comment?.id === c.id) composer.value = null;
+    await loadComments();
+  } catch (e) {
+    error.value = errorMessage(e);
+  }
+}
+
+// A composer belongs to one file.
+watch(selected, (path) => {
+  if (composer.value && composer.value.filePath !== path) composer.value = null;
+});
 
 onMounted(reload);
 // A turn ending (or any status change) may have changed files.
@@ -84,6 +174,9 @@ const STATUS_COLORS: Record<string, string> = {
             file{{ changes.files.length === 1 ? "" : "s" }}
             <span class="text-emerald-600 dark:text-emerald-400">+{{ sum.additions }}</span>
             <span class="text-red-600 dark:text-red-400">−{{ sum.deletions }}</span>
+            <template v-if="draftTotal">
+              · {{ draftTotal }} draft comment{{ draftTotal === 1 ? "" : "s" }}
+            </template>
           </template>
         </p>
       </div>
@@ -144,6 +237,13 @@ const STATUS_COLORS: Record<string, string> = {
             <span class="min-w-0 flex-1 truncate" :class="f.status === 'deleted' ? 'line-through opacity-70' : ''">
               {{ fileName(f.path) }}
             </span>
+            <span
+              v-if="drafts.get(f.path)"
+              class="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+              :title="`${drafts.get(f.path)} draft comment(s)`"
+            >
+              {{ drafts.get(f.path) }}
+            </span>
             <span v-if="f.binary" class="shrink-0 text-[11px] text-zinc-500">binary</span>
             <span v-else class="shrink-0 font-mono text-[11px]">
               <span class="text-emerald-600 dark:text-emerald-400">+{{ f.additions }}</span>
@@ -158,7 +258,31 @@ const STATUS_COLORS: Record<string, string> = {
           <p class="truncate border-b border-zinc-200 px-4 py-1.5 font-mono text-xs dark:border-zinc-800">
             <template v-if="current.oldPath">{{ current.oldPath }} → </template>{{ current.path }}
           </p>
-          <DiffView :session-id="session.id" :file="current" :layout="layout" :version="version" />
+          <DiffView
+            :session-id="session.id"
+            :file="current"
+            :layout="layout"
+            :version="version"
+            :comments="fileComments"
+            @comment="startComment"
+            @open="openComment"
+            @delete="deleteFromCard"
+          />
+          <CommentComposer
+            v-if="composer"
+            :key="composer.comment?.id ?? `${composer.side}:${composer.range.startLine}-${composer.range.endLine}`"
+            :file-path="composer.filePath"
+            :side="composer.side"
+            :range="composer.range"
+            :snippet="composer.snippet"
+            :initial-body="composer.comment?.body ?? ''"
+            :existing="composer.comment !== null"
+            :error="composerError"
+            :busy="composerBusy"
+            @save="saveComment"
+            @delete="deleteComment"
+            @cancel="composer = null"
+          />
         </template>
         <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-zinc-500">Pick a file.</p>
       </section>

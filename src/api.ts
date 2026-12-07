@@ -4,8 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ChangeSet,
   FileDiff,
+  NewComment,
   PermissionMode,
   Repository,
+  ReviewComment,
   Session,
   SettingsFile,
   SettingsKind,
@@ -64,6 +66,17 @@ export const api = {
 
   /** Both sides of one changed file. */
   fileDiff: (sessionId: string, path: string) => invoke<FileDiff>("file_diff", { sessionId, path }),
+
+  /** A session's review comments, by file and line. */
+  listComments: (sessionId: string) => invoke<ReviewComment[]>("list_comments", { sessionId }),
+
+  /** Saves a draft comment; the backend records the lines and context it's on. */
+  addComment: (sessionId: string, comment: NewComment) =>
+    invoke<ReviewComment>("add_comment", { sessionId, comment }),
+
+  editComment: (id: string, body: string) => invoke<ReviewComment>("edit_comment", { id, body }),
+
+  deleteComment: (id: string) => invoke<void>("delete_comment", { id }),
 
   /** The Claude settings files that apply to the session, and whether each exists. */
   listSettingsFiles: (sessionId: string) =>

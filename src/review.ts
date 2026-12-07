@@ -100,3 +100,64 @@ export function saveLayout(
     // Not remembered; the default is fine.
   }
 }
+
+/** A line range to comment on, 1-based and inclusive. */
+export interface LineRange {
+  startLine: number;
+  endLine: number;
+}
+
+/**
+ * The lines a gutter click comments on: the selection if it covers the clicked line,
+ * otherwise just that line. A selection ending at column 1 doesn't include that line.
+ */
+export function commentRange(
+  clickedLine: number,
+  selection: { startLineNumber: number; endLineNumber: number; endColumn: number } | null,
+): LineRange {
+  if (selection) {
+    let end = selection.endLineNumber;
+    if (selection.endColumn === 1 && end > selection.startLineNumber) end -= 1;
+    if (clickedLine >= selection.startLineNumber && clickedLine <= end) {
+      return { startLine: selection.startLineNumber, endLine: end };
+    }
+  }
+  return { startLine: clickedLine, endLine: clickedLine };
+}
+
+/** "line 4" or "lines 4–7". */
+export function linesLabel(r: LineRange): string {
+  return r.startLine === r.endLine ? `line ${r.startLine}` : `lines ${r.startLine}–${r.endLine}`;
+}
+
+/** How many draft comments each file has. */
+export function draftCounts(comments: { filePath: string; status: string }[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const c of comments) {
+    if (c.status === "draft") counts.set(c.filePath, (counts.get(c.filePath) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/**
+ * Where a popup menu goes: at the point (or with its right edge there, `alignRight`),
+ * flipped above the point if it would run off the bottom, and kept inside the window.
+ */
+export function menuPosition(
+  at: { x: number; y: number; alignRight: boolean },
+  menu: Size,
+  view: Size,
+): { left: number; top: number } {
+  const margin = 4;
+  let left = at.alignRight ? at.x - menu.width : at.x;
+  let top = at.y + menu.height > view.height - margin ? at.y - menu.height : at.y;
+  // Clamped to the far edge first, so a menu bigger than the window starts at its corner.
+  left = Math.max(margin, Math.min(left, view.width - menu.width - margin));
+  top = Math.max(margin, Math.min(top, view.height - menu.height - margin));
+  return { left, top };
+}
