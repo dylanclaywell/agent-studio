@@ -15,7 +15,8 @@ import {
   menuPosition,
   reviewCounts,
   commentActions,
-  cardLines,
+  statusLook,
+  timeAgo,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -183,9 +184,23 @@ describe("comment cards", () => {
     expect(commentActions("resolved")).toEqual([]);
   });
 
-  it("make room for the reply, up to a limit", () => {
-    expect(cardLines({ body: "a", reply: null })).toBe(3);
-    expect(cardLines({ body: "a\nb", reply: "done" })).toBe(6);
-    expect(cardLines({ body: "a\n".repeat(30), reply: null })).toBe(16);
+  it("name each status and give it a colour", () => {
+    expect(statusLook("draft")).toEqual({ label: "Draft", tone: "draft" });
+    expect(statusLook("submitted").tone).toBe("sent");
+    expect(statusLook("addressed")).toEqual({ label: "Replied", tone: "answered" });
+    expect(statusLook("resolved").tone).toBe("done");
+  });
+
+  it("say how long ago a comment was written", () => {
+    const now = new Date("2026-12-07T12:00:00Z");
+    const ago = (s: number) => timeAgo(new Date(now.getTime() - s * 1000).toISOString(), now);
+    expect(ago(10)).toBe("just now");
+    expect(ago(60)).toBe("1 minute ago");
+    expect(ago(150)).toBe("2 minutes ago");
+    expect(ago(2 * 3600 + 5)).toBe("2 hours ago");
+    expect(ago(30 * 3600)).toBe("yesterday");
+    expect(ago(3 * 86400)).toBe("3 days ago");
+    expect(ago(30 * 86400)).toMatch(/2026/);
+    expect(timeAgo("not a date", now)).toBe("");
   });
 });

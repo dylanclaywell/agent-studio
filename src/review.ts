@@ -181,9 +181,33 @@ export function commentActions(status: string): CommentAction[] {
   return [];
 }
 
-/** Lines of room a comment card needs: a header, the text, and the agent's reply. */
-export function cardLines(c: { body: string; reply: string | null }): number {
-  const lines = (s: string) => s.split("\n").length;
-  const reply = c.reply ? 1 + lines(c.reply) : 0;
-  return Math.min(16, 2 + lines(c.body) + reply);
+/** How a comment's status reads on its thread, and the colour that marks it. */
+export function statusLook(status: string): { label: string; tone: "draft" | "sent" | "answered" | "done" } {
+  switch (status) {
+    case "draft":
+      return { label: "Draft", tone: "draft" };
+    case "submitted":
+      return { label: "Waiting for reply", tone: "sent" };
+    case "addressed":
+      return { label: "Replied", tone: "answered" };
+    case "resolved":
+      return { label: "Resolved", tone: "done" };
+    default:
+      return { label: status, tone: "done" };
+  }
+}
+
+/** "just now", "5 minutes ago", "yesterday", "3 days ago", then the date. */
+export function timeAgo(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso);
+  const seconds = Math.round((now.getTime() - then.getTime()) / 1000);
+  if (Number.isNaN(seconds)) return "";
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return plural(Math.floor(seconds / 60), "minute");
+  if (seconds < 86400) return plural(Math.floor(seconds / 3600), "hour");
+  const days = Math.floor(seconds / 86400);
+  if (days === 1) return "yesterday";
+  if (days < 7) return plural(days, "day");
+  return then.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }

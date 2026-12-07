@@ -3,11 +3,12 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
 import {
-  cardLines,
   commentActions,
   commentRange,
   languageFor,
   menuPosition,
+  statusLook,
+  timeAgo,
   type CommentAction,
   type DiffLayout,
   type LineRange,
@@ -83,7 +84,13 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
     zones: [],
     cards: [],
   };
-  ed.onDidLayoutChange(() => s.cards.forEach((w) => fitCard(s.editor, w.getDomNode())));
+  // A different width wraps the text differently, so the threads are measured again.
+  let width = ed.getLayoutInfo().contentWidth;
+  ed.onDidLayoutChange((l) => {
+    if (l.contentWidth === width) return;
+    width = l.contentWidth;
+    renderComments();
+  });
   // Monaco only reports the position of zones on screen, so a card whose zone scrolled
   // out of view would stay behind over the code. Hide them all; the next render shows
   // the visible ones again (onDomNodeTop).
@@ -151,12 +158,17 @@ async function ensureEditor() {
   ];
 }
 
-/** Places a card across the visible width of the code, left of the scrollbar. */
+/** Places a thread across the visible width of the code, left of the scrollbar. */
 function fitCard(ed: Monaco.editor.ICodeEditor, card: HTMLElement) {
   const layout = ed.getLayoutInfo();
-  card.style.left = `${layout.contentLeft}px`;
-  card.style.width = `${Math.max(120, layout.contentWidth - layout.verticalScrollbarWidth - 16)}px`;
+  card.style.left = `${layout.contentLeft + 8}px`;
+  card.style.width = `${Math.max(160, layout.contentWidth - layout.verticalScrollbarWidth - 24)}px`;
 }
+
+/** Space kept above and below each thread, so it doesn't touch the code. */
+const THREAD_GAP = 6;
+/** Resolved threads the user has opened again; the rest show as one line. */
+const expanded = new Set<string>();
 
 /** Shows each comment as a gutter marker and a card under its last line. */
 function renderComments() {
@@ -175,7 +187,8 @@ function renderComments() {
     s.cards = mine.map((c) => {
       const node = commentCard(c);
       node.style.position = "absolute";
-      node.style.display = "none";
+      // Laid out but unseen, so it can be measured; shown once its zone is placed.
+      node.style.visibility = "hidden";
       fitCard(s.editor, node);
       const widget: Monaco.editor.IOverlayWidget = {
         getId: () => `agent-studio.comment.${s.side}.${c.id}`,
@@ -186,20 +199,20 @@ function renderComments() {
       s.editor.addOverlayWidget(widget);
       return widget;
     });
+    // Monaco puts a widget in the page as it's added, so its real height can be read.
+    const heights = s.cards.map((w) => w.getDomNode().offsetHeight);
     s.editor.changeViewZones((zones) => {
       s.zones.forEach((id) => zones.removeZone(id));
       s.zones = mine.map((c, i) => {
         const card = s.cards[i].getDomNode();
         return zones.addZone({
           afterLineNumber: c.endLine,
-          heightInLines: cardLines(c),
+          heightInPx: heights[i] + 2 * THREAD_GAP,
           domNode: document.createElement("div"),
           onDomNodeTop: (top) => {
-            card.style.top = `${top}px`;
+            card.style.top = `${top + THREAD_GAP}px`;
             card.style.display = "";
-          },
-          onComputedHeight: (height) => {
-            card.style.height = `${height}px`;
+            card.style.visibility = "";
           },
         });
       });
@@ -276,7 +289,11 @@ function showMenu(c: ReviewComment, x: number, y: number, alignRight: boolean) {
   window.addEventListener("blur", closeMenu);
 }
 
-/** A comment shown under its lines: a header (status and a ⋯ menu button) and the text. */
+/**
+ * A comment shown under its lines as a review thread: your comment, then the agent's
+ * reply once it has answered. A resolved thread folds to one line until opened again.
+ * Plain DOM, since it's a Monaco overlay widget.
+ */
 function commentCard(c: ReviewComment): HTMLElement {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") => {
     const node = document.createElement(tag);
@@ -289,37 +306,77 @@ function commentCard(c: ReviewComment): HTMLElement {
       e.stopPropagation();
       action();
     });
+  const look = statusLook(c.status);
+  const thread = el("div", `thread thread-${look.tone}`);
 
-  const card = el("div", "comment-card");
-  const header = el("div", "comment-card-header");
-  const status = c.status === "draft" ? "Draft" : c.status.charAt(0).toUpperCase() + c.status.slice(1);
-  header.append(el("span", "comment-card-label", c.label ? `${status} · ${c.label}` : status));
+  // Right-clicking it would otherwise open the webview's own menu.
+  thread.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (commentActions(c.status).length) showMenu(c, e.clientX, e.clientY, false);
+  });
+
+  const toggle = (open: boolean) => {
+    if (open) expanded.add(c.id);
+    else expanded.delete(c.id);
+    renderComments();
+  };
+
+  if (c.status === "resolved" && !expanded.has(c.id)) {
+    const folded = el("button", "thread-folded");
+    folded.title = "Show this conversation";
+    folded.append(
+      el("span", "thread-pill", look.label),
+      el("span", "thread-folded-text", c.body.split("\n")[0]),
+      el("span", "thread-folded-open", "Show"),
+    );
+    onPress(folded, () => toggle(true));
+    thread.append(folded);
+    return thread;
+  }
+
+  // One entry: an avatar, a line with the author and what happened, and the text.
+  const entry = (who: "you" | "agent", name: string, meta: HTMLElement[], body: string) => {
+    const row = el("div", `thread-entry thread-entry-${who}`);
+    const avatar = el("span", "thread-avatar", who === "you" ? "You" : ">_");
+    avatar.setAttribute("aria-hidden", "true");
+    const main = el("div", "thread-main");
+    const head = el("div", "thread-head");
+    head.append(el("span", "thread-author", name), ...meta);
+    main.append(head, el("div", "thread-body", body));
+    row.append(avatar, main);
+    return { row, head };
+  };
+
+  const time = el("span", "thread-time", timeAgo(c.createdAt));
+  time.title = new Date(c.createdAt).toLocaleString();
+  const mine = entry("you", "You", [el("span", "thread-pill", look.label), time], c.body);
   if (commentActions(c.status).length) {
-    const more = el("button", "comment-card-more", "⋯");
+    const more = el("button", "thread-more", "⋯");
     more.title = c.status === "draft" ? "Edit or delete" : "Resolve";
+    more.setAttribute("aria-label", more.title);
     more.dataset.menuFor = c.id;
     onPress(more, () => {
       if (menu?.comment === c.id) return closeMenu();
       const r = more.getBoundingClientRect();
       showMenu(c, r.right, r.bottom + 2, true);
     });
-    header.append(more);
-    // The card is outside Monaco's view, so right-clicking it would open the webview's
-    // own menu. Open the card's menu instead.
-    card.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      showMenu(c, e.clientX, e.clientY, false);
-    });
+    mine.head.append(more);
+  } else if (c.status === "resolved") {
+    const fold = el("button", "thread-fold", "Hide");
+    fold.title = "Fold this resolved conversation";
+    onPress(fold, () => toggle(false));
+    mine.head.append(fold);
   }
-  card.append(header, el("div", "comment-card-body", c.body));
+  thread.append(mine.row);
+
   if (c.reply) {
-    const reply = el("div", "comment-card-reply");
-    reply.append(el("span", "comment-card-reply-label", "Agent: "), c.reply);
-    card.append(reply);
+    const meta = c.label ? [el("span", "thread-time", `replying to ${c.label}`)] : [];
+    thread.append(entry("agent", "Agent", meta, c.reply).row);
+  } else if (c.status === "submitted") {
+    thread.append(el("div", "thread-waiting", `Sent as ${c.label ?? "part of a review"}. The agent's reply will show here.`));
   }
-  if (c.status === "resolved") card.classList.add("comment-card-resolved");
-  return card;
+  return thread;
 }
 
 async function load() {
@@ -407,54 +464,172 @@ onBeforeUnmount(() => {
 .comment-line {
   background: rgb(217 119 6 / 0.08);
 }
-.comment-card {
+/*
+ * Review threads. Colours come from Monaco's theme where it has one, so a thread sits in
+ * the editor in light and dark alike; the status colour marks the thread's edge and pill.
+ */
+.thread {
+  --thread-tone: rgb(154 103 0);
   box-sizing: border-box;
-  margin-left: 8px;
-  padding: 4px 8px;
+  max-height: 360px;
   overflow: auto;
-  border-left: 3px solid rgb(217 119 6);
-  /* Opaque: it sits over the editor, in the room its view zone keeps. */
-  background: var(--vscode-editor-background, white);
-  box-shadow: inset 0 0 0 9999px rgb(127 127 127 / 0.08);
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  border: 1px solid var(--vscode-editorWidget-border, rgb(208 215 222));
+  border-left: 3px solid var(--thread-tone);
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background, rgb(246 248 250));
+  color: var(--vscode-editor-foreground, rgb(31 35 40));
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: auto;
+}
+.thread-sent {
+  --thread-tone: rgb(9 105 218);
+}
+.thread-answered {
+  --thread-tone: rgb(26 127 55);
+}
+.thread-done {
+  --thread-tone: rgb(110 119 129);
+}
+@media (prefers-color-scheme: dark) {
+  .thread {
+    --thread-tone: rgb(210 153 34);
+  }
+  .thread-sent {
+    --thread-tone: rgb(68 147 248);
+  }
+  .thread-answered {
+    --thread-tone: rgb(63 185 80);
+  }
+  .thread-done {
+    --thread-tone: rgb(145 152 161);
+  }
+}
+.thread-entry {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+}
+/* The line from your avatar down to the agent's: the reply answers the comment. */
+.thread-entry + .thread-entry::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 25px;
+  height: 20px;
+  border-left: 2px solid var(--vscode-editorWidget-border, rgb(208 215 222));
+}
+.thread-entry + .thread-entry {
+  border-top: 1px solid var(--vscode-editorWidget-border, rgb(208 215 222));
+}
+.thread-avatar {
+  display: flex;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--thread-tone);
+  color: white;
+  font-size: 10px;
+  font-weight: 600;
+}
+.thread-entry-agent .thread-avatar {
+  border-radius: 7px;
+  background: var(--vscode-editor-foreground, rgb(31 35 40));
+  color: var(--vscode-editor-background, white);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+}
+.thread-main {
+  min-width: 0;
+  flex: 1;
+}
+.thread-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.thread-author {
+  font-weight: 600;
+}
+.thread-time {
+  color: var(--vscode-descriptionForeground, rgb(101 109 118));
   font-size: 12px;
 }
-.comment-card-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.comment-card-label {
-  flex: 1;
+.thread-pill {
+  padding: 0 7px;
+  border: 1px solid var(--thread-tone);
+  border-radius: 999px;
+  color: var(--thread-tone);
+  font-size: 11.5px;
   font-weight: 600;
-  text-transform: uppercase;
-  font-size: 10px;
-  opacity: 0.7;
+  line-height: 18px;
 }
-.comment-card-body {
+.thread-body {
+  max-width: 80ch;
+  margin-top: 2px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.comment-card-reply {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid rgb(127 127 127 / 0.25);
-  white-space: pre-wrap;
-}
-.comment-card-reply-label {
-  font-weight: 600;
-}
-.comment-card-resolved {
-  border-left-color: rgb(127 127 127 / 0.6);
-  opacity: 0.7;
-}
-.comment-card-more {
-  border-radius: 3px;
+.thread-more,
+.thread-fold {
+  margin-left: auto;
   padding: 0 6px;
-  font-size: 11px;
+  border-radius: 4px;
+  color: var(--vscode-descriptionForeground, rgb(101 109 118));
+  font-size: 12px;
+  line-height: 20px;
   cursor: pointer;
 }
-.comment-card-more:hover {
-  background: rgb(127 127 127 / 0.2);
+.thread-more {
+  font-size: 16px;
+}
+.thread-more:hover,
+.thread-fold:hover,
+.thread-folded:hover .thread-folded-open {
+  background: rgb(127 127 127 / 0.18);
+  color: var(--vscode-editor-foreground, rgb(31 35 40));
+}
+.thread-more:focus-visible,
+.thread-fold:focus-visible,
+.thread-folded:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
+  outline-offset: -2px;
+}
+.thread-waiting {
+  padding: 6px 12px 8px 50px;
+  border-top: 1px dashed var(--vscode-editorWidget-border, rgb(208 215 222));
+  color: var(--vscode-descriptionForeground, rgb(101 109 118));
+  font-size: 12px;
+}
+.thread-folded {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.thread-folded-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--vscode-descriptionForeground, rgb(101 109 118));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-folded-open {
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--vscode-descriptionForeground, rgb(101 109 118));
+  font-size: 12px;
+  line-height: 20px;
 }
 .comment-menu {
   position: fixed;
