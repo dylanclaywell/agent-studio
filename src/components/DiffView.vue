@@ -27,7 +27,9 @@ const props = defineProps<{
   comments: ReviewComment[];
   /** The comment being written or edited here, shown under its lines. */
   composer: {
-    /** Set when editing a saved draft; its thread is hidden meanwhile. */
+    /** `new` and `edit` write a draft; `reply` answers in a sent comment's thread. */
+    mode: "new" | "edit" | "reply";
+    /** The comment edited (its thread is hidden meanwhile) or replied to. */
     commentId: string | null;
     side: CommentSide;
     range: LineRange;
@@ -43,6 +45,8 @@ const emit = defineEmits<{
   open: [comment: ReviewComment];
   delete: [comment: ReviewComment];
   resolve: [comment: ReviewComment];
+  /** Answer in a sent comment's thread. */
+  reply: [comment: ReviewComment];
   composerSave: [body: string];
   composerDelete: [];
   composerCancel: [];
@@ -203,7 +207,7 @@ let open: {
 } | null = null;
 
 const composerKey = (c: NonNullable<typeof props.composer>) =>
-  `${c.side}:${c.commentId ?? "new"}:${c.range.startLine}-${c.range.endLine}`;
+  `${c.mode}:${c.side}:${c.commentId ?? "new"}:${c.range.startLine}-${c.range.endLine}`;
 
 function closeComposer() {
   if (!open) return;
@@ -231,7 +235,8 @@ function renderComposer() {
     render: () =>
       h(InlineComposer, {
         where: linesLabel(c.range),
-        existing: c.commentId !== null,
+        mode: c.mode,
+        tone: statusLook(props.comments.find((x) => x.id === c.commentId)?.status ?? "submitted").tone,
         initialBody: c.initialBody,
         error: state.error,
         busy: state.busy,
@@ -249,13 +254,22 @@ function renderComposer() {
   s.editor.addOverlayWidget(widget);
   const zone: Monaco.editor.IViewZone = {
     afterLineNumber: c.range.endLine,
+    ordinal: 1,
     heightInPx: node.offsetHeight + 2 * THREAD_GAP,
     domNode: document.createElement("div"),
     onDomNodeTop: (top) => {
       node.style.top = `${top + THREAD_GAP}px`;
       node.style.visibility = "";
+      if (!focused) {
+        focused = true;
+        // A hidden text box can't take focus, so it's focused once it's first shown.
+        const box = node.querySelector("textarea");
+        box?.focus({ preventScroll: true });
+        box?.setSelectionRange(box.value.length, box.value.length);
+      }
     },
   };
+  let focused = false;
   let zoneId = "";
   s.editor.changeViewZones((zones) => (zoneId = zones.addZone(zone)));
   const observer = new ResizeObserver(() => {
@@ -281,7 +295,7 @@ function renderComments() {
   if (!m) return;
   for (const s of sides) {
     const mine = props.comments.filter((c) => c.side === s.side);
-    const editing = props.composer?.commentId;
+    const editing = props.composer?.mode === "edit" ? props.composer.commentId : null;
     const shown = mine.filter((c) => c.id !== editing);
     s.markers.set(
       mine.map((c) => ({
@@ -314,6 +328,8 @@ function renderComments() {
         return zones.addZone({
           afterLineNumber: c.endLine,
           heightInPx: heights[i] + 2 * THREAD_GAP,
+          // Before a composer under the same line, so a reply box sits under its thread.
+          ordinal: 0,
           domNode: document.createElement("div"),
           onDomNodeTop: (top) => {
             card.style.top = `${top + THREAD_GAP}px`;
@@ -497,6 +513,14 @@ function commentCard(c: ReviewComment): HTMLElement {
       ? "Waiting for the agent's reply."
       : `Sent as ${c.label ?? "part of a review"}. The agent's reply will show here.`;
     thread.append(el("div", "thread-waiting", text));
+  }
+
+  const replying = props.composer?.mode === "reply" && props.composer.commentId === c.id;
+  if ((c.status === "submitted" || c.status === "addressed") && !replying) {
+    const reply = el("button", "thread-reply", "Reply…");
+    reply.title = "Answer in this thread; it's sent to the agent right away";
+    onPress(reply, () => emit("reply", c));
+    thread.append(reply);
   }
   return thread;
 }
@@ -823,6 +847,32 @@ onBeforeUnmount(() => {
   color: var(--vscode-textLink-foreground, rgb(9 105 218));
   text-decoration: underline;
   cursor: pointer;
+}
+.thread-reply {
+  display: block;
+  box-sizing: border-box;
+  /* A button doesn't stretch to fill; the width leaves room for both margins. */
+  width: calc(100% - 62px);
+  max-width: 80ch;
+  margin: 0 12px 10px 50px;
+  padding: 5px 8px;
+  border: 1px solid var(--vscode-input-border, rgb(208 215 222));
+  border-radius: 6px;
+  background: var(--vscode-input-background, white);
+  color: var(--vscode-input-placeholderForeground, rgb(101 109 118));
+  text-align: left;
+  cursor: text;
+}
+.thread-reply:hover {
+  border-color: var(--vscode-focusBorder, rgb(9 105 218));
+}
+.thread-reply:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
+  outline-offset: -1px;
+}
+/* A reply box reads as the end of the thread above it. */
+.thread-reply-box {
+  margin-left: 24px;
 }
 .thread-folded {
   display: flex;

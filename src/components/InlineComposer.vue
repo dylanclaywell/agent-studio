@@ -6,8 +6,13 @@ import { nextTick, onMounted, ref } from "vue";
 const props = defineProps<{
   /** "line 3" or "lines 3–5" */
   where: string;
-  /** Editing a saved draft (Delete is offered) rather than writing a new one. */
-  existing: boolean;
+  /**
+   * `new`: a draft comment. `edit`: a saved draft (Delete is offered). `reply`: an
+   * answer in a sent comment's thread, sent to the agent at once.
+   */
+  mode: "new" | "edit" | "reply";
+  /** The thread's colour, for a reply (see statusLook). */
+  tone?: string;
   initialBody: string;
   error: string | null;
   busy: boolean;
@@ -36,36 +41,40 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="thread thread-draft">
+  <div class="thread" :class="mode === 'reply' ? `thread-${tone ?? 'sent'} thread-reply-box` : 'thread-draft'">
     <div class="thread-entry">
       <span class="thread-avatar" aria-hidden="true">You</span>
       <div class="thread-main">
         <div class="thread-head">
-          <span class="thread-author">{{ existing ? "Edit your comment" : "Comment" }} on {{ where }}</span>
+          <span class="thread-author">
+            {{ mode === "reply" ? "Reply to the agent" : mode === "edit" ? "Edit your comment on " + where : "Comment on " + where }}
+          </span>
         </div>
         <textarea
           ref="box"
           v-model="body"
           rows="3"
           class="thread-input"
-          placeholder="What should change here?"
+          :placeholder="mode === 'reply' ? 'Answer, or ask a follow-up' : 'What should change here?'"
           @keydown="onKeydown"
           @keyup.stop
           @keypress.stop
         />
         <p v-if="error" class="thread-error">{{ error }}</p>
         <div class="thread-actions">
-          <button v-if="existing" class="thread-button thread-button-danger" :disabled="busy" @click="emit('delete')">
+          <button v-if="mode === 'edit'" class="thread-button thread-button-danger" :disabled="busy" @click="emit('delete')">
             Delete
           </button>
-          <span class="thread-hint">Ctrl+Enter to save, Esc to cancel</span>
+          <span class="thread-hint">
+            {{ mode === "reply" ? "Sent to the agent right away. Ctrl+Enter to send, Esc to cancel" : "Ctrl+Enter to save, Esc to cancel" }}
+          </span>
           <button class="thread-button" :disabled="busy" @click="emit('cancel')">Cancel</button>
           <button
             class="thread-button thread-button-primary"
             :disabled="busy || !body.trim()"
             @click="emit('save', body)"
           >
-            {{ existing ? "Save" : "Add draft" }}
+            {{ mode === "reply" ? "Send reply" : mode === "edit" ? "Save" : "Add draft" }}
           </button>
         </div>
       </div>

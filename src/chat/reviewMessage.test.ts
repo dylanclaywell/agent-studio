@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseReviewMessage } from "./reviewMessage";
+import { parseReviewMessage, parseThreadReply } from "./reviewMessage";
 
 // As reviews.rs builds it (its tests check the same shape).
 const MESSAGE = `[CODE REVIEW from Agent Studio]
@@ -57,5 +57,40 @@ describe("parseReviewMessage", () => {
   it("ignores ordinary messages", () => {
     expect(parseReviewMessage("Please look at [C1] again")).toBeNull();
     expect(parseReviewMessage("")).toBeNull();
+  });
+});
+
+// As reviews.rs `thread_prompt` builds it (its tests check the same shape).
+const THREAD = `[REVIEW THREAD from Agent Studio]
+More on review comment C2: a.txt, line 3 (modified)
+    three
+Comment: three?
+Reviewer: Why three?
+You: Because
+it counts.
+Reviewer, now: OK, and four?
+
+Is that one needed too?
+
+Answer in the review thread, not the chat: put your whole answer in this block,
+even if it's a question back to the reviewer, who reads and answers it in the
+thread. Change code only if the reviewer asks for a change.
+[REVIEW REPLY]
+C2: ...
+[/REVIEW REPLY]
+`;
+
+describe("parseThreadReply", () => {
+  it("reads which comment it's about and the new reply", () => {
+    expect(parseThreadReply(THREAD)).toEqual({
+      label: "C2",
+      location: "a.txt, line 3 (modified)",
+      body: "OK, and four?\n\nIs that one needed too?",
+    });
+  });
+
+  it("ignores reviews and ordinary messages", () => {
+    expect(parseThreadReply(MESSAGE)).toBeNull();
+    expect(parseThreadReply("Reviewer, now: hi")).toBeNull();
   });
 });

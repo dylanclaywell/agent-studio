@@ -9,7 +9,7 @@ import QuestionCard from "./QuestionCard.vue";
 import { isQuestion } from "../chat/question";
 import ChatComposer from "./ChatComposer.vue";
 import ReviewMessage from "./ReviewMessage.vue";
-import { parseReviewMessage } from "../chat/reviewMessage";
+import { parseReviewMessage, parseThreadReply } from "../chat/reviewMessage";
 import PlanPanel from "./PlanPanel.vue";
 import InfoPanel from "./InfoPanel.vue";
 import { specWriteCount } from "../plan";
@@ -166,6 +166,11 @@ watch(
             <ReviewMessage
               v-if="item.kind === 'user' && parseReviewMessage(item.text)"
               :review="parseReviewMessage(item.text)!"
+              :text="item.text"
+            />
+            <ReviewMessage
+              v-else-if="item.kind === 'user' && parseThreadReply(item.text)"
+              :thread="parseThreadReply(item.text)!"
               :text="item.text"
             />
             <div v-else-if="item.kind === 'user'" class="flex justify-end">

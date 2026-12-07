@@ -59,3 +59,33 @@ export function parseReviewMessage(text: string): ReviewMessage | null {
   finish();
   return { summary, comments };
 }
+
+/** An answer sent in a review comment's thread (reviews.rs `thread_prompt`). */
+export interface ThreadReplyMessage {
+  /** C2 */
+  label: string;
+  /** "src/a.ts, line 3 (modified)" */
+  location: string;
+  /** What the user wrote. */
+  body: string;
+}
+
+const THREAD_HEADER = "[REVIEW THREAD from Agent Studio]";
+const THREAD_ABOUT = /^More on review comment (C\d+): (.+)$/;
+const THREAD_NOW = "Reviewer, now: ";
+const THREAD_END = "Answer in the review thread, not the chat";
+
+/** The thread reply in a user message, or null if the message isn't one. */
+export function parseThreadReply(text: string): ThreadReplyMessage | null {
+  const lines = text.split("\n");
+  if (lines[0]?.trim() !== THREAD_HEADER) return null;
+  const about = THREAD_ABOUT.exec(lines[1] ?? "");
+  const start = lines.findIndex((l) => l.startsWith(THREAD_NOW));
+  if (!about || start < 0) return null;
+  const body = [lines[start].slice(THREAD_NOW.length)];
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith(THREAD_END)) break;
+    body.push(line);
+  }
+  return { label: about[1], location: about[2], body: body.join("\n").trim() };
+}

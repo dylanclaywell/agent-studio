@@ -164,6 +164,13 @@ export interface SubmittedReview {
   text: string;
 }
 
+export interface ThreadReplySent {
+  /** The comment, with the reply in its thread. */
+  comment: ReviewComment;
+  /** The message as sent. */
+  text: string;
+}
+
 export interface NewComment {
   filePath: string;
   side: CommentSide;

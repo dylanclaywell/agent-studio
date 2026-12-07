@@ -109,6 +109,8 @@ async function submitReview(summary: string) {
 
 /** The comment being written or edited, shown under the diff. */
 interface Composer {
+  /** Replying in a sent comment's thread, rather than writing or editing a draft. */
+  reply?: boolean;
   comment: ReviewComment | null;
   filePath: string;
   side: CommentSide;
@@ -121,11 +123,13 @@ const composer = ref<Composer | null>(null);
 const inlineComposer = computed(() => {
   const c = composer.value;
   if (!c || c.filePath !== selected.value || c.comment?.outdated) return null;
+  const mode = c.reply ? "reply" : c.comment ? "edit" : "new";
   return {
+    mode: mode as "new" | "edit" | "reply",
     commentId: c.comment?.id ?? null,
     side: c.side,
     range: c.range,
-    initialBody: c.comment?.body ?? "",
+    initialBody: mode === "edit" ? (c.comment?.body ?? "") : "",
     error: composerError.value,
     busy: composerBusy.value,
   };
@@ -171,6 +175,15 @@ async function composerAction(action: () => Promise<unknown>) {
 function saveComment(body: string) {
   const c = composer.value;
   if (!c) return;
+  if (c.reply && c.comment) {
+    const id = c.comment.id;
+    composerAction(async () => {
+      const sent = await api.replyToComment(props.session.id, id, body);
+      // The CLI doesn't echo messages back; the chat shows it like one typed there.
+      addUserMessage(chatFor(props.session.id), sent.text);
+    });
+    return;
+  }
   composerAction(() =>
     c.comment
       ? api.editComment(c.comment.id, body)
@@ -181,6 +194,20 @@ function saveComment(body: string) {
 function deleteComment() {
   const c = composer.value?.comment;
   if (c) composerAction(() => api.deleteComment(c.id));
+}
+
+/** Opens a reply under a sent comment's thread. */
+function startReply(c: ReviewComment) {
+  composerError.value = null;
+  submitOpen.value = false;
+  composer.value = {
+    reply: true,
+    comment: c,
+    filePath: c.filePath,
+    side: c.side,
+    range: { startLine: c.startLine, endLine: c.endLine },
+    snippet: c.codeSnippet,
+  };
 }
 
 async function resolveComment(c: ReviewComment) {
@@ -401,6 +428,7 @@ const STATUS_COLORS: Record<string, string> = {
             @open="openComment"
             @delete="deleteFromCard"
             @resolve="resolveComment"
+            @reply="startReply"
             @open-chat="emit('chat')"
             :composer="inlineComposer"
             @composer-save="saveComment"

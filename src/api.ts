@@ -9,6 +9,7 @@ import type {
   Repository,
   ReviewComment,
   SubmittedReview,
+  ThreadReplySent,
   Session,
   SettingsFile,
   SettingsKind,
@@ -79,6 +80,9 @@ export const api = {
 
   deleteComment: (id: string) => invoke<void>("delete_comment", { id }),
   resolveComment: (id: string) => invoke<ReviewComment>("resolve_comment", { id }),
+  /** Sends an answer in a sent comment's thread to the agent on its own. */
+  replyToComment: (sessionId: string, commentId: string, body: string) =>
+    invoke<ThreadReplySent>("reply_to_comment", { sessionId, commentId, body }),
   /** Sends the drafts as one review message; returns the review and the message. */
   submitReview: (sessionId: string, summary: string | null) =>
     invoke<SubmittedReview>("submit_review", { sessionId, summary }),
