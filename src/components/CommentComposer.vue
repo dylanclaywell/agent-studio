@@ -12,6 +12,8 @@ const props = defineProps<{
   initialBody: string;
   /** Editing a saved comment (Delete is offered) rather than writing a new one. */
   existing: boolean;
+  /** Its code isn't in the file any more; the lines are where it was written. */
+  outdated?: boolean;
   error: string | null;
   busy: boolean;
 }>();
@@ -40,6 +42,9 @@ function onKeydown(e: KeyboardEvent) {
       {{ existing ? "Draft comment" : "New comment" }} on {{ linesLabel(range) }} of
       <span class="font-mono">{{ filePath }}</span>
       ({{ side === "original" ? "before, at the merge base" : "after, in the worktree" }})
+    </p>
+    <p v-if="outdated" class="mb-1 text-xs text-amber-700 dark:text-amber-400">
+      Outdated: this code isn't in the file any more. It was:
     </p>
     <pre
       class="mb-2 max-h-24 overflow-auto rounded bg-zinc-100 px-2 py-1 font-mono text-[11px] dark:bg-zinc-900"

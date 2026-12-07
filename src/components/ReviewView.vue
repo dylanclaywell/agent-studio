@@ -7,6 +7,7 @@ import {
   fileName,
   groupByFolder,
   keepSelection,
+  linesLabel,
   saveLayout,
   savedLayout,
   statusLetter,
@@ -61,7 +62,11 @@ async function loadComments() {
     error.value = errorMessage(e);
   }
 }
-const fileComments = computed(() => comments.value.filter((c) => c.filePath === selected.value));
+// Outdated comments aren't on a line; they're listed under the files instead.
+const fileComments = computed(() =>
+  comments.value.filter((c) => c.filePath === selected.value && !c.outdated),
+);
+const outdated = computed(() => comments.value.filter((c) => c.outdated));
 const drafts = computed(() => draftCounts(comments.value));
 const draftTotal = computed(() => [...drafts.value.values()].reduce((a, b) => a + b, 0));
 
@@ -85,6 +90,8 @@ function startComment(side: CommentSide, range: LineRange, snippet: string) {
 
 function openComment(c: ReviewComment) {
   composerError.value = null;
+  // An outdated comment's file may have left the change set; then nothing is selected.
+  if (changes.value?.files.some((f) => f.path === c.filePath)) selected.value = c.filePath;
   composer.value = {
     comment: c,
     filePath: c.filePath,
@@ -177,6 +184,7 @@ const STATUS_COLORS: Record<string, string> = {
             <template v-if="draftTotal">
               · {{ draftTotal }} draft comment{{ draftTotal === 1 ? "" : "s" }}
             </template>
+            <template v-if="outdated.length"> ({{ outdated.length }} outdated)</template>
           </template>
         </p>
       </div>
@@ -251,6 +259,24 @@ const STATUS_COLORS: Record<string, string> = {
             </span>
           </button>
         </div>
+        <div v-if="outdated.length" class="mt-2 border-t border-zinc-200 pt-2 dark:border-zinc-800">
+          <div class="px-4 pb-1 text-[11px] text-zinc-500" title="Their code isn't in the file any more">
+            Outdated comments
+          </div>
+          <button
+            v-for="c in outdated"
+            :key="c.id"
+            class="block w-full px-4 py-1 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900"
+            :class="composer?.comment?.id === c.id ? 'bg-zinc-200 dark:bg-zinc-800' : ''"
+            :title="c.codeSnippet"
+            @click="openComment(c)"
+          >
+            <span class="block truncate font-mono text-[11px] text-zinc-500">
+              {{ fileName(c.filePath) }} · {{ linesLabel({ startLine: c.startLine, endLine: c.endLine }) }}
+            </span>
+            <span class="block truncate text-xs">{{ c.body }}</span>
+          </button>
+        </div>
       </nav>
 
       <section class="flex min-w-0 flex-1 flex-col">
@@ -268,23 +294,25 @@ const STATUS_COLORS: Record<string, string> = {
             @open="openComment"
             @delete="deleteFromCard"
           />
-          <CommentComposer
-            v-if="composer"
-            :key="composer.comment?.id ?? `${composer.side}:${composer.range.startLine}-${composer.range.endLine}`"
-            :file-path="composer.filePath"
-            :side="composer.side"
-            :range="composer.range"
-            :snippet="composer.snippet"
-            :initial-body="composer.comment?.body ?? ''"
-            :existing="composer.comment !== null"
-            :error="composerError"
-            :busy="composerBusy"
-            @save="saveComment"
-            @delete="deleteComment"
-            @cancel="composer = null"
-          />
         </template>
         <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-zinc-500">Pick a file.</p>
+        <CommentComposer
+          v-if="composer"
+          class="mt-auto"
+          :key="composer.comment?.id ?? `${composer.side}:${composer.range.startLine}-${composer.range.endLine}`"
+          :file-path="composer.filePath"
+          :side="composer.side"
+          :range="composer.range"
+          :snippet="composer.snippet"
+          :initial-body="composer.comment?.body ?? ''"
+          :existing="composer.comment !== null"
+          :outdated="composer.comment?.outdated ?? false"
+          :error="composerError"
+          :busy="composerBusy"
+          @save="saveComment"
+          @delete="deleteComment"
+          @cancel="composer = null"
+        />
       </section>
     </div>
   </div>

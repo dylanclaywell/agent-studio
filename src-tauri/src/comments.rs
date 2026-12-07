@@ -60,6 +60,8 @@ pub struct ReviewComment {
     /// `draft` until its review is submitted.
     pub status: String,
     pub created_at: String,
+    /// Its lines can't be found in the file as it is now (not stored; see `list`).
+    pub outdated: bool,
 }
 
 /// What `add` stores besides the caller's input.
@@ -147,6 +149,93 @@ pub fn add(
     store.insert_comment(session_id, new, &anchor, &body)
 }
 
+/// Splits stored context: empty means no lines (the comment was at the file's edge).
+fn context_lines(s: &str) -> Vec<&str> {
+    if s.is_empty() {
+        Vec::new()
+    } else {
+        s.split('\n').collect()
+    }
+}
+
+/// Where a comment's lines are in `text` now, 1-based and inclusive, or `None` if its
+/// code isn't there any more. Unchanged text keeps the comment's lines. Otherwise every
+/// place the code appears is scored by how many lines of its context still sit next to
+/// it, and the best wins, then the one nearest where it was. Trailing whitespace is
+/// ignored. Code that's only blank lines needs some context to match, since blank lines
+/// are everywhere.
+pub fn relocate(text: &str, c: &ReviewComment) -> Option<(u32, u32)> {
+    if c.anchor_ref == content_ref(text) {
+        return Some((c.start_line, c.end_line));
+    }
+    let same = |a: &str, b: &str| a.trim_end() == b.trim_end();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let code: Vec<&str> = c.code_snippet.split('\n').collect();
+    let before = context_lines(&c.context_before);
+    let after = context_lines(&c.context_after);
+    let n = code.len();
+    if n > lines.len() {
+        return None;
+    }
+    let was = c.start_line as usize - 1;
+    // (context lines matched, distance from where it was, index)
+    let mut best: Option<(usize, usize, usize)> = None;
+    for i in 0..=lines.len() - n {
+        if !lines[i..i + n].iter().zip(&code).all(|(a, b)| same(a, b)) {
+            continue;
+        }
+        let above = before
+            .iter()
+            .rev()
+            .zip(lines[..i].iter().rev())
+            .take_while(|(a, b)| same(a, b))
+            .count();
+        let below = after.iter().zip(&lines[i + n..]).take_while(|(a, b)| same(a, b)).count();
+        let score = above + below;
+        let distance = i.abs_diff(was);
+        let better = match best {
+            None => true,
+            Some((s, d, _)) => score > s || (score == s && distance < d),
+        };
+        if better {
+            best = Some((score, distance, i));
+        }
+    }
+    let (score, _, i) = best?;
+    if score == 0 && code.iter().all(|l| l.trim().is_empty()) {
+        return None;
+    }
+    Some((i as u32 + 1, (i + n) as u32))
+}
+
+/// A session's comments, each placed on its lines in the files as they are now, or marked
+/// outdated. Each commented file is read once. A file that can't be read (it's no longer
+/// in the change set, say) leaves its comments outdated.
+pub fn list(
+    store: &Store,
+    session_id: &str,
+    worktree: &Path,
+    base_branch: &str,
+) -> AppResult<Vec<ReviewComment>> {
+    let mut comments = store.list_comments(session_id)?;
+    let mut diffs: std::collections::HashMap<String, Option<review::FileDiff>> =
+        std::collections::HashMap::new();
+    for c in &mut comments {
+        let diff = diffs
+            .entry(c.file_path.clone())
+            .or_insert_with(|| review::file_diff(worktree, base_branch, &c.file_path).ok());
+        let text = diff.as_ref().and_then(|d| match c.side {
+            Side::Original => d.original.as_deref(),
+            Side::Modified => d.modified.as_deref(),
+        });
+        match text.and_then(|t| relocate(t, c)) {
+            Some((start, end)) => (c.start_line, c.end_line) = (start, end),
+            None => c.outdated = true,
+        }
+    }
+    Ok(comments)
+}
+
 /// Changes a draft's text.
 pub fn edit(store: &Store, id: &str, body: &str) -> AppResult<ReviewComment> {
     let body = check_body(body)?;
@@ -182,6 +271,63 @@ mod tests {
         assert_eq!(content_ref(""), "fnv1a64:cbf29ce484222325");
         assert_eq!(content_ref("a"), "fnv1a64:af63dc4c8601ec8c");
         assert_ne!(content_ref("a\n"), content_ref("a"));
+    }
+
+    /// A comment written on `start..=end` of `text`, as `add` would store it.
+    fn written(text: &str, start: u32, end: u32) -> ReviewComment {
+        let a = anchor(text, start, end).unwrap();
+        ReviewComment {
+            id: "c".into(),
+            session_id: "s".into(),
+            review_id: None,
+            file_path: "f".into(),
+            side: Side::Modified,
+            start_line: start,
+            end_line: end,
+            code_snippet: a.code_snippet,
+            context_before: a.context_before,
+            context_after: a.context_after,
+            anchor_ref: a.anchor_ref,
+            body: "b".into(),
+            status: "draft".into(),
+            created_at: String::new(),
+            outdated: false,
+        }
+    }
+
+    #[test]
+    fn relocates_moved_code_and_misses_removed_code() {
+        let text = "a\nb\nfn x() {\n  todo\n}\nc\n";
+        let c = written(text, 3, 5);
+        assert_eq!(relocate(text, &c), Some((3, 5)), "unchanged");
+        // Lines added above move it down; trailing whitespace doesn't matter.
+        assert_eq!(relocate("new\nnew\na\nb\nfn x() {  \n  todo\n}\nc\n", &c), Some((5, 7)));
+        // Its context changed entirely, but the code is still there once.
+        assert_eq!(relocate("zz\nfn x() {\n  todo\n}\n", &c), Some((2, 4)));
+        // The code itself changed.
+        assert_eq!(relocate("a\nb\nfn x() {\n  done\n}\nc\n", &c), None);
+        assert_eq!(relocate("", &c), None);
+    }
+
+    #[test]
+    fn picks_the_copy_with_the_most_context_then_the_nearest() {
+        let text = "one\ntwo\nx = 1\nthree\nfour\n";
+        let c = written(text, 3, 3);
+        // Two copies of the line: the one still between "two" and "three" wins, even
+        // though the other is nearer where it was.
+        let moved = "x = 1\nfiller\nfiller\nfiller\none\ntwo\nx = 1\nthree\n";
+        assert_eq!(relocate(moved, &c), Some((7, 7)));
+        // No context left at either: the nearer one.
+        let bare = "q\nx = 1\nq\nq\nq\nq\nq\nx = 1\n";
+        assert_eq!(relocate(bare, &c), Some((2, 2)));
+    }
+
+    #[test]
+    fn blank_lines_need_context() {
+        let text = "a\nb\n\nc\nd\n";
+        let c = written(text, 3, 3);
+        assert_eq!(relocate("z\na\nb\n\nc\nd\n", &c), Some((4, 4)));
+        assert_eq!(relocate("p\n\nq\n", &c), None);
     }
 
     fn session(store: &Store, worktree: &Path) -> String {
@@ -235,6 +381,23 @@ mod tests {
         let edited = edit(&store, &c.id, "why uppercase?").unwrap();
         assert_eq!(edited.body, "why uppercase?");
         assert!(edit(&store, &c.id, "").is_err());
+
+        // Listing places them on the files as they are now.
+        std::fs::write(p.join("a.txt"), "zero\none\nTWO\nthree\n").unwrap();
+        let listed = list(&store, &sid, p, "main").unwrap();
+        let lines = |l: &[ReviewComment]| {
+            l.iter().map(|c| (c.side, c.start_line, c.outdated)).collect::<Vec<_>>()
+        };
+        assert_eq!(lines(&listed), [(Side::Modified, 3, false), (Side::Original, 2, false)]);
+        std::fs::write(p.join("a.txt"), "one\nTOO\nthree\n").unwrap();
+        assert_eq!(
+            lines(&list(&store, &sid, p, "main").unwrap()),
+            [(Side::Modified, 2, true), (Side::Original, 2, false)]
+        );
+        // Back as it was at the merge base, the file isn't in the change set at all.
+        std::fs::write(p.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        assert!(list(&store, &sid, p, "main").unwrap().iter().all(|c| c.outdated));
+        assert_eq!(store.list_comments(&sid).unwrap()[0].start_line, 2, "nothing is written back");
 
         store.delete_draft_comment(&c.id).unwrap();
         assert_eq!(store.list_comments(&sid).unwrap(), [old]);

@@ -575,6 +575,7 @@ fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
         anchor_ref: row.get(10)?,
         body: row.get(11)?,
         status: row.get(12)?,
+        outdated: false,
         created_at: row.get(13)?,
     })
 }

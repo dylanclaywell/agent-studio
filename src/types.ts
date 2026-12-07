@@ -121,7 +121,7 @@ export interface ReviewComment {
   reviewId: string | null;
   filePath: string;
   side: CommentSide;
-  /** 1-based, inclusive. */
+  /** 1-based, inclusive; where the lines are now, unless `outdated`. */
   startLine: number;
   endLine: number;
   codeSnippet: string;
@@ -131,6 +131,8 @@ export interface ReviewComment {
   body: string;
   status: "draft" | "submitted" | "addressed" | "resolved" | "outdated";
   createdAt: string;
+  /** Its code isn't in the file any more, so it isn't shown on a line. */
+  outdated: boolean;
 }
 
 export interface NewComment {

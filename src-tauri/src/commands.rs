@@ -182,10 +182,17 @@ pub fn file_diff(store: State<'_, StoreState>, session_id: String, path: String)
     review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path)
 }
 
-/// A session's review comments.
+/// A session's review comments, placed on their lines in the files as they are now.
 #[tauri::command]
 pub fn list_comments(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<ReviewComment>> {
-    lock(&store)?.list_comments(&session_id)
+    let store = lock(&store)?;
+    let session = store.get_session(&session_id)?;
+    comments::list(
+        &store,
+        &session_id,
+        Path::new(&session.worktree_path),
+        &session.base_branch,
+    )
 }
 
 /// Saves a draft comment on a line range of a changed file.
