@@ -72,6 +72,10 @@ export const api = {
   submitReview: (sessionId: string, summary: string | null, approve: boolean) =>
     invoke<SubmittedReview>("submit_review", { sessionId, summary, approve }),
 
+  /** Renames the session's branch (not its folder); with tellAgent, the agent gets a note. */
+  renameBranch: (sessionId: string, newName: string, tellAgent: boolean) =>
+    invoke<Session>("rename_branch", { sessionId, newName, tellAgent }),
+
   /** Opens Windows Terminal in the session's worktree. */
   openShell: (sessionId: string) => invoke<void>("open_shell", { sessionId }),
 

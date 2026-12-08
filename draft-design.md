@@ -150,6 +150,7 @@ Built in Phase 2 on the headless stream (`can_use_tool` requests answered from t
 * **Plan panel:** a side panel beside the terminal (not in it) with the newest spec in the worktree's `.claude/specs/` (or the one picked), rendered as markdown with raw HTML disabled. It reloads when the session's status changes. Links open in the browser.
 * **Info panel:** a side panel beside the terminal.
   * **Session details** and the **copied files** manifest recorded at provisioning time.
+  * **Rename branch:** `git branch -m` between turns, optionally with a note to the agent (`[NOTE from Agent Studio]`, through the outbox) giving the new name. The worktree folder keeps its name: Claude keeps a conversation's transcript under its folder's path, so moving the folder would lose it on `--resume`.
   * **Settings:** the settings files that apply to the session (`~/.claude/settings.json`, the worktree's `.claude/settings.json` and `.claude/settings.local.json`, and `.mcp.json`), whether each exists, **Open** (default editor) and **Create** for local settings. The CLI reads settings at start, so changes apply the next time the terminal is opened.
   * The live model, tools, MCP servers, cost and context the headless stream used to report are gone for now; a `statusLine` command in the per-launch settings can bring cost and context back (§10).
 
@@ -324,6 +325,8 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `open_terminal` | `{ sessionId, cols, rows }` | Start the session's agent in its terminal (resuming the conversation if there is one); does nothing if it's open. |
 | Command | `write_terminal` / `resize_terminal` / `close_terminal` | `{ sessionId, data }` / `{ sessionId, cols, rows }` / `{ sessionId }` | Keystrokes from xterm.js (also feed the outbox's dirty tracking) / resize / close, which ends the agent. |
 | Command | `terminal_outbox` / `put_in_terminal_input` | `{ sessionId }` / `{ sessionId, id }` | What's waiting to be sent and why / paste that waiting message without Enter. |
+| Command | `rename_branch` | `{ sessionId, newName, tellAgent }` | Rename the session's branch (not its folder), only between turns; with `tellAgent`, queue a note to the agent. Returns the session. |
+| Event | `session-branch` | `{ sessionId, branchName, title }` | A session's branch was renamed. |
 | Command | `open_shell` | `{ sessionId }` | Open Windows Terminal (`wt -d`) in the worktree, for the user's own commands. |
 | Command | `remove_session` | `{ sessionId, force, deleteBranch }` | Close the terminal and wait for the agent to end, then remove the worktree (and branch). |
 | Event | `terminal-output` / `terminal-exited` | `{ sessionId, data }` / `{ sessionId, code }` | Terminal output / the agent's process ended. |

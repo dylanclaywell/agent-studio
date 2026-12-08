@@ -41,6 +41,33 @@ async function createLocal() {
 }
 
 const mode = computed(() => props.session.currentMode ?? props.session.workingMode);
+
+// Renaming the branch: the worktree folder keeps its name. The new name reaches the
+// session list through the session-branch event.
+const renaming = ref(false);
+const newName = ref("");
+const tellAgent = ref(true);
+const renameError = ref<string | null>(null);
+const renameBusy = ref(false);
+
+function startRename() {
+  newName.value = props.session.branchName;
+  tellAgent.value = true;
+  renameError.value = null;
+  renaming.value = true;
+}
+
+async function rename() {
+  renameBusy.value = true;
+  try {
+    await api.renameBranch(props.session.id, newName.value, tellAgent.value);
+    renaming.value = false;
+  } catch (e) {
+    renameError.value = errorMessage(e);
+  } finally {
+    renameBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -68,7 +95,17 @@ const mode = computed(() => props.session.currentMode ?? props.session.workingMo
         <h2 class="mb-1 text-xs font-semibold uppercase text-zinc-500">Session</h2>
         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
           <dt class="text-zinc-500">Branch</dt>
-          <dd class="truncate">{{ session.branchName }} (from {{ session.baseBranch }})</dd>
+          <dd class="flex min-w-0 items-center gap-2">
+            <span class="truncate">{{ session.branchName }} (from {{ session.baseBranch }})</span>
+            <button
+              v-if="!renaming"
+              class="shrink-0 rounded px-1.5 text-[11px] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              title="Rename the branch (the worktree folder keeps its name)"
+              @click="startRename"
+            >
+              Rename
+            </button>
+          </dd>
           <dt class="text-zinc-500">Worktree</dt>
           <dd class="break-all">{{ session.worktreePath }}</dd>
           <dt class="text-zinc-500">Mode</dt>
@@ -76,6 +113,35 @@ const mode = computed(() => props.session.currentMode ?? props.session.workingMo
           <dt class="text-zinc-500">Session id</dt>
           <dd class="break-all">{{ session.claudeSessionId }}</dd>
         </dl>
+        <form v-if="renaming" class="mt-3 space-y-2 rounded border border-zinc-200 p-2 dark:border-zinc-800" @submit.prevent="rename">
+          <label class="block text-xs text-zinc-500">
+            New branch name
+            <input
+              v-model="newName"
+              class="mt-1 w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              autofocus
+              @keydown.esc="renaming = false"
+            />
+          </label>
+          <label class="flex items-center gap-2 text-xs">
+            <input v-model="tellAgent" type="checkbox" />
+            Tell the agent (sends it a short note with the new name)
+          </label>
+          <p class="text-[11px] text-zinc-500">The worktree folder keeps its name. Only between turns.</p>
+          <p v-if="renameError" class="text-xs text-red-600 dark:text-red-400">{{ renameError }}</p>
+          <div class="flex gap-2">
+            <button
+              type="submit"
+              class="rounded bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+              :disabled="renameBusy || !newName.trim() || newName.trim() === session.branchName"
+            >
+              Rename branch
+            </button>
+            <button type="button" class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="renaming = false">
+              Cancel
+            </button>
+          </div>
+        </form>
       </section>
 
       <section>

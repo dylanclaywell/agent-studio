@@ -109,6 +109,54 @@ pub fn remove_session_impl(
     store.delete_session(session_id)
 }
 
+/// Renames the session's branch, only between turns (a turn may be using it). Returns
+/// the old name and the updated session.
+pub fn rename_branch_impl(store: &Store, session_id: &str, new_name: &str) -> AppResult<(String, Session)> {
+    let session = store.get_session(session_id)?;
+    if [status::RUNNING, status::PLANNING, status::AWAITING_USER].contains(&session.status.as_str()) {
+        return Err(AppError::Invalid(
+            "the agent is in the middle of a turn; rename the branch once it's done".into(),
+        ));
+    }
+    let repo = store.get_repository(&session.repo_id)?;
+    let old = session.branch_name;
+    let new = worktree::rename_branch(Path::new(&repo.path), &old, new_name)?;
+    store.set_branch_name(session_id, &old, &new)?;
+    Ok((old, store.get_session(session_id)?))
+}
+
+/// The note that tells the agent its branch was renamed.
+fn rename_note(old: &str, new: &str) -> String {
+    format!(
+        "[NOTE from Agent Studio]\n\
+         The user renamed this session's branch from {old} to {new} (git branch -m). \
+         The worktree folder is unchanged. Use the new name from now on.\n"
+    )
+}
+
+/// Renames the session's branch (the worktree folder keeps its name). With
+/// `tell_agent`, a note about it goes to the agent through the outbox.
+#[tauri::command]
+pub fn rename_branch(
+    store: State<'_, StoreState>,
+    courier: State<'_, Courier>,
+    emitter: State<'_, sessions::Emitter>,
+    session_id: String,
+    new_name: String,
+    tell_agent: bool,
+) -> AppResult<Session> {
+    let (old, session) = rename_branch_impl(&*lock(&store)?, &session_id, &new_name)?;
+    emitter(sessions::AppEvent {
+        name: "session-branch",
+        payload: serde_json::json!({ "sessionId": session_id, "branchName": session.branch_name, "title": session.title }),
+    });
+    if tell_agent {
+        let id = uuid::Uuid::new_v4().to_string();
+        courier.push(&session_id, Outgoing { id, kind: "note", text: rename_note(&old, &session.branch_name) });
+    }
+    Ok(session)
+}
+
 #[tauri::command]
 pub fn add_repository(store: State<'_, StoreState>, path: String) -> AppResult<Repository> {
     let store = lock(&store)?;
@@ -591,6 +639,30 @@ mod tests {
         remove_session_impl(&store, &s.id, false, true).unwrap();
         assert!(!Path::new(&s.worktree_path).exists());
         assert!(store.list_sessions(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_session_branch_is_renamed_between_turns() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto")).unwrap();
+
+        store.set_session_state(&s.id, status::RUNNING, None).unwrap();
+        assert!(rename_branch_impl(&store, &s.id, "feat/y").is_err(), "mid-turn");
+        store.set_session_state(&s.id, status::NEEDS_REVIEW, None).unwrap();
+        let (old, renamed) = rename_branch_impl(&store, &s.id, "feat/y").unwrap();
+        assert_eq!(old, "feat/x");
+        assert_eq!((renamed.branch_name.as_str(), renamed.title.as_str()), ("feat/y", "feat/y"));
+        assert_eq!(renamed.worktree_path, s.worktree_path);
+        assert_eq!(
+            rename_note("feat/x", "feat/y"),
+            "[NOTE from Agent Studio]\nThe user renamed this session's branch from feat/x to feat/y \
+             (git branch -m). The worktree folder is unchanged. Use the new name from now on.\n"
+        );
+        // Removal deletes the renamed branch.
+        remove_session_impl(&store, &s.id, false, true).unwrap();
+        assert!(git::run(repo.path(), &["show-ref", "--verify", "--quiet", "refs/heads/feat/y"]).is_err());
     }
 
     #[test]

@@ -123,6 +123,7 @@ pub fn run() {
             commands::open_settings_file,
             commands::create_local_settings,
             commands::open_shell,
+            commands::rename_branch,
             commands::default_working_mode,
             commands::remove_session,
             commands::open_terminal,

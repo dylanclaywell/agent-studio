@@ -34,11 +34,14 @@ export type SessionEvent =
   | { name: "session-mode"; sessionId: string; mode: string }
   /** A turn ended; replies to review comments are saved before it's sent. */
   | { name: "session-turn"; sessionId: string }
+  /** The session's branch was renamed (its title follows if it was the branch name). */
+  | { name: "session-branch"; sessionId: string; branchName: string; title: string }
   | { name: "attention-changed"; sessionId: string; item: AttentionItem };
 
 export const SESSION_EVENT_NAMES = [
   "session-status",
   "session-mode",
   "session-turn",
+  "session-branch",
   "attention-changed",
 ] as const;

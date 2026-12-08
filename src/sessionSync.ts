@@ -15,6 +15,10 @@ export function syncSession(sessions: Session[], e: SessionEvent) {
     case "session-mode":
       s.currentMode = e.mode;
       break;
+    case "session-branch":
+      s.branchName = e.branchName;
+      s.title = e.title;
+      break;
     default:
       break;
   }

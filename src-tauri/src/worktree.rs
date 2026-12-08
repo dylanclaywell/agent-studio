@@ -119,6 +119,24 @@ pub fn plan(
     })
 }
 
+/// Renames a session's branch (`git branch -m`), which also updates the worktree that
+/// has it checked out. The worktree's folder keeps its name: Claude keeps a session's
+/// conversation under its folder's path. Returns the new name, trimmed.
+pub fn rename_branch(repo: &Path, old: &str, new: &str) -> AppResult<String> {
+    let new = new.trim();
+    if new == old {
+        return Err(AppError::Invalid("that's already the branch's name".into()));
+    }
+    if git::run(repo, &["check-ref-format", "--branch", new]).is_err() {
+        return Err(AppError::Invalid(format!("\"{new}\" is not a valid branch name")));
+    }
+    if branch_exists(repo, new) {
+        return Err(AppError::Invalid(format!("branch \"{new}\" already exists")));
+    }
+    git::run(repo, &["branch", "-m", old, new])?;
+    Ok(new.to_string())
+}
+
 fn branch_exists(repo: &Path, branch: &str) -> bool {
     let refname = format!("refs/heads/{branch}");
     git::run(repo, &["show-ref", "--verify", "--quiet", &refname]).is_ok()
@@ -449,6 +467,27 @@ mod tests {
         remove(p, &plan.worktree_path, "feat/x", false, true).unwrap();
         assert!(!plan.worktree_path.exists());
         assert!(!branch_exists(p, "feat/x"));
+    }
+
+    #[test]
+    fn renaming_the_branch_keeps_the_worktree_on_it() {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        let plan = plan(p, None, "feat/x", "main").unwrap();
+        create(p, &plan).unwrap();
+        git::run(p, &["branch", "taken"]).unwrap();
+
+        assert!(rename_branch(p, "feat/x", "feat/x").is_err(), "same name");
+        assert!(rename_branch(p, "feat/x", "bad..name").is_err(), "invalid");
+        assert!(rename_branch(p, "feat/x", "taken").is_err(), "exists");
+        assert_eq!(rename_branch(p, "feat/x", "  feat/better  ").unwrap(), "feat/better");
+
+        assert!(!branch_exists(p, "feat/x"));
+        let head = git::run(&plan.worktree_path, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+        assert_eq!(head, "feat/better");
+        // The folder keeps its name.
+        assert!(plan.worktree_path.ends_with("feat-x"));
+        assert!(plan.worktree_path.exists());
     }
 
     #[test]

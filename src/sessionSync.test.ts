@@ -24,6 +24,12 @@ function session(id: string): Session {
 }
 
 describe("syncSession", () => {
+  it("follows a renamed branch", () => {
+    const list = [session("a")];
+    syncSession(list, { name: "session-branch", sessionId: "a", branchName: "feat/y", title: "feat/y" });
+    expect(list[0]).toMatchObject({ branchName: "feat/y", title: "feat/y" });
+  });
+
   it("updates status and mode of the matching session", () => {
     const list = [session("a"), session("b")];
     syncSession(list, { name: "session-status", sessionId: "a", status: "RUNNING" });

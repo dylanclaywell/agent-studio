@@ -321,6 +321,15 @@ impl Store {
         )
     }
 
+    /// Records a renamed branch. A title that was the old branch name follows it.
+    pub fn set_branch_name(&self, id: &str, old: &str, new: &str) -> AppResult<()> {
+        self.update_session(
+            id,
+            "branch_name = ?2, title = CASE WHEN title = ?3 THEN ?2 ELSE title END",
+            params![id, new, old],
+        )
+    }
+
     pub fn mark_conversation_started(&self, id: &str) -> AppResult<()> {
         self.update_session(id, "conversation_started = 1", params![id])
     }
