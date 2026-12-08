@@ -1,0 +1,82 @@
+# Changelog
+
+## [0.2.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.1.0...agent-studio-v0.2.0) (2026-12-08)
+
+
+### Features
+
+* add a project manager agent per repository ([bd7cf35](https://github.com/dylanclaywell/agent-studio/commit/bd7cf35700b1ccbd8292f3f2721eb5219366b7a2))
+* add a review view listing a session's changed files ([39cdc88](https://github.com/dylanclaywell/agent-studio/commit/39cdc881e23292dbcd1ef3a6a7e030e84794c815))
+* add an info panel with session details, settings files and loaded extensions ([58f1215](https://github.com/dylanclaywell/agent-studio/commit/58f121582bf0daa9846b27bb23785a68d4ba7b35))
+* add attention service with persisted items and attention-changed events ([8f42c75](https://github.com/dylanclaywell/agent-studio/commit/8f42c75022091eee5ae18afeb18531b007519526))
+* add chat composer, permission cards and mode switcher ([7d62415](https://github.com/dylanclaywell/agent-studio/commit/7d6241529ae2df70b7234284fe01388e89c78e0e))
+* add chat model with Vitest and backend-generated event fixtures ([b05fcfb](https://github.com/dylanclaywell/agent-studio/commit/b05fcfbdba6c20127c2ad8c6f1da4df6bd8ae53f))
+* add chat panel with live session events ([c7aec3e](https://github.com/dylanclaywell/agent-studio/commit/c7aec3e7ad33b5e3027db18892a85786d7951036))
+* add CLI process connection with handshake and replay tests ([231b534](https://github.com/dylanclaywell/agent-studio/commit/231b534fde5d76e2559c707d6a37aa7102373acc))
+* add icons and a Shell button that opens Windows Terminal in the worktree ([b68d75f](https://github.com/dylanclaywell/agent-studio/commit/b68d75f2e640fca5190959b44971458bda9aaa6e))
+* add session controller with turn queue, permissions and status ([f140112](https://github.com/dylanclaywell/agent-studio/commit/f14011289abdbb4b89d67a32c91435e667f74ea2))
+* add session dashboard with new-feature and remove dialogs ([48f00ad](https://github.com/dylanclaywell/agent-studio/commit/48f00add38790d80186014c8fb163cdc412c21ca))
+* add session manager and wire sessions into Tauri commands and events ([ac19617](https://github.com/dylanclaywell/agent-studio/commit/ac19617447bc91999664e6553a9a68fd1907de0f))
+* add SQLite store and repository registration ([9ba398a](https://github.com/dylanclaywell/agent-studio/commit/9ba398a16cf2ac0b60fe9bfe6e524550e15b1281))
+* add stream-json protocol parser for the Claude CLI ([790108c](https://github.com/dylanclaywell/agent-studio/commit/790108cd847a25624a55dee663d939841c390875))
+* add worktree provisioning with .worktreeinclude copy preview ([029f2f2](https://github.com/dylanclaywell/agent-studio/commit/029f2f26ba8cba18f55c6ddd68b4aa6d4c72e105))
+* answer permissions and agent questions through attention items ([c433c5e](https://github.com/dylanclaywell/agent-studio/commit/c433c5e88165df67cf72b2538805a1335fcaaffc))
+* approve a change set from the review screen ([82f6045](https://github.com/dylanclaywell/agent-studio/commit/82f60450863105c493e3518c3d05d22e855ed9cb))
+* catch interrupts and rejected prompts from a terminal session's transcript ([7200460](https://github.com/dylanclaywell/agent-studio/commit/72004607c17866968a691ace85d9712192a43af2))
+* compute a session's change set against its merge base ([3e4af3c](https://github.com/dylanclaywell/agent-studio/commit/3e4af3cbbad8880f5dc271ded2cf3665a1ffa2a6))
+* draft review comments from the diff gutter, shown under their lines ([7d95a26](https://github.com/dylanclaywell/agent-studio/commit/7d95a26921e4db3715e881df489ac00a22ee08bf))
+* drive a terminal session's status and attention items from its hooks ([1a526d6](https://github.com/dylanclaywell/agent-studio/commit/1a526d6b26a4e2d6d428b6a7d998c66a669acb9c))
+* keep review comments as threads and track which turn answers them ([7d5f215](https://github.com/dylanclaywell/agent-studio/commit/7d5f215146bfeacbe24e340130173bd28a8616bd))
+* let the repository sidebar collapse to give the open view the full window ([7318ffc](https://github.com/dylanclaywell/agent-studio/commit/7318ffc5fb8e3570176a1c3904723ee9f5823845))
+* list and read spec files from a session's worktree ([292744d](https://github.com/dylanclaywell/agent-studio/commit/292744d6fdf1c718b0b148de8543a75454fbe28d))
+* list dashboard sessions in a fixed order ([f5686e8](https://github.com/dylanclaywell/agent-studio/commit/f5686e8c4f866a62e2cabe702776df2d23f39211))
+* list, open and create a session's Claude settings files ([cb99edb](https://github.com/dylanclaywell/agent-studio/commit/cb99edb44218c6cce003fd9afa7cc8a3ab0cff8c))
+* notify about blocking attention items and count them in the window title ([2814d15](https://github.com/dylanclaywell/agent-studio/commit/2814d15a4b9b9172337a88aee84542213ba7ca31))
+* notify when an agent's turn ends ([bf0c287](https://github.com/dylanclaywell/agent-studio/commit/bf0c287c3fc3e84f647de26cb12466b4647b3330))
+* order the dashboard by attention with inline approval cards ([0a8c985](https://github.com/dylanclaywell/agent-studio/commit/0a8c985583f50f98e8aedf42a75d40558e43a62b))
+* place review comments on their code as files change, or list them as outdated ([74b06dc](https://github.com/dylanclaywell/agent-studio/commit/74b06dc2862063a618fac3c8e7bd870330ec94e9))
+* read a repository's backlog through drbacklog ([ae11ba2](https://github.com/dylanclaywell/agent-studio/commit/ae11ba232330b08d42f1018a52bc776acd820ded))
+* read the agent's review replies onto their comments and let them be resolved ([479d36f](https://github.com/dylanclaywell/agent-studio/commit/479d36f711985a6dace0bf345ad9010c7a023cf2))
+* rename a session's branch ([dbfc035](https://github.com/dylanclaywell/agent-studio/commit/dbfc035c6d8a2692d8e302a5c1783e5f3d0a7df7))
+* reply in a review comment's thread, sent to the agent right away ([517d26f](https://github.com/dylanclaywell/agent-studio/commit/517d26f33eb2452b9f280f1a61cc49f05b721420))
+* resolve the claude executable and build session launch commands ([7410ae3](https://github.com/dylanclaywell/agent-studio/commit/7410ae336f76cf9949d7a2e5d832c1acf4338b73))
+* run a session's agent interactively in a pseudoterminal ([f3fa299](https://github.com/dylanclaywell/agent-studio/commit/f3fa299e1484c7f2d16dbd84b6eb66004d80cd7c))
+* save each session's chat events so earlier conversation can be shown ([fb7e106](https://github.com/dylanclaywell/agent-studio/commit/fb7e106e04e25d57f2dcd330efeffdc07de78275))
+* send reviews and thread replies into a session's terminal ([cb2dbce](https://github.com/dylanclaywell/agent-studio/commit/cb2dbceb95d739ed73bcc4b62588316bdeef8899))
+* show a Monaco diff for each changed file with split and inline layouts ([0c6ee29](https://github.com/dylanclaywell/agent-studio/commit/0c6ee2943675c793f1c5f56d85e87e1f9a7d2a01))
+* show a repository's backlog ([4fa8201](https://github.com/dylanclaywell/agent-studio/commit/4fa8201a67a5fcf652746e18c5d5f4f6543e7bad))
+* show a session's agent in a terminal view ([775311e](https://github.com/dylanclaywell/agent-studio/commit/775311e6b5bd2d61aa0b9d06a5505027537bfdd5))
+* show a session's earlier conversation when its chat is opened ([849b10b](https://github.com/dylanclaywell/agent-studio/commit/849b10b5c9a08cccdbb5c7086320794d043f5fed))
+* show a submitted review in the chat as one compact entry ([66f68a5](https://github.com/dylanclaywell/agent-studio/commit/66f68a5c4b687bbf61a53f20d13955b33820457e))
+* show backlog tasks in a list with a details panel, grouped by status or epic ([5e0bfd0](https://github.com/dylanclaywell/agent-studio/commit/5e0bfd0b26dab08127b6823e5c787c2ae97067bb))
+* show review comments as GitHub-style threads with the agent's reply ([2b1df87](https://github.com/dylanclaywell/agent-studio/commit/2b1df8722f2fe728f6611866afc7ec0b57243808))
+* show the session's spec in a plan panel beside the chat ([9d76fd9](https://github.com/dylanclaywell/agent-studio/commit/9d76fd92919c8179989d6cde08f5d0690c6ae694))
+* store draft review comments anchored to a line range of a file's diff ([6a6bbe5](https://github.com/dylanclaywell/agent-studio/commit/6a6bbe593fd68d2daa1994824a1af90b485905a7))
+* submit draft comments to the agent as one review message ([ab62a41](https://github.com/dylanclaywell/agent-studio/commit/ab62a41022d512d39efeb898426db21c5875c842))
+* switch between a session's Agent and Review views with tabs ([b2524b6](https://github.com/dylanclaywell/agent-studio/commit/b2524b64aa6ec58dc5e4a3bb97fd063602afb35c))
+* tell the agent the review reply conventions in its system prompt ([0e89a92](https://github.com/dylanclaywell/agent-studio/commit/0e89a927de1a8863a93959bad0d9fae03e67e5da))
+* track session cost and recover live sessions on startup ([d64b993](https://github.com/dylanclaywell/agent-studio/commit/d64b99387065fcff00d96b17e7aa5caf938c131e))
+* update the app from its GitHub releases ([d7b1c5c](https://github.com/dylanclaywell/agent-studio/commit/d7b1c5ce2c7f393de65b70670b3ce8d749abf50b))
+* use the new app icon ([c2a6dfc](https://github.com/dylanclaywell/agent-studio/commit/c2a6dfced3f7536adfcbbb3731a260b0f747d813))
+* write and edit review comments inline in the diff, under their lines ([a79a25c](https://github.com/dylanclaywell/agent-studio/commit/a79a25c8a09daf9410fa158c0d81ffbf69835bee))
+
+
+### Bug Fixes
+
+* kill an agent that closing its terminal doesn't end ([0dd1601](https://github.com/dylanclaywell/agent-studio/commit/0dd1601df464735661b5db03f527285777903988))
+* number review comments across a session's reviews so each ID names one comment ([495bb7a](https://github.com/dylanclaywell/agent-studio/commit/495bb7abb3af3fdf263c773d3fa7b1e8cc1d6a46))
+* save session state before emitting its event ([1f2f485](https://github.com/dylanclaywell/agent-studio/commit/1f2f485b9b1af184a51e20165eea44a3a3dfe27f))
+* scrub user paths split across streamed tool input ([d3e94ce](https://github.com/dylanclaywell/agent-studio/commit/d3e94ceae4b7f8ef7c053601ea549bbcdce793ad))
+* **worktree:** recover removal when the folder was in use ([026eca1](https://github.com/dylanclaywell/agent-studio/commit/026eca1597ea1d4d3de4d59e7e1634c76709d038))
+
+
+### Refactors
+
+* drop the plan-mode option in favor of skill-written specs ([dfc4364](https://github.com/dylanclaywell/agent-studio/commit/dfc43648ddb8a754fa51acc70fb50f50bff1deff))
+* make the terminal a session's home and remove the chat view ([2574181](https://github.com/dylanclaywell/agent-studio/commit/2574181750ec4ffbec807b69e1d0d6dd44908417))
+* remove the headless agent path ([a270c7c](https://github.com/dylanclaywell/agent-studio/commit/a270c7c667464b22f60cde13b1353cba4b4200a1))
+
+
+### Chores
+
+* scaffold Tauri 2 + Vue 3 + Tailwind app shell ([e2fce96](https://github.com/dylanclaywell/agent-studio/commit/e2fce9671eb9c055235e171c869c0fd29767bf85))
