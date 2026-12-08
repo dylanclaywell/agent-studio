@@ -80,12 +80,15 @@ const counts = computed(() => reviewCounts(comments.value));
 // Submitting: the drafts go to the agent as one message. The panel and the composer
 // share the space under the diff; opening one closes the other.
 const submitOpen = ref(false);
+/** Whether the open panel approves rather than asks for changes. */
+const approving = ref(false);
 const submitError = ref<string | null>(null);
 const submitBusy = ref(false);
 /** Shown after a review is sent, until the next comment is started. */
 const sent = ref<number | null>(null);
 
-function openSubmit() {
+function openSubmit(approve: boolean) {
+  approving.value = approve;
   composer.value = null;
   submitError.value = null;
   submitOpen.value = true;
@@ -94,8 +97,14 @@ function openSubmit() {
 async function submitReview(summary: string) {
   submitBusy.value = true;
   try {
-    const res = await api.submitReview(props.session.id, summary.trim() || null);
+    const approve = approving.value;
+    const res = await api.submitReview(props.session.id, summary.trim() || null, approve);
     submitOpen.value = false;
+    // After approving, the user carries on with the agent in its terminal.
+    if (approve) {
+      emit("terminal");
+      return;
+    }
     sent.value = res.review.commentIds.length;
     await loadComments();
   } catch (e) {
@@ -294,9 +303,17 @@ const STATUS_COLORS: Record<string, string> = {
         class="shrink-0 rounded bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
         :disabled="!counts.toSend || submitBusy"
         :title="counts.toSend ? 'Send the draft comments to the agent as one message' : 'No draft comments to send'"
-        @click="openSubmit"
+        @click="openSubmit(false)"
       >
         Submit review<template v-if="counts.toSend"> ({{ counts.toSend }})</template>
+      </button>
+      <button
+        class="shrink-0 rounded border border-emerald-400 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:border-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950"
+        :disabled="submitBusy"
+        title="Tell the agent the changes are approved (any drafts go with it as suggestions)"
+        @click="openSubmit(true)"
+      >
+        Approve
       </button>
       <button
         class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -452,6 +469,7 @@ const STATUS_COLORS: Record<string, string> = {
         <SubmitReview
           v-if="submitOpen"
           class="mt-auto"
+          :approve="approving"
           :to-send="counts.toSend"
           :outdated="counts.outdated"
           :error="submitError"

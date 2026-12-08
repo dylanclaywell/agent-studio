@@ -1,6 +1,7 @@
 //! Submitting a review (design doc §5.5, §7): a session's draft comments, placed on the
 //! files as they are now, go to the agent as one message. Each gets a short ID (C1, C2,
-//! ...) so the agent's reply can be matched back to it.
+//! ...) so the agent's reply can be matched back to it. An approval is a review too, with
+//! or without comments (which then don't block it).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -50,22 +51,24 @@ pub struct Prepared {
     pub text: String,
 }
 
-/// Puts the session's drafts in a review message. Outdated drafts are left out (their
-/// code isn't in the file to point at) and stay drafts.
+/// Puts the session's drafts in a review message, or an approval (`approve`, which
+/// needs no drafts). Outdated drafts are left out (their code isn't in the file to point
+/// at) and stay drafts.
 pub fn prepare(
     store: &Store,
     session_id: &str,
     worktree: &Path,
-    branch: &str,
-    base_branch: &str,
+    reviewed: (&str, &str),
     summary: Option<&str>,
+    approve: bool,
 ) -> AppResult<Prepared> {
+    let (branch, base_branch) = reviewed;
     let summary = summary.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     let mut drafts: Vec<ReviewComment> = comments::list(store, session_id, worktree, base_branch)?
         .into_iter()
         .filter(|c| c.status == "draft" && !c.outdated)
         .collect();
-    if drafts.is_empty() {
+    if drafts.is_empty() && !approve {
         return Err(AppError::Invalid(
             "there are no draft comments to submit (outdated ones aren't sent)".into(),
         ));
@@ -99,7 +102,7 @@ pub fn prepare(
     let items: Vec<(&ReviewComment, &SubmittedComment)> = drafts.iter().zip(&submitted).collect();
     let merge_base = git::run(worktree, &["merge-base", base_branch, "HEAD"])?;
     let reviewed = Reviewed { branch, base_branch, merge_base: &merge_base };
-    let text = prompt(&reviewed, summary.as_deref(), &items);
+    let text = prompt(&reviewed, summary.as_deref(), &items, approve);
     Ok(Prepared { summary, comments: submitted, text })
 }
 
@@ -125,22 +128,43 @@ const INSTRUCTIONS: &str = "
 Address each comment. If a comment asks a question, answer it without changing
 code; change code only where a comment asks for a change. If the overall message
 conflicts with these instructions, follow the overall message.
+";
 
+/// What an approval asks of the agent: the next step is its call.
+const APPROVED: &str = "
+The reviewer approved these changes. Decide what to do next (for example, commit,
+or carry on with the next step of your plan), following the user's and the
+repository's instructions.
+";
+
+/// The comments in an approval are suggestions.
+const APPROVED_WITH_COMMENTS: &str = "
+The reviewer approved these changes; the comments are suggestions and don't block
+the approval. Address them as you see fit: if a comment asks a question, answer it
+without changing code. Then decide what to do next (for example, commit, or carry
+on with the next step of your plan), following the user's and the repository's
+instructions.
+";
+
+/// Asks for the reply block, one line per comment.
+const REPLY_INSTRUCTIONS: &str = "
 End your reply with this block, one line per comment, starting with its ID,
 saying what you changed or why you didn't. If you need to ask the reviewer
 something about a comment, ask it on that comment's line; they answer in the
 comment's thread:
 ";
 
-/// The review message (design doc §7).
+/// The review message (design doc §7), or an approval's.
 pub fn prompt(
     reviewed: &Reviewed,
     summary: Option<&str>,
     comments: &[(&ReviewComment, &SubmittedComment)],
+    approve: bool,
 ) -> String {
     let short = &reviewed.merge_base[..reviewed.merge_base.len().min(8)];
+    let header = if approve { "[REVIEW APPROVED from Agent Studio]" } else { "[CODE REVIEW from Agent Studio]" };
     let mut out = format!(
-        "[CODE REVIEW from Agent Studio]\n\
+        "{header}\n\
          Reviewing the working tree of branch {} against {} (merge base {short}).\n",
         reviewed.branch, reviewed.base_branch
     );
@@ -166,7 +190,12 @@ pub fn prompt(
              before your changes; (modified) means the file as it is now.\n",
         );
     }
-    out.push_str(INSTRUCTIONS);
+    out.push_str(match (approve, comments.is_empty()) {
+        (true, true) => return out + APPROVED,
+        (true, false) => APPROVED_WITH_COMMENTS,
+        (false, _) => INSTRUCTIONS,
+    });
+    out.push_str(REPLY_INSTRUCTIONS);
     out.push_str(REPLY_START);
     out.push('\n');
     for (_, s) in comments {
@@ -448,7 +477,7 @@ C1: y"));
         std::fs::write(p.join("a.txt"), "zero\none\nTWO\nthree\n").unwrap();
 
         let merge_base = git::run(p, &["merge-base", "main", "HEAD"]).unwrap();
-        let prepared = prepare(&store, &sid, p, "feat", "main", Some("  Nearly there.  ")).unwrap();
+        let prepared = prepare(&store, &sid, p, ("feat", "main"), Some("  Nearly there.  "), false).unwrap();
         assert_eq!(
             prepared.text,
             format!(
@@ -499,7 +528,7 @@ C1: y"));
         assert!(store.update_draft_comment(&a.id, "x").is_err(), "submitted can't be edited");
 
         // Nothing left to send.
-        assert!(prepare(&store, &sid, p, "feat", "main", None).is_err());
+        assert!(prepare(&store, &sid, p, ("feat", "main"), None, false).is_err());
     }
 
     #[test]
@@ -561,7 +590,7 @@ C1: y"));
         };
         // As the commands do: the message is noted before it's sent, recorded after.
         let submit = || {
-            let prepared = prepare(&store, &sid, p, "feat", "main", None).unwrap();
+            let prepared = prepare(&store, &sid, p, ("feat", "main"), None, false).unwrap();
             mark_sent(&store, &prepared).unwrap();
             record(&store, &sid, &prepared).unwrap();
             prepared.text
@@ -637,6 +666,77 @@ C1: y"));
     }
 
     #[test]
+    fn an_approval_needs_no_drafts_and_leaves_the_next_step_to_the_agent() {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        std::fs::write(p.join("a.txt"), "one\n").unwrap();
+        git::test_support::commit_all(p, "a");
+        git::run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
+        std::fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let sid = session(&store, p);
+
+        assert!(prepare(&store, &sid, p, ("feat", "main"), None, false).is_err(), "a review needs drafts");
+        let merge_base = git::run(p, &["merge-base", "main", "HEAD"]).unwrap();
+        let prepared = prepare(&store, &sid, p, ("feat", "main"), Some(" Ship it. "), true).unwrap();
+        assert!(prepared.comments.is_empty());
+        assert_eq!(
+            prepared.text,
+            format!(
+                "[REVIEW APPROVED from Agent Studio]\n\
+                 Reviewing the working tree of branch feat against main (merge base {}).\n\
+                 Overall: Ship it.\n\
+                 \n\
+                 The reviewer approved these changes. Decide what to do next (for example, commit,\n\
+                 or carry on with the next step of your plan), following the user's and the\n\
+                 repository's instructions.\n",
+                &merge_base[..8]
+            )
+        );
+        mark_sent(&store, &prepared).unwrap();
+        let review = record(&store, &sid, &prepared).unwrap();
+        assert!(review.comment_ids.is_empty());
+    }
+
+    #[test]
+    fn comments_in_an_approval_are_suggestions_with_a_reply_block() {
+        let c = ReviewComment {
+            id: "c".into(),
+            session_id: "s".into(),
+            review_id: None,
+            file_path: "f.rs".into(),
+            side: Side::Modified,
+            start_line: 1,
+            end_line: 1,
+            code_snippet: "x".into(),
+            context_before: String::new(),
+            context_after: String::new(),
+            anchor_ref: String::new(),
+            body: "nit: rename".into(),
+            status: "draft".into(),
+            created_at: String::new(),
+            label: None,
+            thread: Vec::new(),
+            missed_reply: false,
+            outdated: false,
+        };
+        let s = SubmittedComment {
+            id: "c".into(),
+            label: "C4".into(),
+            start_line: 1,
+            end_line: 1,
+            anchor: comments::anchor("fn x() {}\n", 1, 1).unwrap(),
+        };
+        let reviewed = Reviewed { branch: "b", base_branch: "main", merge_base: "abc" };
+        let text = prompt(&reviewed, None, &[(&c, &s)], true);
+        assert!(text.starts_with("[REVIEW APPROVED from Agent Studio]\n"));
+        assert!(text.contains("[C4] f.rs, line 1 (modified)\n    fn x() {}\nComment: nit: rename\n"));
+        assert!(text.contains("the comments are suggestions and don't block\nthe approval."));
+        assert!(!text.contains("Address each comment."));
+        assert!(text.ends_with("[REVIEW REPLY]\nC4: ...\n[/REVIEW REPLY]\nWrite anything else before the block.\n"));
+    }
+
+    #[test]
     fn a_review_without_summary_or_original_side_has_neither_line() {
         let c = ReviewComment {
             id: "c".into(),
@@ -666,7 +766,7 @@ C1: y"));
             anchor: comments::anchor("\nfn x() {}\n", 1, 2).unwrap(),
         };
         let reviewed = Reviewed { branch: "b", base_branch: "main", merge_base: "abc" };
-        let text = prompt(&reviewed, None, &[(&c, &s)]);
+        let text = prompt(&reviewed, None, &[(&c, &s)], false);
         assert!(text.starts_with(
             "[CODE REVIEW from Agent Studio]\n\
              Reviewing the working tree of branch b against main (merge base abc).\n\

@@ -589,6 +589,7 @@ pub fn submit_review(
     courier: State<'_, Courier>,
     session_id: String,
     summary: Option<String>,
+    approve: bool,
 ) -> AppResult<Submitted> {
     let prepared = {
         let store = lock(&store)?;
@@ -597,9 +598,9 @@ pub fn submit_review(
             &store,
             &session_id,
             Path::new(&session.worktree_path),
-            &session.branch_name,
-            &session.base_branch,
+            (&session.branch_name, &session.base_branch),
             summary.as_deref(),
+            approve,
         )?;
         reviews::mark_sent(&store, &prepared)?;
         prepared
@@ -607,7 +608,8 @@ pub fn submit_review(
     // Typed into the session's terminal when it can't mix with the user's own input
     // (and once the agent is started, if it isn't running).
     let review = reviews::record(&*lock(&store)?, &session_id, &prepared)?;
-    let message = Outgoing { id: review.id.clone(), kind: "review", text: prepared.text.clone() };
+    let kind = if approve { "approval" } else { "review" };
+    let message = Outgoing { id: review.id.clone(), kind, text: prepared.text.clone() };
     courier.push(&session_id, message);
     Ok(Submitted { review, text: prepared.text })
 }

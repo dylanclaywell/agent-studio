@@ -2,6 +2,8 @@
 import { nextTick, onMounted, ref } from "vue";
 
 const props = defineProps<{
+  /** Approving rather than asking for changes. */
+  approve: boolean;
   /** Drafts that will be sent. */
   toSend: number;
   /** Outdated drafts, which stay drafts. */
@@ -31,7 +33,14 @@ function onKeydown(e: KeyboardEvent) {
 <template>
   <div class="shrink-0 border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
     <p class="mb-1 text-xs text-zinc-500">
-      Sends {{ toSend }} comment{{ toSend === 1 ? "" : "s" }} to the agent as one message.
+      <template v-if="approve">
+        Tells the agent the changes are approved and leaves the next step to it<template v-if="toSend">,
+          with {{ toSend }} comment{{ toSend === 1 ? "" : "s" }} as suggestions</template>.
+        Then opens its terminal.
+      </template>
+      <template v-else>
+        Sends {{ toSend }} comment{{ toSend === 1 ? "" : "s" }} to the agent as one message.
+      </template>
       <template v-if="outdated">
         {{ outdated }} outdated draft{{ outdated === 1 ? "" : "s" }} won't be sent and stay{{ outdated === 1 ? "s" : "" }} a draft.
       </template>
@@ -41,7 +50,7 @@ function onKeydown(e: KeyboardEvent) {
       v-model="summary"
       rows="2"
       class="w-full resize-y rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-      placeholder="Overall message (optional; Ctrl+Enter to submit, Esc to cancel)"
+      :placeholder="`${approve ? 'Approval comment' : 'Overall message'} (optional; Ctrl+Enter to ${approve ? 'approve' : 'submit'}, Esc to cancel)`"
       @keydown="onKeydown"
     />
     <p v-if="error" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ error }}</p>
@@ -51,7 +60,7 @@ function onKeydown(e: KeyboardEvent) {
         :disabled="busy"
         @click="emit('submit', summary)"
       >
-        Submit review
+        {{ approve ? "Approve" : "Submit review" }}
       </button>
       <button
         class="rounded px-3 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"

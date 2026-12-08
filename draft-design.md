@@ -140,6 +140,7 @@ Built in Phase 2 on the headless stream (`can_use_tool` requests answered from t
 * **Drafting comments:** click a gutter line or select a range to open a comment box. Comments are **drafts** until the review is submitted.
 * **Anchoring:** each comment stores the file, line range, side, the code snippet, a few lines of surrounding context, and the commit/content hash it was written against. When the diff refreshes, comments are re-located by snippet + context. Comments that can't be placed are marked **outdated** (shown in a list, not on a line). Placement is worked out each time comments are listed and isn't written back, so a comment whose code returns is placed again.
 * **Submit review:** sends all draft comments plus an optional overall message as **one** message to the session (format in §7). The review then shows as submitted, and the session's next turn is linked to it.
+* **Approve:** like approving a PR. Sends an approval with an optional comment, with or without drafts (drafts go with it as suggestions that don't block it, and get the usual reply block). The agent decides the next step itself, e.g. committing. The app then switches to the session's terminal. Not tied to merging (§5.7).
 * **Threads:** once the agent has replied, a comment is a thread: the user can answer in it, and each answer is sent to the agent **on its own** (format in §7), through the outbox (§5.3). The first review is still one batched message; only follow-ups in a thread are sent singly. The agent answers in the reply block, questions back included, and the answer joins the thread.
 * **Comment lifecycle:** `draft` → `submitted` (waiting for a reply) → `addressed` (agent replied) → `resolved` (user) — or `outdated`. An answer in the thread puts it back to `submitted`. If a turn that was asked about a comment ends without answering it (no block for it, or the turn was interrupted or the agent exited), the comment is flagged and its thread points the user to the terminal rather than waiting for ever.
 
@@ -275,6 +276,16 @@ Comments are numbered in file and line order, with the lines they have when the 
 
 The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, and nothing outside it, to mark comments `addressed` and attach each reply; the agent can explain at length before the block. It's read from each turn's final response and added to the matching comments' threads before the turn's end is announced; a resolved comment takes no more replies. IDs are unique within a session; for comments from before that (when each review started again at C1), a reply goes to the comment that turn was asked about (the app notes which comments a message carries before sending it, and which turn that message starts, since messages wait in the outbox), then to one still waiting for a reply, then to the newest review's. Parsing allows list markers and bold or code around the IDs, a missing end marker, and replies over several lines. The reply is `Stop`'s `last_assistant_message`. If there's no block, or it can't be read, the full response is still in the terminal. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
 
+An approval has the header `[REVIEW APPROVED from Agent Studio]`, the same "Reviewing…" line and optional `Overall:` line, then:
+
+```text
+The reviewer approved these changes. Decide what to do next (for example, commit,
+or carry on with the next step of your plan), following the user's and the
+repository's instructions.
+```
+
+Draft comments sent with an approval are listed as in a review, followed by a variant of that paragraph saying they're suggestions that don't block the approval, and the reply block.
+
 An answer in a comment's thread is sent as its own message:
 
 ```text
@@ -306,7 +317,7 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `create_session` | `{ repoId, branchName, baseBranch, … }` | Provision the worktree; the agent starts when its terminal is opened. |
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
-| Command | `submit_review` | `{ sessionId, summary? }` | Batch the drafts into one message (§7) for the outbox. Returns the review and the message text. |
+| Command | `submit_review` | `{ sessionId, summary?, approve }` | Batch the drafts into one message (§7) for the outbox; with `approve`, an approval, which needs no drafts. Returns the review and the message text. |
 | Command | `resolve_comment` | `{ id }` | Mark a submitted or addressed comment resolved. |
 | Command | `reply_to_comment` | `{ sessionId, commentId, body }` | Add an answer to a comment's thread and queue it for the agent on its own (§7). Returns the comment and the message text. |
 | Command | `merge_session` / `discard_session` | `{ sessionId }` | §5.7. |

@@ -67,9 +67,10 @@ export const api = {
   /** Sends an answer in a sent comment's thread to the agent on its own. */
   replyToComment: (sessionId: string, commentId: string, body: string) =>
     invoke<ThreadReplySent>("reply_to_comment", { sessionId, commentId, body }),
-  /** Sends the drafts as one review message; returns the review and the message. */
-  submitReview: (sessionId: string, summary: string | null) =>
-    invoke<SubmittedReview>("submit_review", { sessionId, summary }),
+  /** Sends the drafts as one review message, or an approval (with any drafts as
+   * suggestions); returns the review and the message. */
+  submitReview: (sessionId: string, summary: string | null, approve: boolean) =>
+    invoke<SubmittedReview>("submit_review", { sessionId, summary, approve }),
 
   /** The Claude settings files that apply to the session, and whether each exists. */
   listSettingsFiles: (sessionId: string) =>

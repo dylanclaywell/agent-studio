@@ -8,7 +8,7 @@ import { api } from "./api";
 export type Hold = "starting" | "busy" | "typing" | "sending";
 
 export interface Outbox {
-  waiting: { id: string; kind: "review" | "reply" }[];
+  waiting: { id: string; kind: "review" | "approval" | "reply" }[];
   hold: Hold | null;
 }
 
@@ -38,7 +38,7 @@ export function outboxFor(sessionId: string): Outbox | undefined {
 /** One line on what's waiting and when it'll go, or null if nothing waits. */
 export function describeOutbox(o: Outbox | undefined): string | null {
   if (!o || o.waiting.length === 0) return null;
-  const first = o.waiting[0].kind === "review" ? "Your review" : "Your reply";
+  const first = { review: "Your review", approval: "Your approval", reply: "Your reply" }[o.waiting[0].kind];
   const more = o.waiting.length > 1 ? ` (and ${o.waiting.length - 1} more)` : "";
   const when: Record<Hold, string> = {
     starting: "is waiting for the agent to start in the terminal",

@@ -11,6 +11,9 @@ describe("describeOutbox", () => {
     expect(describeOutbox({ waiting: [{ id: "r", kind: "review" }], hold: "busy" })).toBe(
       "Your review will go into the terminal when the agent finishes its turn.",
     );
+    expect(describeOutbox({ waiting: [{ id: "a", kind: "approval" }], hold: "busy" })).toBe(
+      "Your approval will go into the terminal when the agent finishes its turn.",
+    );
     expect(
       describeOutbox({
         waiting: [
