@@ -148,30 +148,26 @@ impl TerminalManager {
     }
 
     /// Closes the session's terminal, which ends its process (closing a ConPTY ends the
-    /// processes attached to it). `terminal-exited` follows when it has ended.
+    /// processes attached to it). `terminal-exited` follows when it has ended. Doesn't
+    /// wait: the ending, and the kill if closing doesn't end it, happen in the background.
     pub fn close(&self, session_id: &str) -> AppResult<()> {
-        let closed = lock(&self.open)?.remove(session_id);
-        drop(closed);
+        if let Some(closed) = lock(&self.open)?.remove(session_id) {
+            std::thread::spawn(move || {
+                let _ = end(closed, Duration::from_secs(5));
+            });
+        }
         Ok(())
     }
 
     /// Closes the session's terminal, if it has one, and waits for its process to end:
-    /// until then its worktree is in use. A process still running after `timeout` is
-    /// killed (closing a terminal just after it started can leave it running).
+    /// until then its worktree is in use.
     pub fn close_and_wait(&self, session_id: &str, timeout: Duration) -> AppResult<()> {
-        let Some(closed) = lock(&self.open)?.remove(session_id) else {
-            return Ok(());
-        };
-        let Terminal { master, writer, mut killer, ended, .. } = closed;
-        drop((master, writer));
-        if wait_until_ended(&ended, timeout)? {
-            return Ok(());
-        }
-        let _ = killer.kill();
-        if wait_until_ended(&ended, Duration::from_secs(5))? {
-            Ok(())
-        } else {
-            Err(AppError::Invalid("the agent didn't stop".into()))
+        // Taken out first: the lock is released before waiting, since the process's exit
+        // handler needs it.
+        let closed = lock(&self.open)?.remove(session_id);
+        match closed {
+            Some(closed) => end(closed, timeout),
+            None => Ok(()),
         }
     }
 
@@ -182,6 +178,23 @@ impl TerminalManager {
             Err(_) => return,
         };
         drop(closed);
+    }
+}
+
+/// Closes a terminal and waits for its process to end. A process still running after
+/// `timeout` is killed: closing a terminal just after it started can leave it running.
+/// Called without the `open` lock held, since closing can wait on the process's output.
+fn end(terminal: Terminal, timeout: Duration) -> AppResult<()> {
+    let Terminal { master, writer, mut killer, ended, .. } = terminal;
+    drop((master, writer));
+    if wait_until_ended(&ended, timeout)? {
+        return Ok(());
+    }
+    let _ = killer.kill();
+    if wait_until_ended(&ended, Duration::from_secs(5))? {
+        Ok(())
+    } else {
+        Err(AppError::Invalid("the agent didn't stop".into()))
     }
 }
 
