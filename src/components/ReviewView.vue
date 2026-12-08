@@ -24,7 +24,7 @@ import { addUserMessage } from "../chat/chat";
 import { chatFor, onSessionEvent } from "../chat/store";
 
 const props = defineProps<{ session: Session }>();
-const emit = defineEmits<{ back: []; chat: [] }>();
+const emit = defineEmits<{ back: []; chat: []; terminal: [] }>();
 
 const changes = ref<ChangeSet | null>(null);
 const error = ref<string | null>(null);
@@ -311,6 +311,13 @@ const STATUS_COLORS: Record<string, string> = {
         @click="reload"
       >
         ↻ Refresh
+      </button>
+      <button
+        class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        title="Work with the agent in its own interface, in a terminal"
+        @click="emit('terminal')"
+      >
+        Terminal
       </button>
       <button
         class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"

@@ -111,6 +111,13 @@ pub fn interactive_command(
     };
     cmd.args(args);
     cmd.cwd(cwd);
+    // On Windows the builder starts from the registry's environment, whose PATH lacks
+    // what the app's own PATH has (a node set up per shell, for example), and hooks that
+    // need those programs fail. The agent gets the app's environment, as headless.
+    cmd.env_clear();
+    for (key, value) in std::env::vars_os() {
+        cmd.env(key, value);
+    }
     Ok(cmd)
 }
 
@@ -368,6 +375,20 @@ mod tests {
         assert_eq!(argv[1..5], ["--permission-mode", "auto", "--session-id", ID]);
         assert_eq!(argv[5..], ["--append-system-prompt", reviews::SYSTEM_PROMPT]);
         assert_eq!(cmd.get_cwd().map(Path::new), Some(dir.path()));
+    }
+
+    /// Hooks run programs found on the app's PATH (a per-shell node, for example), so the
+    /// agent's terminal mustn't swap it for the registry's.
+    #[test]
+    fn interactive_command_keeps_the_apps_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = Program::Exe(dir.path().join(exe_name()));
+        let cmd = interactive_command(&program, &spec("auto", false), dir.path()).unwrap();
+        assert_eq!(cmd.get_env("PATH"), std::env::var_os("PATH").as_deref());
+        let ours: Vec<_> = std::env::vars_os().map(|(k, _)| k.to_ascii_uppercase()).collect();
+        assert!(cmd
+            .iter_full_env_as_str()
+            .all(|(k, _)| ours.contains(&k.to_ascii_uppercase().into())));
     }
 
     #[test]

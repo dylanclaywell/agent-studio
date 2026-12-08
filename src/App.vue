@@ -9,6 +9,7 @@ import NewFeatureDialog from "./components/NewFeatureDialog.vue";
 import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
 import ChatView from "./components/ChatView.vue";
 import ReviewView from "./components/ReviewView.vue";
+import TerminalView from "./components/TerminalView.vue";
 import { onSessionEvent, startSessionEvents } from "./chat/store";
 import { syncSession } from "./chat/sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -38,7 +39,7 @@ const openSession = computed(() => sessions.value.find((s) => s.id === openSessi
 const focusItemId = ref<string | null>(null);
 
 /** Which view of the open session is showing. */
-const openView = ref<"chat" | "review">("chat");
+const openView = ref<"chat" | "review" | "terminal">("chat");
 
 function openChat(session: Session, itemId?: string) {
   focusItemId.value = itemId ?? null;
@@ -49,6 +50,12 @@ function openChat(session: Session, itemId?: string) {
 function openReview(session: Session) {
   focusItemId.value = null;
   openView.value = "review";
+  openSessionId.value = session.id;
+}
+
+function openTerminal(session: Session) {
+  focusItemId.value = null;
+  openView.value = "terminal";
   openSessionId.value = session.id;
 }
 
@@ -143,6 +150,15 @@ onMounted(async () => {
         :session="openSession"
         @back="openSessionId = null"
         @chat="openChat(openSession)"
+        @terminal="openTerminal(openSession)"
+      />
+      <TerminalView
+        v-else-if="openView === 'terminal'"
+        :key="`terminal-${openSession.id}`"
+        :session="openSession"
+        @back="openSessionId = null"
+        @chat="openChat(openSession)"
+        @review="openReview(openSession)"
       />
       <ChatView
         v-else
@@ -151,6 +167,7 @@ onMounted(async () => {
         :focus-item-id="focusItemId"
         @back="openSessionId = null"
         @review="openReview(openSession)"
+        @terminal="openTerminal(openSession)"
       />
     </main>
 

@@ -111,6 +111,19 @@ export const api = {
 
   setPermissionMode: (sessionId: string, mode: PermissionMode) =>
     invoke<void>("set_permission_mode", { sessionId, mode }),
+
+  /** Runs the session's agent interactively in a terminal (stopping its headless process). */
+  openTerminal: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("open_terminal", { sessionId, cols, rows }),
+
+  writeTerminal: (sessionId: string, data: string) =>
+    invoke<void>("write_terminal", { sessionId, data }),
+
+  resizeTerminal: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("resize_terminal", { sessionId, cols, rows }),
+
+  /** Ends the terminal's agent process; `terminal-exited` follows. */
+  closeTerminal: (sessionId: string) => invoke<void>("close_terminal", { sessionId }),
 };
 
 export type PermissionDecision = "allowOnce" | "allowForSession" | "deny" | "answer";

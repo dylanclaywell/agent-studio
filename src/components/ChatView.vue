@@ -16,7 +16,7 @@ import { specWriteCount } from "../plan";
 import { useSpecs } from "../useSpecs";
 
 const props = defineProps<{ session: Session; focusItemId?: string | null }>();
-const emit = defineEmits<{ back: []; review: [] }>();
+const emit = defineEmits<{ back: []; review: []; terminal: [] }>();
 
 // The session object is kept current from events by the app (see App.vue).
 const chat = computed(() => chatFor(props.session.id));
@@ -141,6 +141,13 @@ watch(
         @click="emit('review')"
       >
         Review
+      </button>
+      <button
+        class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        title="Work with the agent in its own interface, in a terminal"
+        @click="emit('terminal')"
+      >
+        Terminal
       </button>
       <label class="flex shrink-0 items-center gap-2 text-xs text-zinc-500">
         Mode

@@ -1,0 +1,84 @@
+// Each session's terminal (an xterm.js instance) lives here, not in the view, so leaving
+// the terminal view and coming back keeps what it shows. Output from the backend arrives
+// as events for any session, whichever view is open.
+
+import { reactive } from "vue";
+import { listen } from "@tauri-apps/api/event";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import { api } from "./api";
+
+export interface SessionTerminal {
+  term: Terminal;
+  fit: FitAddon;
+  /** The element xterm draws into; a view attaches it while it's showing. */
+  element: HTMLDivElement;
+  opened: boolean;
+}
+
+const terminals = new Map<string, SessionTerminal>();
+
+/** Sessions whose agent is running in a terminal. */
+export const running = reactive(new Set<string>());
+
+let listening: Promise<void> | null = null;
+
+function startListening(): Promise<void> {
+  listening ??= (async () => {
+    await listen<{ sessionId: string; data: string }>("terminal-output", (e) => {
+      terminals.get(e.payload.sessionId)?.term.write(e.payload.data);
+    });
+    await listen<{ sessionId: string; code: number | null }>("terminal-exited", (e) => {
+      const { sessionId, code } = e.payload;
+      running.delete(sessionId);
+      const ended = code === null ? "The agent exited." : `The agent exited (code ${code}).`;
+      terminals.get(sessionId)?.term.write(`\r\n\x1b[2m${ended}\x1b[0m\r\n`);
+    });
+  })();
+  return listening;
+}
+
+/** The session's terminal, created the first time it's asked for. */
+export function sessionTerminal(sessionId: string): SessionTerminal {
+  let t = terminals.get(sessionId);
+  if (t) return t;
+  const term = new Terminal({
+    fontFamily: '"Cascadia Mono", Consolas, monospace',
+    fontSize: 13,
+    cursorBlink: true,
+    theme: { background: "#0c0c0c" },
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  const element = document.createElement("div");
+  element.style.width = "100%";
+  element.style.height = "100%";
+  term.onData((data) => {
+    if (running.has(sessionId)) api.writeTerminal(sessionId, data).catch(() => {});
+  });
+  term.onResize(({ cols, rows }) => {
+    if (running.has(sessionId)) api.resizeTerminal(sessionId, cols, rows).catch(() => {});
+  });
+  t = { term, fit, element, opened: false };
+  terminals.set(sessionId, t);
+  return t;
+}
+
+/** Starts the session's agent in its terminal, sized to fit what's showing. */
+export async function startTerminal(sessionId: string): Promise<void> {
+  const t = sessionTerminal(sessionId);
+  await startListening();
+  // A resumed agent redraws its conversation, so the last run's output goes.
+  t.term.reset();
+  t.fit.fit();
+  // Marked first: xterm answers the agent's startup queries through onData, which only
+  // passes input on for running sessions.
+  running.add(sessionId);
+  try {
+    await api.openTerminal(sessionId, t.term.cols, t.term.rows);
+  } catch (e) {
+    running.delete(sessionId);
+    throw e;
+  }
+}
