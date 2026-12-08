@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.2.0...agent-studio-v0.2.1) (2026-12-08)
+
+
+### Chores
+
+* release 0.2.1 ([79c79a2](https://github.com/dylanclaywell/agent-studio/commit/79c79a2b0d1b057bd4570e7f8d65794f2c6b0f3f))
+
 ## [0.2.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.1.0...agent-studio-v0.2.0) (2026-12-08)
 
 
