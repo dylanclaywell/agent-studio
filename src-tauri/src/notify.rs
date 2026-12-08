@@ -1,12 +1,13 @@
-//! OS notifications for blocking attention items (design doc §5.1). Independent of
-//! Tauri: `lib.rs` asks a `Notifier` whether an `attention-changed` event deserves a
-//! notification, and shows it.
+//! OS notifications for blocking attention items and finished turns (design doc §5.1).
+//! Independent of Tauri: `lib.rs` asks a `Notifier` whether an `attention-changed` or
+//! `session-status` event deserves a notification, and shows it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 use crate::attention;
+use crate::sessions::status;
 
 #[derive(Debug, PartialEq)]
 pub struct Notice {
@@ -14,10 +15,12 @@ pub struct Notice {
     pub summary: String,
 }
 
-/// Remembers which items have notified, so each notifies at most once.
+/// Remembers which items have notified, so each notifies at most once, and each
+/// session's last status, to tell when a turn ends.
 #[derive(Default)]
 pub struct Notifier {
     notified: HashSet<String>,
+    statuses: HashMap<String, String>,
 }
 
 impl Notifier {
@@ -38,6 +41,25 @@ impl Notifier {
             session_id: item["sessionId"].as_str()?.into(),
             summary: item["summary"].as_str().unwrap_or("Needs your attention").into(),
         })
+    }
+
+    /// The notice to show for a `session-status` payload, if any: the agent's turn
+    /// ended (with or without changes) while the app window isn't focused. Failed turns
+    /// notify as error items instead.
+    pub fn on_status(&mut self, payload: &Value, window_focused: bool) -> Option<Notice> {
+        let session_id = payload["sessionId"].as_str()?;
+        let new = payload["status"].as_str()?;
+        let old = self.statuses.insert(session_id.into(), new.into());
+        let in_turn = |s: &str| [status::RUNNING, status::PLANNING, status::AWAITING_USER].contains(&s);
+        if window_focused || !old.as_deref().is_some_and(in_turn) {
+            return None;
+        }
+        let summary = match new {
+            status::NEEDS_REVIEW => "Changes ready to review",
+            status::IDLE => "The agent finished its turn",
+            _ => return None,
+        };
+        Some(Notice { session_id: session_id.into(), summary: summary.into() })
     }
 }
 
@@ -90,6 +112,35 @@ mod tests {
         n.on_change(&item("a", "ERROR", false), false).unwrap();
         n.on_change(&item("a", "ERROR", true), false);
         assert!(n.notified.is_empty());
+    }
+
+    fn status(s: &str) -> Value {
+        json!({ "sessionId": "s1", "status": s })
+    }
+
+    #[test]
+    fn a_finished_turn_notifies_while_the_window_is_in_the_background() {
+        let mut n = Notifier::default();
+        assert!(n.on_status(&status("RUNNING"), false).is_none());
+        let notice = n.on_status(&status("NEEDS_REVIEW"), false).unwrap();
+        assert_eq!(notice, Notice { session_id: "s1".into(), summary: "Changes ready to review".into() });
+        n.on_status(&status("RUNNING"), false);
+        n.on_status(&status("AWAITING_USER"), false);
+        let notice = n.on_status(&status("IDLE"), false).unwrap();
+        assert_eq!(notice.summary, "The agent finished its turn");
+    }
+
+    #[test]
+    fn only_the_end_of_a_turn_notifies() {
+        let mut n = Notifier::default();
+        // No turn seen yet (e.g. the app just started).
+        assert!(n.on_status(&status("IDLE"), false).is_none());
+        assert!(n.on_status(&status("NEEDS_REVIEW"), false).is_none(), "not after a turn");
+        n.on_status(&status("RUNNING"), false);
+        assert!(n.on_status(&status("ERROR"), false).is_none(), "errors notify as items");
+        n.on_status(&status("RUNNING"), false);
+        assert!(n.on_status(&status("NEEDS_REVIEW"), true).is_none(), "window focused");
+        assert!(n.on_status(&json!({ "status": "IDLE" }), false).is_none(), "malformed");
     }
 
     #[test]

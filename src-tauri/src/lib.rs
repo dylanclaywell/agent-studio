@@ -37,19 +37,21 @@ pub(crate) fn refresh_window_title(app: &AppHandle) {
     }
 }
 
-/// Raises an OS notification for a new blocking item while the window is in the
-/// background, and keeps the title's count current.
-fn on_attention_changed(app: &AppHandle, notifier: &Mutex<notify::Notifier>, payload: &serde_json::Value) {
-    refresh_window_title(app);
+/// Raises an OS notification, while the window is in the background, for a new
+/// blocking item or a finished turn; keeps the title's count current.
+fn on_session_event(app: &AppHandle, notifier: &Mutex<notify::Notifier>, e: &AppEvent) {
+    if e.name == "attention-changed" {
+        refresh_window_title(app);
+    }
     let focused = app
         .get_webview_window("main")
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
-    let Some(notice) = notifier
-        .lock()
-        .ok()
-        .and_then(|mut n| n.on_change(&payload["item"], focused))
-    else {
+    let Some(notice) = notifier.lock().ok().and_then(|mut n| match e.name {
+        "attention-changed" => n.on_change(&e.payload["item"], focused),
+        "session-status" => n.on_status(&e.payload, focused),
+        _ => None,
+    }) else {
         return;
     };
     let branch = app
@@ -84,9 +86,7 @@ pub fn run() {
             let notifier = Mutex::new(notify::Notifier::default());
             // Called without the store lock held, so the handlers below can read it.
             let emit: sessions::Emitter = Arc::new(move |e: AppEvent| {
-                if e.name == "attention-changed" {
-                    on_attention_changed(&handle, &notifier, &e.payload);
-                }
+                on_session_event(&handle, &notifier, &e);
                 if let Err(err) = handle.emit(e.name, e.payload) {
                     eprintln!("could not emit {}: {err}", e.name);
                 }

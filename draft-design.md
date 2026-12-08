@@ -93,7 +93,7 @@ The home screen is a prioritized list of sessions.
   2. Agent question (agent ended its turn asking something)
   3. Error / merge conflict
   4. Ready for review
-* **Notifications:** blocking items (1–3) raise an OS notification when the app window is not focused. A badge/count shows the open items across all sessions.
+* **Notifications:** while the app window is not focused, blocking items (1–3) raise an OS notification, and so does the end of every turn ("Changes ready to review", or "The agent finished its turn" when nothing changed). A badge/count shows the open items across all sessions.
 * Clicking an item opens the session at the right place: its terminal (to answer a permission, question or plan, or see an error) or the Review tab.
 
 ### 5.2 Worktree Manager
