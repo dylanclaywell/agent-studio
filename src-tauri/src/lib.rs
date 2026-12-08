@@ -1,4 +1,5 @@
 mod attention;
+mod backlog;
 mod commands;
 mod comments;
 mod error;
@@ -124,6 +125,7 @@ pub fn run() {
             commands::create_local_settings,
             commands::open_shell,
             commands::rename_branch,
+            commands::load_backlog,
             commands::default_working_mode,
             commands::remove_session,
             commands::open_terminal,

@@ -21,7 +21,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{git, launch, modes};
+use crate::{backlog, git, launch, modes};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -293,6 +293,16 @@ pub fn open_shell(store: State<'_, StoreState>, session_id: String) -> AppResult
         .spawn()
         .map(|_| ())
         .map_err(|e| AppError::Invalid(format!("could not open Windows Terminal (wt): {e}")))
+}
+
+/// Reads the repository's backlog through drbacklog, run in the main checkout. drbacklog
+/// takes a moment to start, so this runs off the main thread.
+#[tauri::command]
+pub async fn load_backlog(store: State<'_, StoreState>, repo_id: String) -> AppResult<backlog::Backlog> {
+    let path = lock(&store)?.get_repository(&repo_id)?.path;
+    tauri::async_runtime::spawn_blocking(move || backlog::with_server(Path::new(&path), backlog::load))
+        .await
+        .map_err(|e| AppError::Invalid(format!("reading the backlog failed: {e}")))?
 }
 
 fn shell_command(worktree: &Path) -> std::process::Command {

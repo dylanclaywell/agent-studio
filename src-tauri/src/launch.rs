@@ -20,28 +20,37 @@ pub enum Program {
 /// directory, preferring an executable over a `.cmd` shim within a directory.
 /// Takes the home directory and `PATH` value as arguments so tests can supply them.
 pub fn find_claude(home: Option<&Path>, path_var: Option<&OsStr>) -> AppResult<Program> {
-    let (exe, shim) = if cfg!(windows) {
-        ("claude.exe", Some("claude.cmd"))
-    } else {
-        ("claude", None)
-    };
+    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
     let native = home.map(|h| h.join(".local").join("bin").join(exe));
     if let Some(p) = native.filter(|p| p.is_file()) {
         return Ok(Program::Exe(p));
     }
+    find_on_path("claude", path_var).ok_or_else(|| {
+        AppError::Invalid(
+            "could not find the Claude Code CLI (claude) in ~/.local/bin or on PATH. \
+             Install it, or check that `claude --version` works in a terminal."
+                .into(),
+        )
+    })
+}
+
+/// Looks for a command in each `PATH` directory, preferring an executable over an npm
+/// `.cmd` shim within a directory.
+pub fn find_on_path(name: &str, path_var: Option<&OsStr>) -> Option<Program> {
+    let (exe, shim) = if cfg!(windows) {
+        (format!("{name}.exe"), Some(format!("{name}.cmd")))
+    } else {
+        (name.to_string(), None)
+    };
     for dir in path_var.map(std::env::split_paths).into_iter().flatten() {
-        if dir.join(exe).is_file() {
-            return Ok(Program::Exe(dir.join(exe)));
+        if dir.join(&exe).is_file() {
+            return Some(Program::Exe(dir.join(&exe)));
         }
-        if let Some(shim) = shim.map(|s| dir.join(s)).filter(|p| p.is_file()) {
-            return Ok(Program::CmdShim(shim));
+        if let Some(shim) = shim.as_ref().map(|s| dir.join(s)).filter(|p| p.is_file()) {
+            return Some(Program::CmdShim(shim));
         }
     }
-    Err(AppError::Invalid(
-        "could not find the Claude Code CLI (claude) in ~/.local/bin or on PATH. \
-         Install it, or check that `claude --version` works in a terminal."
-            .into(),
-    ))
+    None
 }
 
 /// [`find_claude`] with this process's home directory and `PATH`.

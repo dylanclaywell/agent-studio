@@ -1,0 +1,7 @@
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-studio","version":"0.1.0"}}}
+< {"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"drbacklog","version":"0.1.0"}},"jsonrpc":"2.0","id":1}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_backlog_data","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"Multiple backlog files were found and none is configured, so DrBacklog will not guess:\n- a\\backlog.md\n- b\\backlog.md\nAsk the user which one is the project's backlog (or whether to create a new one), then call set_backlog_file with it. That records the choice in .drbacklog.json so every later session picks the right file automatically."}],"isError":true},"jsonrpc":"2.0","id":2}
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_backlog_files","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"Active backlog: none chosen yet (ambiguous).\nBacklog files found in the project:\n- a\\backlog.md\n- b\\backlog.md\nTo pick one, confirm with the user and call set_backlog_file."}],"structuredContent":{"active":null,"candidates":["C:\\repo\\a\\backlog.md","C:\\repo\\b\\backlog.md"]}},"jsonrpc":"2.0","id":3}

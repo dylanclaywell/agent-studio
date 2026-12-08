@@ -164,6 +164,16 @@ Built in Phase 2 on the headless stream (`can_use_tool` requests answered from t
 
 A **Discard** action does the teardown without merging, after confirmation.
 
+### 5.8 Backlog
+
+Each repository's backlog is the drbacklog file the user already keeps, read and edited through drbacklog's MCP tools rather than a parser of the app's own, so drbacklog alone owns the file's format.
+
+* **How it's reached:** for each operation the app starts the installed `drbacklog` (found on `PATH`; through `cmd /C` when it's an npm `.cmd` shim) in the repository's main checkout, with `CLAUDE_PROJECT_DIR` set to it. It does the MCP handshake over stdio (one JSON-RPC message per line), calls the tools and closes its input, which ends it. Each request waits at most 15 s.
+* **Reading:** `get_backlog_data` (drbacklog 0.9.0) returns the file's path, title, tasks in file order and epics as structured content. A task or epic that doesn't parse is skipped. Older drbacklog lacks the tool; the app says to run `drbacklog update`.
+* **When drbacklog won't pick a file:** several backlogs and none configured, or the resolved file is missing. `get_backlog_data` then fails, and the app asks `list_backlog_files` for the active path (none when ambiguous) and the candidates. Candidates only include files with tasks, so an empty backlog may be active without being listed. Choosing one is `set_backlog_file`, which drbacklog records in `.drbacklog.json`.
+* **Edits** change the backlog file in the main checkout and leave it uncommitted; committing is the user's (or later the PM agent's).
+* Recorded exchanges with drbacklog 0.9.0 are in `src-tauri/tests/fixtures/drbacklog/`.
+
 ---
 
 ## 6. Data Models
@@ -327,6 +337,7 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `terminal_outbox` / `put_in_terminal_input` | `{ sessionId }` / `{ sessionId, id }` | What's waiting to be sent and why / paste that waiting message without Enter. |
 | Command | `rename_branch` | `{ sessionId, newName, tellAgent }` | Rename the session's branch (not its folder), only between turns; with `tellAgent`, queue a note to the agent. Returns the session. |
 | Event | `session-branch` | `{ sessionId, branchName, title }` | A session's branch was renamed. |
+| Command | `load_backlog` | `{ repoId }` | Read the repository's backlog through drbacklog (§5.8): the tasks and epics, or the active path and candidates when drbacklog won't pick a file. |
 | Command | `open_shell` | `{ sessionId }` | Open Windows Terminal (`wt -d`) in the worktree, for the user's own commands. |
 | Command | `remove_session` | `{ sessionId, force, deleteBranch }` | Close the terminal and wait for the agent to end, then remove the worktree (and branch). |
 | Event | `terminal-output` / `terminal-exited` | `{ sessionId, data }` / `{ sessionId, code }` | Terminal output / the agent's process ended. |
@@ -404,6 +415,14 @@ How it works now is in §5.3 and §5.6.
 2. Hooks drive status, attention items and notifications: `http` hooks to a server in the app (a `curl` command hook for `SessionStart`, which doesn't allow `http`); the transcript tail adds interrupts and rejections. `Notification` wasn't needed: `PermissionRequest` is immediate.
 3. Reviews and thread replies sent into the terminal through the outbox; replies read from `Stop`.
 4. Retired the headless chat, approval cards, stream-json session controller and chat history (its table is dropped). Cost, MCP status and the dashboard's activity line went with them. The Plan and Info panels moved beside the terminal.
+
+### Backlog phase — in progress
+The road to starting feature sessions from the backlog (§5.8).
+1. drbacklog client in the backend: start, handshake, tool calls; `load_backlog`. Tests replay recorded exchanges.
+2. Read-only Backlog view per repository: tasks by status with priority and epic, task details, and the file picker when drbacklog won't pick one.
+3. Editing: add a task; edit title and description; move between TODO, DONE and CLOSED; priority and epic.
+4. Intake form: from a task, a headless one-shot `claude -p` proposes the branch name, options and the first message; the session starts with that message as the CLI's startup prompt.
+5. A PM terminal agent per repository in the main checkout, then the PM agent starting feature sessions.
 
 ### Phase 1: Foundation
 1. Scaffold Tauri 2 + Vue 3 + Tailwind; SQLite store.

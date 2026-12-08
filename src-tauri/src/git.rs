@@ -75,14 +75,14 @@ pub fn has_changes(worktree: &Path, base: &str) -> AppResult<bool> {
 
 /// A GUI app on Windows would otherwise flash a console window for every git call.
 #[cfg(windows)]
-fn hide_console_window(cmd: &mut Command) {
+pub(crate) fn hide_console_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(windows))]
-fn hide_console_window(_cmd: &mut Command) {}
+pub(crate) fn hide_console_window(_cmd: &mut Command) {}
 
 #[cfg(test)]
 pub mod test_support {

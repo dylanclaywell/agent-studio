@@ -1,0 +1,7 @@
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-studio","version":"0.1.0"}}}
+< {"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"drbacklog","version":"0.1.0"}},"jsonrpc":"2.0","id":1}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_backlog_data","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"No backlog file exists at backlog.md, and DrBacklog will not create one on its own.\nAsk the user whether to create a new backlog at backlog.md; if they agree, call set_backlog_file with file: \"backlog.md\" and create: true."}],"isError":true},"jsonrpc":"2.0","id":2}
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_backlog_files","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"Active backlog: backlog.md\nNo backlog files found in the project."}],"structuredContent":{"active":"C:\\repo\\backlog.md","candidates":[]}},"jsonrpc":"2.0","id":3}

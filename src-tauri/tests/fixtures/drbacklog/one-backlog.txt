@@ -1,0 +1,11 @@
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-studio","version":"0.1.0"}}}
+< {"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"drbacklog","version":"0.1.0"}},"jsonrpc":"2.0","id":1}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_backlog_data","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"2 tasks, 1 epic in backlog.md."}],"structuredContent":{"file":"C:\\repo\\backlog.md","title":"DrBacklog","tasks":[{"id":1,"title":"Add OAuth","description":"Google and GitHub.\nSecond paragraph.","status":"TODO","created":"2026-12-08","priority":"HIGH","epicId":1},{"id":2,"title":"Fix timeout","description":"DB migration.","status":"DONE","created":"2026-12-08","resolution":"Raised the limit."}],"epics":[{"id":1,"title":"Login","description":"Sign-in work."}]}},"jsonrpc":"2.0","id":2}
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_backlog_files","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"Active backlog: backlog.md\nBacklog files found in the project:\n- backlog.md"}],"structuredContent":{"active":"C:\\repo\\backlog.md","candidates":["C:\\repo\\backlog.md"]}},"jsonrpc":"2.0","id":3}
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"update_task","arguments":{"id":999,"field":"title","value":"x"}}}
+< {"result":{"content":[{"type":"text","text":"No task #999 found."}],"isError":true},"jsonrpc":"2.0","id":4}
+> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"MCP error -32602: Tool no_such_tool not found"}],"isError":true},"jsonrpc":"2.0","id":5}
