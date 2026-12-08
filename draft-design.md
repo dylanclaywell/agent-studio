@@ -482,3 +482,11 @@ Built on the headless stream; items 1, 2, 3 (approval cards) and 6 were replaced
 * **Terminal-path gaps:** Backspace still counts as unsent input, so the outbox waits until Enter or Ctrl+C; the outbox is in memory only; the input shapes of `StopFailure`, `PostToolUseFailure` and `PermissionDenied` are from the docs, not captured; the terminal is always dark.
 * **Activity log of automatic approvals (dropped with the stream):** the headless stream reported each tool's permission decision (mode vs. classifier). Whether hooks carry it is unverified.
 * **Backlog view and a project manager agent:** read and edit the repo's drbacklog backlog in the app (by running the drbacklog server and calling its tools), and a per-repo terminal agent in the main checkout for docs and backlog work. The app must never remove that checkout or its branch.
+
+---
+
+## 11. Releases and updates
+
+* **Releases:** release-please (`.github/workflows/release.yml`) keeps a release PR open from the Conventional Commits on `main`. Merging it tags the release; a Windows job then builds the NSIS installer with `tauri-action` and attaches it, with the signed `latest.json`. The version lives only in `package.json` (`tauri.conf.json` points at it). Windows only; the installer installs per user.
+* **Signing:** updates are signed with the user's minisign key; CI has the private key as the `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) secrets, and the public key is in `tauri.conf.json`. A local `pnpm tauri build` needs the private key in the environment. A lost key means a new pair, and copies installed before it must be reinstalled by hand once.
+* **Updating:** at startup (not in dev builds) the app asks the updater for `releases/latest/download/latest.json` on GitHub. A newer version shows a banner; **Install and restart** downloads it with progress, runs the installer (passive mode) and relaunches. It never installs on its own, since restarting ends the agents running in the app (their conversations resume). A failed check (offline, no release yet) shows nothing.

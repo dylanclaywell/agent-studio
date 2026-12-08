@@ -10,6 +10,7 @@ import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
 import ReviewView from "./components/ReviewView.vue";
 import TerminalView from "./components/TerminalView.vue";
 import BacklogView from "./components/BacklogView.vue";
+import UpdateBanner from "./components/UpdateBanner.vue";
 import { Bot } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
@@ -228,6 +229,8 @@ onMounted(async () => {
         />
       </section>
     </main>
+
+    <UpdateBanner />
 
     <NewFeatureDialog
       v-if="showNewFeature"
