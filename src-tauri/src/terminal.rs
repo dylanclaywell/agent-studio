@@ -8,9 +8,10 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::json;
 
 use crate::error::{AppError, AppResult};
@@ -24,10 +25,18 @@ pub struct TerminalManager {
 
 /// An open terminal. `generation` tells a replacement from the one before it, so a
 /// late exit from the old process can't remove the new one.
+///
+/// Dropping one closes its pseudoterminal, which can block until the output is read, so
+/// it's never dropped while `open` is locked: the reader thread needs that lock to
+/// answer the terminal's queries.
 struct Terminal {
     generation: u64,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
+    /// Ends the process directly, for when closing the terminal doesn't.
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Set once the process has ended and `on_exit` has run.
+    ended: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl TerminalManager {
@@ -70,12 +79,14 @@ impl TerminalManager {
         // The process has its own handle to the terminal; holding this one would keep
         // the output open after the process ends.
         drop(pair.slave);
+        let killer = child.clone_killer();
         let reader = pair.master.try_clone_reader().map_err(pty_error)?;
         let writer = pair.master.take_writer().map_err(pty_error)?;
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        let ended: Arc<(Mutex<bool>, Condvar)> = Arc::default();
         open.insert(
             session_id.to_string(),
-            Terminal { generation, master: pair.master, writer },
+            Terminal { generation, master: pair.master, writer, killer, ended: ended.clone() },
         );
         drop(open);
 
@@ -96,17 +107,24 @@ impl TerminalManager {
         std::thread::spawn(move || {
             let code = child.wait().map(|s| s.exit_code()).ok();
             // Closing the terminal ends the output, so the reader finishes.
-            if let Ok(mut open) = terminals.lock()
-                && open.get(&id).is_some_and(|t| t.generation == generation)
-            {
-                open.remove(&id);
-            }
+            let closed = terminals.lock().ok().and_then(|mut open| {
+                open.get(&id)
+                    .is_some_and(|t| t.generation == generation)
+                    .then(|| open.remove(&id))
+                    .flatten()
+            });
+            drop(closed);
             let _ = reading.join();
             on_exit();
             emit(AppEvent {
                 name: "terminal-exited",
                 payload: json!({ "sessionId": id, "code": code }),
             });
+            let (done, signal) = &*ended;
+            if let Ok(mut done) = done.lock() {
+                *done = true;
+                signal.notify_all();
+            }
         });
         Ok(())
     }
@@ -132,16 +150,50 @@ impl TerminalManager {
     /// Closes the session's terminal, which ends its process (closing a ConPTY ends the
     /// processes attached to it). `terminal-exited` follows when it has ended.
     pub fn close(&self, session_id: &str) -> AppResult<()> {
-        lock(&self.open)?.remove(session_id);
+        let closed = lock(&self.open)?.remove(session_id);
+        drop(closed);
         Ok(())
+    }
+
+    /// Closes the session's terminal, if it has one, and waits for its process to end:
+    /// until then its worktree is in use. A process still running after `timeout` is
+    /// killed (closing a terminal just after it started can leave it running).
+    pub fn close_and_wait(&self, session_id: &str, timeout: Duration) -> AppResult<()> {
+        let Some(closed) = lock(&self.open)?.remove(session_id) else {
+            return Ok(());
+        };
+        let Terminal { master, writer, mut killer, ended, .. } = closed;
+        drop((master, writer));
+        if wait_until_ended(&ended, timeout)? {
+            return Ok(());
+        }
+        let _ = killer.kill();
+        if wait_until_ended(&ended, Duration::from_secs(5))? {
+            Ok(())
+        } else {
+            Err(AppError::Invalid("the agent didn't stop".into()))
+        }
     }
 
     /// Closes every terminal; used when the app exits.
     pub fn close_all(&self) {
-        if let Ok(mut open) = self.open.lock() {
-            open.clear();
-        }
+        let closed: Vec<Terminal> = match self.open.lock() {
+            Ok(mut open) => open.drain().map(|(_, t)| t).collect(),
+            Err(_) => return,
+        };
+        drop(closed);
     }
+}
+
+/// Waits up to `timeout` for a terminal's process to end; whether it did.
+fn wait_until_ended(ended: &(Mutex<bool>, Condvar), timeout: Duration) -> AppResult<bool> {
+    fn unavailable<E>(_: E) -> AppError {
+        AppError::Invalid("terminal state is unavailable".into())
+    }
+    let (done, signal) = ended;
+    let done = done.lock().map_err(unavailable)?;
+    let (done, _) = signal.wait_timeout_while(done, timeout, |done| !*done).map_err(unavailable)?;
+    Ok(*done)
 }
 
 /// Writes to open terminals; see [`TerminalManager::writer`].
@@ -335,6 +387,20 @@ mod tests {
         // of the typed characters.
         assert!(out.contains("typed-input"), "{out:?}");
         assert_eq!(code, 3);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closing_can_wait_for_the_process_to_end() {
+        let (m, _rx) = manager();
+        let (tx, done) = mpsc::channel();
+        m.open("s1", shell(&["/D", "/Q", "/K"]), 80, 24, move || {
+            let _ = tx.send(());
+        })
+        .unwrap();
+        m.close_and_wait("s1", Duration::from_secs(5)).unwrap();
+        done.try_recv().expect("on_exit ran before the wait returned");
+        m.close_and_wait("s1", Duration::from_secs(1)).unwrap();
     }
 
     #[cfg(windows)]

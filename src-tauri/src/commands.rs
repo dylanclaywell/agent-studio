@@ -1,7 +1,6 @@
 //! Tauri commands. Each is a thin wrapper over a plain function that tests can call
 //! without a running app.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,18 +9,17 @@ use std::time::Duration;
 use tauri::State;
 
 use crate::attention::AttentionItem;
-use crate::controller::{Decision, Update, status};
 use crate::hooks::{HookReceiver, HookTracker, TranscriptTail};
 use crate::outbox::{Courier, Outgoing};
 use crate::error::{AppError, AppResult};
-use crate::sessions::SessionManager;
+use crate::sessions::{self, Update, status};
 use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, ChangeSet, FileDiff};
 use crate::reviews::{self, Submitted, ThreadReplySent};
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
-use crate::store::{HistoryEvent, NewSession, Repository, Session, Store};
+use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
 use crate::{git, launch, modes};
 
@@ -265,23 +263,6 @@ pub fn create_local_settings(store: State<'_, StoreState>, session_id: String) -
     settings::create_local(Path::new(&worktree))
 }
 
-/// The newest saved chat history row. The frontend calls this once it is listening for
-/// events: rows up to it are earlier history, anything later arrives live.
-#[tauri::command]
-pub fn chat_history_cutoff(store: State<'_, StoreState>) -> AppResult<i64> {
-    lock(&store)?.history_cutoff()
-}
-
-/// A session's saved chat events up to `up_to` (from `chat_history_cutoff`), oldest first.
-#[tauri::command]
-pub fn chat_history(
-    store: State<'_, StoreState>,
-    session_id: String,
-    up_to: i64,
-) -> AppResult<Vec<HistoryEvent>> {
-    lock(&store)?.chat_history(&session_id, up_to)
-}
-
 /// Open attention items across all sessions, most urgent first.
 #[tauri::command]
 pub fn list_attention(store: State<'_, StoreState>) -> AppResult<Vec<AttentionItem>> {
@@ -301,94 +282,35 @@ pub fn default_working_mode(
     modes::resolve(None, repo_default.as_deref())
 }
 
-#[tauri::command]
+/// Runs off the main thread: it may wait for the session's agent to end.
+#[tauri::command(async)]
 pub fn remove_session(
     app: tauri::AppHandle,
     store: State<'_, StoreState>,
-    sessions: State<'_, SessionManager>,
+    terminals: State<'_, TerminalManager>,
     session_id: String,
     force: bool,
     delete_branch: bool,
 ) -> AppResult<()> {
-    // The process has to end before its worktree can be deleted.
-    sessions.stop(&session_id)?;
+    // The agent has to end before its worktree can be deleted.
+    terminals.close_and_wait(&session_id, Duration::from_secs(10))?;
     remove_session_impl(&*lock(&store)?, &session_id, force, delete_branch)?;
     // The session's attention items went with it.
     crate::refresh_window_title(&app);
     Ok(())
 }
 
-/// Sends a chat message, starting the agent if it isn't running. `plan` starts a new
-/// process in plan mode. Runs off the main thread: starting can take a few seconds.
-#[tauri::command(async)]
-pub fn send_message(
-    sessions: State<'_, SessionManager>,
-    terminals: State<'_, TerminalManager>,
-    session_id: String,
-    text: String,
-    plan: Option<bool>,
-) -> AppResult<()> {
-    no_terminal(&terminals, &session_id)?;
-    sessions.send_message(&session_id, &text, plan.unwrap_or(false))
-}
-
-#[tauri::command]
-pub fn interrupt_session(sessions: State<'_, SessionManager>, session_id: String) -> AppResult<()> {
-    sessions.interrupt(&session_id)
-}
-
-/// Stops the agent's process. Waits up to a few seconds for it to exit.
-#[tauri::command(async)]
-pub fn stop_session(sessions: State<'_, SessionManager>, session_id: String) -> AppResult<()> {
-    sessions.stop(&session_id)
-}
-
-/// Answers the request behind an attention item. `decision` is `allowOnce`,
-/// `allowForSession`, `deny` (with an optional message), or `answer` for a question,
-/// with `answers` mapping each question's text to the chosen label(s).
-#[tauri::command]
-pub fn respond_permission(
-    sessions: State<'_, SessionManager>,
-    item_id: String,
-    decision: String,
-    message: Option<String>,
-    answers: Option<BTreeMap<String, String>>,
-) -> AppResult<()> {
-    let decision = parse_decision(&decision, message, answers)?;
-    sessions.respond_permission(&item_id, decision)
-}
-
-#[tauri::command]
-pub fn set_permission_mode(
-    sessions: State<'_, SessionManager>,
-    session_id: String,
-    mode: String,
-) -> AppResult<()> {
-    sessions.set_working_mode(&session_id, &mode)
-}
-
-/// One writer per session: while the session runs in a terminal, the app doesn't send
-/// it messages through the headless process.
-fn no_terminal(terminals: &TerminalManager, session_id: &str) -> AppResult<()> {
-    if terminals.is_open(session_id) {
-        return Err(AppError::Invalid(
-            "this session is open in a terminal; continue there".into(),
-        ));
-    }
-    Ok(())
-}
-
 /// Runs the session's agent interactively in a terminal of `cols` x `rows`, resuming
-/// its conversation if it has one. Stops the session's headless process first, so only
-/// one process talks to the conversation.
-#[tauri::command(async)]
+/// its conversation if it has one. One terminal per session, so only one process talks
+/// to the conversation.
 #[allow(clippy::too_many_arguments)] // Tauri passes each piece of app state separately.
+#[tauri::command(async)]
 pub fn open_terminal(
     store: State<'_, StoreState>,
-    sessions: State<'_, SessionManager>,
     terminals: State<'_, TerminalManager>,
     hooks: State<'_, HookReceiver>,
     courier: State<'_, Courier>,
+    emitter: State<'_, sessions::Emitter>,
     session_id: String,
     cols: u16,
     rows: u16,
@@ -396,7 +318,6 @@ pub fn open_terminal(
     if terminals.is_open(&session_id) {
         return Ok(());
     }
-    sessions.stop(&session_id)?;
     let session = lock(&store)?.get_session(&session_id)?;
     let claude_dir = launch::claude_dir_from_env();
     let has_conversation = move |id: &str| {
@@ -418,12 +339,15 @@ pub fn open_terminal(
         &settings,
     )?;
 
-    // The agent's hooks drive the session's status and attention items, as the headless
-    // stream does.
+    // The agent's hooks drive the session's status and attention items.
     let (worktree, base) = (session.worktree_path.clone(), session.base_branch.clone());
     let has_changes = Arc::new(move || git::has_changes(Path::new(&worktree), &base).unwrap_or(false));
     let tracker = Arc::new(Mutex::new(HookTracker::default()));
-    let apply = Arc::new(Mutex::new(sessions.terminal_updates(&session_id)));
+    let apply = Arc::new(Mutex::new(sessions::recorder(
+        store.inner().clone(),
+        emitter.inner().clone(),
+        &session_id,
+    )));
     let send = {
         let apply = apply.clone();
         move |updates: Vec<Update>| {
@@ -468,8 +392,7 @@ pub fn open_terminal(
     let opened = terminals.open(&session_id, cmd, cols, rows, move || {
         alive_last.store(false, Ordering::Relaxed);
         receiver.unregister(&id);
-        // A conversation started in the terminal is resumed by the next launch, terminal
-        // or headless.
+        // A conversation started in the terminal is resumed by the next launch.
         if has_conversation(&claude_id)
             && let Ok(s) = store.lock()
         {
@@ -557,27 +480,6 @@ pub fn close_terminal(terminals: State<'_, TerminalManager>, session_id: String)
     terminals.close(&session_id)
 }
 
-fn parse_decision(
-    decision: &str,
-    message: Option<String>,
-    answers: Option<BTreeMap<String, String>>,
-) -> AppResult<Decision> {
-    match decision {
-        "answer" => match answers {
-            Some(a) if !a.is_empty() => Ok(Decision::Answer(a)),
-            _ => Err(AppError::Invalid("an answer needs at least one answered question".into())),
-        },
-        "allowOnce" => Ok(Decision::AllowOnce),
-        "allowForSession" => Ok(Decision::AllowForSession),
-        "deny" => Ok(Decision::Deny(
-            message
-                .filter(|m| !m.trim().is_empty())
-                .unwrap_or_else(|| "The user denied this action.".into()),
-        )),
-        other => Err(AppError::Invalid(format!("unknown decision \"{other}\""))),
-    }
-}
-
 fn lock<'a>(store: &'a State<'_, StoreState>) -> AppResult<std::sync::MutexGuard<'a, Store>> {
     store
         .lock()
@@ -601,41 +503,13 @@ mod tests {
             "add_comment",
             "submit_review",
             "reply_to_comment",
-            "send_message",
-            "stop_session",
             "open_terminal",
+            "remove_session",
         ] {
             let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
             let attribute = source[..at].lines().last().unwrap();
             assert_eq!(attribute, "#[tauri::command(async)]", "{name}");
         }
-    }
-
-    #[test]
-    fn decisions_parse_and_deny_has_a_default_message() {
-        assert_eq!(
-            parse_decision("allowOnce", None, None).unwrap(),
-            Decision::AllowOnce
-        );
-        assert_eq!(
-            parse_decision("allowForSession", None, None).unwrap(),
-            Decision::AllowForSession
-        );
-        assert_eq!(
-            parse_decision("deny", Some("no".into()), None).unwrap(),
-            Decision::Deny("no".into())
-        );
-        assert!(
-            matches!(parse_decision("deny", Some(" ".into()), None).unwrap(), Decision::Deny(m) if !m.trim().is_empty())
-        );
-        assert!(parse_decision("maybe", None, None).is_err());
-        let answers: BTreeMap<_, _> = [("Which color?".to_string(), "Blue".to_string())].into();
-        assert_eq!(
-            parse_decision("answer", None, Some(answers.clone())).unwrap(),
-            Decision::Answer(answers)
-        );
-        assert!(parse_decision("answer", None, None).is_err());
-        assert!(parse_decision("answer", None, Some(BTreeMap::new())).is_err());
     }
 
     #[test]
@@ -712,8 +586,6 @@ mod tests {
 #[tauri::command(async)]
 pub fn submit_review(
     store: State<'_, StoreState>,
-    sessions: State<'_, SessionManager>,
-    terminals: State<'_, TerminalManager>,
     courier: State<'_, Courier>,
     session_id: String,
     summary: Option<String>,
@@ -732,17 +604,11 @@ pub fn submit_review(
         reviews::mark_sent(&store, &prepared)?;
         prepared
     };
-    if terminals.is_open(&session_id) {
-        // Typed into the terminal when it can't mix with the user's own input.
-        let review = reviews::record(&*lock(&store)?, &session_id, &prepared)?;
-        let message = Outgoing { id: review.id.clone(), kind: "review", text: prepared.text.clone() };
-        courier.push(&session_id, message);
-        return Ok(Submitted { review, text: prepared.text });
-    }
-    // The store lock is released first: sending records the message in the history.
-    sessions.send_message(&session_id, &prepared.text, false)?;
-    let store = lock(&store)?;
-    let review = reviews::record(&store, &session_id, &prepared)?;
+    // Typed into the session's terminal when it can't mix with the user's own input
+    // (and once the agent is started, if it isn't running).
+    let review = reviews::record(&*lock(&store)?, &session_id, &prepared)?;
+    let message = Outgoing { id: review.id.clone(), kind: "review", text: prepared.text.clone() };
+    courier.push(&session_id, message);
     Ok(Submitted { review, text: prepared.text })
 }
 
@@ -757,8 +623,6 @@ pub fn resolve_comment(store: State<'_, StoreState>, id: String) -> AppResult<Re
 #[tauri::command(async)]
 pub fn reply_to_comment(
     store: State<'_, StoreState>,
-    sessions: State<'_, SessionManager>,
-    terminals: State<'_, TerminalManager>,
     courier: State<'_, Courier>,
     session_id: String,
     comment_id: String,
@@ -778,14 +642,8 @@ pub fn reply_to_comment(
         reviews::mark_thread_reply_sent(&store, &reply)?;
         reply
     };
-    if terminals.is_open(&session_id) {
-        let comment = reviews::record_thread_reply(&*lock(&store)?, &reply)?;
-        let id = uuid::Uuid::new_v4().to_string();
-        courier.push(&session_id, Outgoing { id, kind: "reply", text: reply.text.clone() });
-        return Ok(ThreadReplySent { comment, text: reply.text });
-    }
-    sessions.send_message(&session_id, &reply.text, false)?;
-    let store = lock(&store)?;
-    let comment = reviews::record_thread_reply(&store, &reply)?;
+    let comment = reviews::record_thread_reply(&*lock(&store)?, &reply)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    courier.push(&session_id, Outgoing { id, kind: "reply", text: reply.text.clone() });
     Ok(ThreadReplySent { comment, text: reply.text })
 }

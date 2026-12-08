@@ -1,13 +1,12 @@
-//! Attention items: things waiting on the user, one row each, tied to a session. The
-//! session manager feeds every controller update through `apply`, which creates and
+//! Attention items: things waiting on the user, one row each, tied to a session. Every
+//! session update goes through `apply` (see `sessions::recorder`), which creates and
 //! resolves items; the dashboard is ordered by the open ones. See the design doc, §5.1.
 
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::controller::{Update, status};
 use crate::error::AppResult;
-use crate::protocol::PermissionRequest;
+use crate::sessions::{PermissionRequest, Update, status};
 use crate::store::Store;
 
 pub mod kind {
@@ -139,7 +138,7 @@ fn one_line(s: &str) -> String {
     if more { format!("{short}…") } else { short }
 }
 
-/// Updates the session's attention items for a controller update, and returns the items
+/// Updates the session's attention items for an update, and returns the items
 /// that changed (created or resolved), for the `attention-changed` event.
 pub fn apply(store: &Store, session_id: &str, update: &Update) -> AppResult<Vec<AttentionItem>> {
     let mut changed = Vec::new();
@@ -168,9 +167,6 @@ pub fn apply(store: &Store, session_id: &str, update: &Update) -> AppResult<Vec<
                 .extend(store.resolve_attention_of_kinds(session_id, &[kind::REVIEW_READY])?),
             _ => {}
         },
-        Update::Exited { error: Some(e) } => {
-            changed.extend(error(store, session_id, &format!("The agent stopped: {e}"))?);
-        }
         Update::TurnFailed(message) => changed.extend(error(store, session_id, message)?),
         _ => {}
     }
@@ -184,7 +180,7 @@ pub fn error(store: &Store, session_id: &str, summary: &str) -> AppResult<Vec<At
     Ok(changed)
 }
 
-/// Run at startup. No CLI process survived, so open permissions and questions can't be
+/// Run at startup. No agent survived, so open permissions and questions can't be
 /// answered any more, and sessions that were live get an error item.
 pub fn recover(store: &Store) -> AppResult<()> {
     store.resolve_all_attention_of_kinds(&[kind::PERMISSION, kind::QUESTION])?;
@@ -192,7 +188,7 @@ pub fn recover(store: &Store) -> AppResult<()> {
         error(
             store,
             &id,
-            "Interrupted when the app closed. Send a message to resume.",
+            "Interrupted when the app closed. Start the agent to resume.",
         )?;
     }
     Ok(())
@@ -306,17 +302,16 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_is_an_error_until_the_agent_runs_again() {
+    fn a_failed_turn_is_an_error_until_the_agent_runs_again() {
         let (store, id) = store_with_session("RUNNING");
-        let exited = |e: &str| Update::Exited { error: Some(e.into()) };
-        apply(&store, &id, &exited("exit code 1")).unwrap();
-        let changed = apply(&store, &id, &exited("exit code 2")).unwrap();
+        let failed = |e: &str| Update::TurnFailed(e.into());
+        apply(&store, &id, &failed("The agent's turn failed: overloaded")).unwrap();
+        let changed = apply(&store, &id, &failed("The agent's turn failed: rate_limit")).unwrap();
         assert_eq!(changed.len(), 2, "the old error is replaced");
         let open = store.open_attention().unwrap();
         assert_eq!(open.len(), 1);
-        assert_eq!(open[0].summary, "The agent stopped: exit code 2");
+        assert_eq!(open[0].summary, "The agent's turn failed: rate_limit");
 
-        assert!(apply(&store, &id, &Update::Exited { error: None }).unwrap().is_empty());
         apply(&store, &id, &Update::Status(status::RUNNING)).unwrap();
         assert!(open_kinds(&store).is_empty());
     }

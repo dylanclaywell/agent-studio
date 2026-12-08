@@ -364,7 +364,7 @@ pub fn turn_ended(store: &Store, session_id: &str, text: Option<&str>) -> AppRes
 }
 
 /// What `reply_to_comment` returns: the comment with its thread, and the message as
-/// sent (for the chat).
+/// sent.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadReplySent {
@@ -372,7 +372,7 @@ pub struct ThreadReplySent {
     pub text: String,
 }
 
-/// What `submit_review` returns: the review, and the message as sent (for the chat).
+/// What `submit_review` returns: the review, and the message as sent.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Submitted {

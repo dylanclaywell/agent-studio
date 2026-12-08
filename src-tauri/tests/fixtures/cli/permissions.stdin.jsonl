@@ -1,6 +1,0 @@
-{"type":"control_request","request_id":"init-1","request":{"subtype":"initialize"}}
-{"type":"user","message":{"role":"user","content":"Use the Write tool to create a.txt containing the text: a. Do nothing else."},"parent_tool_use_id":null,"session_id":"f77a0f34-c897-4ce2-8609-8332be28ccc3"}
-{"type":"control_response","response":{"subtype":"success","request_id":"5620dab9-2caf-49f7-bac9-e3434909b3f3","response":{"behavior":"allow","updatedInput":{"file_path":"<REPO>\\a.txt","content":"a"},"updatedPermissions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}}}
-{"type":"user","message":{"role":"user","content":"Use the Write tool to create b.txt containing the text: b. Do nothing else."},"parent_tool_use_id":null,"session_id":"f77a0f34-c897-4ce2-8609-8332be28ccc3"}
-{"type":"user","message":{"role":"user","content":"Run `git add a.txt` with the Bash tool. If it is denied, say so and stop."},"parent_tool_use_id":null,"session_id":"f77a0f34-c897-4ce2-8609-8332be28ccc3"}
-{"type":"control_response","response":{"subtype":"success","request_id":"b6b3e6b1-fd8f-4dbb-95ac-347177cd6aa0","response":{"behavior":"deny","message":"Not now. Tell me you were denied and stop."}}}

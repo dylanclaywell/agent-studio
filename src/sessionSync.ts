@@ -15,9 +15,6 @@ export function syncSession(sessions: Session[], e: SessionEvent) {
     case "session-mode":
       s.currentMode = e.mode;
       break;
-    case "session-turn":
-      s.costUsd += e.costUsd;
-      break;
     default:
       break;
   }

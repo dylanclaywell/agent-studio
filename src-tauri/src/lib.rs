@@ -1,17 +1,13 @@
 mod attention;
 mod commands;
 mod comments;
-mod controller;
 mod error;
 mod git;
-mod history;
 mod launch;
 mod modes;
 mod hooks;
 mod notify;
 mod outbox;
-mod process;
-mod protocol;
 mod review;
 mod reviews;
 mod sessions;
@@ -26,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_notification::NotificationExt;
 
-use sessions::{AppEvent, SessionManager};
+use sessions::AppEvent;
 
 const APP_TITLE: &str = "Agent Studio";
 
@@ -95,13 +91,9 @@ pub fn run() {
                     eprintln!("could not emit {}: {err}", e.name);
                 }
             });
-            app.manage(SessionManager::new(
-                store.clone(),
-                sessions::cli_launcher(),
-                emit.clone(),
-            ));
             let terminals = terminal::TerminalManager::new(emit.clone());
-            app.manage(outbox::Courier::new(store.clone(), terminals.writer(), emit));
+            app.manage(outbox::Courier::new(store.clone(), terminals.writer(), emit.clone()));
+            app.manage(emit);
             app.manage(terminals);
             app.manage(hooks::HookReceiver::start(hooks::settings_dir(&app_data))?);
             app.manage(store);
@@ -116,8 +108,6 @@ pub fn run() {
             commands::create_session,
             commands::list_sessions,
             commands::list_attention,
-            commands::chat_history_cutoff,
-            commands::chat_history,
             commands::list_specs,
             commands::read_spec,
             commands::list_changes,
@@ -134,11 +124,6 @@ pub fn run() {
             commands::create_local_settings,
             commands::default_working_mode,
             commands::remove_session,
-            commands::send_message,
-            commands::interrupt_session,
-            commands::stop_session,
-            commands::respond_permission,
-            commands::set_permission_mode,
             commands::open_terminal,
             commands::write_terminal,
             commands::resize_terminal,
@@ -150,9 +135,8 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app, event| {
-        // Never leave CLI processes running after the app closes.
+        // Never leave agents running after the app closes.
         if let RunEvent::Exit = event {
-            app.state::<SessionManager>().stop_all();
             app.state::<terminal::TerminalManager>().close_all();
         }
     });

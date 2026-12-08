@@ -86,7 +86,7 @@ export const api = {
   /** Open attention items across all sessions, most urgent first. */
   listAttention: () => invoke<AttentionItem[]>("list_attention"),
 
-  /** Runs the session's agent interactively in a terminal (stopping its headless process). */
+  /** Runs the session's agent interactively in a terminal. */
   openTerminal: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("open_terminal", { sessionId, cols, rows }),
 

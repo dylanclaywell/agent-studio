@@ -24,20 +24,14 @@ function session(id: string): Session {
 }
 
 describe("syncSession", () => {
-  it("updates status, mode and cost of the matching session", () => {
+  it("updates status and mode of the matching session", () => {
     const list = [session("a"), session("b")];
     syncSession(list, { name: "session-status", sessionId: "a", status: "RUNNING" });
     syncSession(list, { name: "session-mode", sessionId: "a", mode: "acceptEdits" });
-    syncSession(list, {
-      name: "session-turn",
-      sessionId: "a",
-      costUsd: 0.25,
-    });
 
     expect(list[0]).toMatchObject({
       status: "RUNNING",
       currentMode: "acceptEdits",
-      costUsd: 0.75,
     });
     expect(list[1]).toEqual(session("b"));
   });

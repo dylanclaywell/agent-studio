@@ -3,7 +3,6 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use crate::error::{AppError, AppResult};
 use crate::{modes, reviews};
@@ -123,7 +122,7 @@ pub fn interactive_command(
     cmd.cwd(cwd);
     // On Windows the builder starts from the registry's environment, whose PATH lacks
     // what the app's own PATH has (a node set up per shell, for example), and hooks that
-    // need those programs fail. The agent gets the app's environment, as headless.
+    // need those programs fail. The agent gets the app's environment.
     cmd.env_clear();
     for (key, value) in std::env::vars_os() {
         cmd.env(key, value);
@@ -156,66 +155,6 @@ pub fn conversation_exists(claude_dir: &Path, claude_session_id: &str) -> bool {
         .any(|entry| entry.path().join(&name).is_file())
 }
 
-/// The CLI arguments for a session.
-pub fn args(spec: &LaunchSpec) -> AppResult<Vec<String>> {
-    let mode = cli_mode(spec.permission_mode)?;
-    let session_flag = session_flag(spec);
-    Ok([
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        // Not in `claude --help`, but required for permission requests to reach the app.
-        "--permission-prompt-tool",
-        "stdio",
-        "--permission-mode",
-        &mode,
-        session_flag,
-        spec.claude_session_id,
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect())
-}
-
-/// The command to start a session in `cwd`, with stdin, stdout and stderr piped and
-/// (on Windows) no console window.
-pub fn command(program: &Program, spec: &LaunchSpec, cwd: &Path) -> AppResult<Command> {
-    let mut args = args(spec)?;
-    let mut cmd = match program {
-        Program::Exe(path) => {
-            // Text with spaces is quoted safely for an executable, so the review
-            // conventions go in the system prompt.
-            args.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
-            Command::new(path)
-        }
-        Program::CmdShim(path) => {
-            // Safe without extra quoting only because every argument is a flag, a mode
-            // name or a UUID: none contain spaces or characters cmd treats specially.
-            // So the system prompt text is left out; each review message carries its
-            // own instructions.
-            let mut c = Command::new("cmd");
-            c.arg("/D").arg("/C").arg(path);
-            c
-        }
-    };
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    Ok(cmd)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,34 +177,24 @@ mod tests {
     }
 
     #[test]
-    fn new_session_args() {
-        let a = args(&spec("auto", false)).unwrap();
-        assert_eq!(a[0], "-p");
-        assert_eq!(flag_value(&a, "--input-format").unwrap(), "stream-json");
-        assert_eq!(flag_value(&a, "--output-format").unwrap(), "stream-json");
-        assert!(a.contains(&"--verbose".to_string()));
-        assert!(a.contains(&"--include-partial-messages".to_string()));
-        assert_eq!(flag_value(&a, "--permission-prompt-tool").unwrap(), "stdio");
+    fn a_new_session_gets_its_id_and_a_resumed_one_resumes() {
+        let a = interactive_args(&spec("auto", false)).unwrap();
         assert_eq!(flag_value(&a, "--permission-mode").unwrap(), "auto");
         assert_eq!(flag_value(&a, "--session-id").unwrap(), ID);
         assert!(!a.contains(&"--resume".to_string()));
-    }
-
-    #[test]
-    fn resume_uses_resume_instead_of_session_id() {
-        let a = args(&spec("acceptEdits", true)).unwrap();
+        let a = interactive_args(&spec("acceptEdits", true)).unwrap();
         assert_eq!(flag_value(&a, "--resume").unwrap(), ID);
         assert!(!a.contains(&"--session-id".to_string()));
     }
 
     #[test]
     fn modes_map_to_cli_flag_values() {
-        let mode = |m| flag_value(&args(&spec(m, false)).unwrap(), "--permission-mode").unwrap();
+        let mode = |m| flag_value(&interactive_args(&spec(m, false)).unwrap(), "--permission-mode").unwrap();
         assert_eq!(mode("default"), "manual");
         assert_eq!(mode("plan"), "plan");
         assert_eq!(mode("bypassPermissions"), "bypassPermissions");
-        assert!(args(&spec("manual", false)).is_err());
-        assert!(args(&spec("yolo", false)).is_err());
+        assert!(interactive_args(&spec("manual", false)).is_err());
+        assert!(interactive_args(&spec("yolo", false)).is_err());
     }
 
     fn touch(path: &Path) {
@@ -318,14 +247,11 @@ mod tests {
         let program = find_claude(None, Some(&path)).unwrap();
         assert_eq!(program, Program::CmdShim(shim.clone()));
 
-        let cmd = command(&program, &spec("auto", false), bin.path()).unwrap();
-        assert_eq!(cmd.get_program(), "cmd");
-        let a: Vec<&OsStr> = cmd.get_args().collect();
-        assert_eq!(
-            a[..3],
-            [OsStr::new("/D"), OsStr::new("/C"), shim.as_os_str()]
-        );
-        assert_eq!(a[3], "-p");
+        let settings = bin.path().join("hooks.json");
+        let cmd = interactive_command(&program, &spec("auto", false), bin.path(), &settings).unwrap();
+        let a: Vec<&OsStr> = cmd.get_argv().iter().map(|s| s.as_os_str()).collect();
+        assert_eq!(a[..4], [OsStr::new("cmd"), OsStr::new("/D"), OsStr::new("/C"), shim.as_os_str()]);
+        assert_eq!(a[4], "--permission-mode");
         // Text with spaces isn't safe through cmd, so the system prompt is left out.
         assert!(!a.contains(&OsStr::new("--append-system-prompt")));
 
@@ -346,23 +272,6 @@ mod tests {
                 .contains("could not find the Claude Code CLI")
         );
         assert!(find_claude(None, None).is_err());
-    }
-
-    #[test]
-    fn exe_command_runs_in_the_worktree() {
-        let dir = tempfile::tempdir().unwrap();
-        let program = Program::Exe(dir.path().join(exe_name()));
-        let cmd = command(&program, &spec("default", true), dir.path()).unwrap();
-        assert_eq!(cmd.get_program(), dir.path().join(exe_name()).as_os_str());
-        assert_eq!(cmd.get_current_dir(), Some(dir.path()));
-        let a: Vec<String> = cmd
-            .get_args()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-        // The review conventions go in the system prompt, on new sessions and resumes.
-        let mut expected = args(&spec("default", true)).unwrap();
-        expected.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
-        assert_eq!(a, expected);
     }
 
     #[test]

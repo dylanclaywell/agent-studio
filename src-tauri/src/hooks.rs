@@ -1,7 +1,7 @@
 //! Hooks from sessions running in a terminal. Each launch gets a `--settings` file whose
 //! `http` hooks post the CLI's hook input to a small server in the app; a
-//! [`HookTracker`] per session turns those inputs into the same [`Update`]s the headless
-//! controller produces, so status, attention items and notifications work unchanged.
+//! [`HookTracker`] per session turns those inputs into [`Update`]s, which drive status,
+//! attention items and notifications.
 //! The user answers permissions, questions and plans in the terminal: every hook
 //! response is empty ("no decision"), and a failed delivery doesn't block the agent.
 //!
@@ -23,9 +23,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::controller::{Update, status};
 use crate::error::{AppError, AppResult};
-use crate::protocol::{PermissionRequest, TurnResult};
+use crate::sessions::{PermissionRequest, Update, status};
 
 /// The events the app listens to with `http` hooks. `SessionStart` doesn't allow them,
 /// so it gets a command hook that posts with `curl` (hooks run in Git Bash, which has it).
@@ -162,19 +161,9 @@ pub fn unwrap_pasted(prompt: &str) -> String {
     out
 }
 
-fn turn_ended(result: Option<&str>, subtype: &str) -> Update {
+fn turn_ended(reply: Option<&str>) -> Update {
     Update::TurnEnded {
-        result: TurnResult {
-            subtype: subtype.into(),
-            is_error: subtype != "success" && subtype != "interrupted",
-            result: result.map(str::to_string),
-            errors: vec![],
-            total_cost_usd: None,
-            permission_denials: vec![],
-            session_id: None,
-        },
-        // The terminal shows the cost; hooks don't report it.
-        cost_usd: 0.0,
+        reply: reply.map(str::to_string),
     }
 }
 
@@ -265,13 +254,13 @@ impl HookTracker {
             "Stop" => {
                 self.in_turn = false;
                 self.resolve_all(&mut updates);
-                updates.push(turn_ended(field("last_assistant_message"), "success"));
+                updates.push(turn_ended(field("last_assistant_message")));
                 updates.push(Update::Status(at_rest(has_changes)));
             }
             "StopFailure" => {
                 self.in_turn = false;
                 self.resolve_all(&mut updates);
-                updates.push(turn_ended(None, "error_during_execution"));
+                updates.push(turn_ended(None));
                 let error = field("error").unwrap_or("the API request failed");
                 updates.push(Update::Status(status::ERROR));
                 updates.push(Update::TurnFailed(format!("The agent's turn failed: {error}")));
@@ -341,7 +330,7 @@ impl HookTracker {
     fn end_turn(&mut self, updates: &mut Vec<Update>) {
         self.resolve_all(updates);
         if std::mem::take(&mut self.in_turn) {
-            updates.push(turn_ended(None, "interrupted"));
+            updates.push(turn_ended(None));
         }
     }
 
@@ -431,12 +420,10 @@ mod tests {
             Update::PermissionResolved { request_id } => format!("resolved {request_id}"),
             Update::TurnFailed(m) => format!("failed {m}"),
             Update::TurnStarted { text } => format!("started {}", text.len()),
-            Update::TurnEnded { result, .. } => format!(
-                "ended {} {}",
-                result.subtype,
-                result.result.as_deref().map_or(0, str::len)
-            ),
-            _ => "other".into(),
+            Update::TurnEnded { reply } => match reply {
+                Some(r) => format!("ended {}", r.len()),
+                None => "ended -".into(),
+            },
         }
     }
 
@@ -459,7 +446,7 @@ mod tests {
                 "status AWAITING_USER",
                 "resolved hook-1",
                 "status RUNNING",
-                "ended success 156",
+                "ended 156",
                 "status NEEDS_REVIEW",
                 // A question, answered.
                 "pending hook-2 AskUserQuestion",
@@ -471,7 +458,7 @@ mod tests {
                 "pending hook-3 ExitPlanMode",
                 "status AWAITING_USER",
                 "resolved hook-3",
-                "ended interrupted 0",
+                "ended -",
             ]
         );
         let pending = inputs()
@@ -495,10 +482,10 @@ mod tests {
     fn a_turn_without_changes_ends_idle_and_the_process_exit_clears_requests() {
         let mut t = HookTracker::default();
         run(&mut t, &hook("UserPromptSubmit", json!({})), false);
-        assert_eq!(run(&mut t, &hook("Stop", json!({})), false), ["ended success 0", "status IDLE"]);
+        assert_eq!(run(&mut t, &hook("Stop", json!({})), false), ["ended -", "status IDLE"]);
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
         let exit: Vec<String> = t.on_exit(&|| true).iter().map(describe).collect();
-        assert_eq!(exit, ["resolved hook-1", "ended interrupted 0", "status NEEDS_REVIEW"]);
+        assert_eq!(exit, ["resolved hook-1", "ended -", "status NEEDS_REVIEW"]);
     }
 
     #[test]
@@ -534,7 +521,7 @@ mod tests {
             out,
             [
                 "mode default",
-                "ended error_during_execution 0",
+                "ended -",
                 "status ERROR",
                 "failed The agent's turn failed: rate_limit"
             ]
@@ -574,7 +561,7 @@ mod tests {
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
         assert_eq!(
             on_line(&mut t, &interrupt_line(), true),
-            ["resolved hook-1", "ended interrupted 0", "status NEEDS_REVIEW"]
+            ["resolved hook-1", "ended -", "status NEEDS_REVIEW"]
         );
         assert!(on_line(&mut t, &interrupt_line(), true).is_empty(), "already over");
     }
@@ -593,7 +580,7 @@ mod tests {
             .skip_while(|v| v.get("toolDenialKind").is_none())
             .nth(1)
             .unwrap();
-        assert_eq!(on_line(&mut t, &after_rejection, false), ["ended interrupted 0", "status IDLE"]);
+        assert_eq!(on_line(&mut t, &after_rejection, false), ["ended -", "status IDLE"]);
     }
 
     #[test]

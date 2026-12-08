@@ -1,2 +1,0 @@
-{"type":"control_request","request_id":"init-1","request":{"subtype":"initialize"}}
-{"type":"user","message":{"role":"user","content":"What single word did you reply with last time? Reply with just that word."},"parent_tool_use_id":null,"session_id":"aa31d94d-aef4-47e1-b774-c96b98e4bea9"}

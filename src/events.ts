@@ -33,7 +33,7 @@ export type SessionEvent =
   | { name: "session-status"; sessionId: string; status: string }
   | { name: "session-mode"; sessionId: string; mode: string }
   /** A turn ended; replies to review comments are saved before it's sent. */
-  | { name: "session-turn"; sessionId: string; costUsd: number }
+  | { name: "session-turn"; sessionId: string }
   | { name: "attention-changed"; sessionId: string; item: AttentionItem };
 
 export const SESSION_EVENT_NAMES = [

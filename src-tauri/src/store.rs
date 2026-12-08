@@ -8,7 +8,6 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::attention::{self, AttentionItem, NewItem};
 use crate::comments::{Anchor, NewComment, ReviewComment, Side, ThreadMessage};
@@ -114,6 +113,8 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE review_comments ADD COLUMN sent_ref TEXT;
     ALTER TABLE review_comments ADD COLUMN in_turn INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE review_comments ADD COLUMN missed_reply INTEGER NOT NULL DEFAULT 0;",
+    // 10: the headless chat is gone (its history with it); Claude keeps its own transcripts
+    "DROP TABLE chat_history;",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -160,14 +161,6 @@ pub struct Session {
     pub cost_usd: f64,
     /// The CLI has a conversation for `claude_session_id`, so the next launch resumes it.
     pub conversation_started: bool,
-}
-
-/// One saved chat history event: what was sent to the frontend as `name` with `payload`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HistoryEvent {
-    pub id: i64,
-    pub name: String,
-    pub payload: Value,
 }
 
 /// The fields a caller supplies when recording a new session.
@@ -328,14 +321,6 @@ impl Store {
         )
     }
 
-    pub fn add_session_cost(&self, id: &str, cost_usd: f64) -> AppResult<()> {
-        self.update_session(id, "cost_usd = cost_usd + ?2", params![id, cost_usd])
-    }
-
-    pub fn set_working_mode(&self, id: &str, mode: &str) -> AppResult<()> {
-        self.update_session(id, "working_mode = ?2", params![id, mode])
-    }
-
     pub fn mark_conversation_started(&self, id: &str) -> AppResult<()> {
         self.update_session(id, "conversation_started = 1", params![id])
     }
@@ -406,39 +391,6 @@ impl Store {
             )
             .optional()?
             .ok_or_else(|| AppError::Invalid(format!("no attention item with id {id}")))
-    }
-
-    /// Saves one chat history event (see history.rs). Returns its row id.
-    pub fn append_history(&self, session_id: &str, name: &str, payload: &Value) -> AppResult<i64> {
-        self.conn.execute(
-            "INSERT INTO chat_history (session_id, name, payload) VALUES (?1, ?2, ?3)",
-            params![session_id, name, payload.to_string()],
-        )?;
-        Ok(self.conn.last_insert_rowid())
-    }
-
-    /// The newest history row id, 0 if there are none. Rows up to it are "earlier".
-    pub fn history_cutoff(&self) -> AppResult<i64> {
-        Ok(self
-            .conn
-            .query_row("SELECT COALESCE(MAX(id), 0) FROM chat_history", [], |r| r.get(0))?)
-    }
-
-    /// A session's history events up to row `up_to`, oldest first.
-    pub fn chat_history(&self, session_id: &str, up_to: i64) -> AppResult<Vec<HistoryEvent>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, payload FROM chat_history
-             WHERE session_id = ?1 AND id <= ?2 ORDER BY id",
-        )?;
-        let rows = stmt.query_map(params![session_id, up_to], |r| {
-            let payload: String = r.get(2)?;
-            Ok(HistoryEvent {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn insert_comment(
@@ -979,30 +931,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_history_is_per_session_ordered_and_deleted_with_the_session() {
-        let store = Store::open_in_memory().unwrap();
-        let repo = store.insert_repository("C:\\a", "a", "main").unwrap();
-        let s1 = store.insert_session(&new_session(&repo.id, "C:\\a\\wt1", &[])).unwrap();
-        let s2 = store.insert_session(&new_session(&repo.id, "C:\\a\\wt2", &[])).unwrap();
-        assert_eq!(store.history_cutoff().unwrap(), 0);
-
-        store.append_history(&s1.id, "user-message", &serde_json::json!({ "text": "one" })).unwrap();
-        store.append_history(&s2.id, "user-message", &serde_json::json!({ "text": "other" })).unwrap();
-        let last = store.append_history(&s1.id, "session-turn", &serde_json::json!({})).unwrap();
-        assert_eq!(store.history_cutoff().unwrap(), last);
-
-        let rows = store.chat_history(&s1.id, last).unwrap();
-        let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["user-message", "session-turn"]);
-        assert_eq!(rows[0].payload["text"], "one");
-
-        store.delete_session(&s1.id).unwrap();
-        assert!(store.chat_history(&s1.id, last).unwrap().is_empty());
-        assert_eq!(store.chat_history(&s2.id, last).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn session_state_cost_and_conversation_updates() {
+    fn session_state_and_conversation_updates() {
         let store = Store::open_in_memory().unwrap();
         let a = store.insert_repository("C:\\a", "a", "main").unwrap();
         let s = store
@@ -1015,8 +944,6 @@ mod tests {
             .set_session_state(&s.id, "RUNNING", Some("plan"))
             .unwrap();
         store.set_session_state(&s.id, "IDLE", None).unwrap();
-        store.add_session_cost(&s.id, 0.25).unwrap();
-        store.add_session_cost(&s.id, 0.5).unwrap();
         store.mark_conversation_started(&s.id).unwrap();
 
         let got = store.get_session(&s.id).unwrap();
@@ -1026,7 +953,6 @@ mod tests {
             Some("plan"),
             "None keeps the mode"
         );
-        assert_eq!(got.cost_usd, 0.75);
         assert!(got.conversation_started);
         assert!(got.updated_at >= s.updated_at);
 
