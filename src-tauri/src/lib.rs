@@ -16,6 +16,7 @@ mod sessions;
 mod settings;
 mod specs;
 mod store;
+mod terminal;
 mod worktree;
 
 use std::sync::{Arc, Mutex};
@@ -94,8 +95,9 @@ pub fn run() {
             app.manage(SessionManager::new(
                 store.clone(),
                 sessions::cli_launcher(),
-                emit,
+                emit.clone(),
             ));
+            app.manage(terminal::TerminalManager::new(emit));
             app.manage(store);
             // Startup recovery may have opened items.
             refresh_window_title(app.handle());
@@ -131,6 +133,10 @@ pub fn run() {
             commands::stop_session,
             commands::respond_permission,
             commands::set_permission_mode,
+            commands::open_terminal,
+            commands::write_terminal,
+            commands::resize_terminal,
+            commands::close_terminal,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -139,6 +145,7 @@ pub fn run() {
         // Never leave CLI processes running after the app closes.
         if let RunEvent::Exit = event {
             app.state::<SessionManager>().stop_all();
+            app.state::<terminal::TerminalManager>().close_all();
         }
     });
 }

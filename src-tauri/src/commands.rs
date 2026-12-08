@@ -11,6 +11,7 @@ use crate::attention::AttentionItem;
 use crate::controller::Decision;
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
+use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, ChangeSet, FileDiff};
 use crate::reviews::{self, Submitted, ThreadReplySent};
@@ -18,7 +19,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{HistoryEvent, NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{git, modes};
+use crate::{git, launch, modes};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -318,10 +319,12 @@ pub fn remove_session(
 #[tauri::command(async)]
 pub fn send_message(
     sessions: State<'_, SessionManager>,
+    terminals: State<'_, TerminalManager>,
     session_id: String,
     text: String,
     plan: Option<bool>,
 ) -> AppResult<()> {
+    no_terminal(&terminals, &session_id)?;
     sessions.send_message(&session_id, &text, plan.unwrap_or(false))
 }
 
@@ -358,6 +361,82 @@ pub fn set_permission_mode(
     mode: String,
 ) -> AppResult<()> {
     sessions.set_working_mode(&session_id, &mode)
+}
+
+/// One writer per session: while the session runs in a terminal, the app doesn't send
+/// it messages through the headless process.
+fn no_terminal(terminals: &TerminalManager, session_id: &str) -> AppResult<()> {
+    if terminals.is_open(session_id) {
+        return Err(AppError::Invalid(
+            "this session is open in a terminal; continue there".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Runs the session's agent interactively in a terminal of `cols` x `rows`, resuming
+/// its conversation if it has one. Stops the session's headless process first, so only
+/// one process talks to the conversation.
+#[tauri::command(async)]
+pub fn open_terminal(
+    store: State<'_, StoreState>,
+    sessions: State<'_, SessionManager>,
+    terminals: State<'_, TerminalManager>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> AppResult<()> {
+    if terminals.is_open(&session_id) {
+        return Ok(());
+    }
+    sessions.stop(&session_id)?;
+    let session = lock(&store)?.get_session(&session_id)?;
+    let claude_dir = launch::claude_dir_from_env();
+    let has_conversation = move |id: &str| {
+        claude_dir
+            .as_deref()
+            .is_some_and(|d| launch::conversation_exists(d, id))
+    };
+    let spec = launch::LaunchSpec {
+        claude_session_id: &session.claude_session_id,
+        permission_mode: &session.working_mode,
+        resume: session.conversation_started || has_conversation(&session.claude_session_id),
+    };
+    let program = launch::find_claude_from_env()?;
+    let cmd = launch::interactive_command(&program, &spec, Path::new(&session.worktree_path))?;
+    // A conversation started in the terminal is resumed by the next launch, terminal
+    // or headless.
+    let store = store.inner().clone();
+    let (id, claude_id) = (session.id.clone(), session.claude_session_id.clone());
+    terminals.open(&session_id, cmd, cols, rows, move || {
+        if has_conversation(&claude_id)
+            && let Ok(s) = store.lock()
+        {
+            let _ = s.mark_conversation_started(&id);
+        }
+    })
+}
+
+/// Sends keystrokes or pasted text to the session's terminal.
+#[tauri::command]
+pub fn write_terminal(terminals: State<'_, TerminalManager>, session_id: String, data: String) -> AppResult<()> {
+    terminals.write(&session_id, data.as_bytes())
+}
+
+#[tauri::command]
+pub fn resize_terminal(
+    terminals: State<'_, TerminalManager>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> AppResult<()> {
+    terminals.resize(&session_id, cols, rows)
+}
+
+/// Ends the session's terminal process; `terminal-exited` follows.
+#[tauri::command]
+pub fn close_terminal(terminals: State<'_, TerminalManager>, session_id: String) -> AppResult<()> {
+    terminals.close(&session_id)
 }
 
 fn parse_decision(
@@ -406,6 +485,7 @@ mod tests {
             "reply_to_comment",
             "send_message",
             "stop_session",
+            "open_terminal",
         ] {
             let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
             let attribute = source[..at].lines().last().unwrap();
@@ -515,9 +595,11 @@ mod tests {
 pub fn submit_review(
     store: State<'_, StoreState>,
     sessions: State<'_, SessionManager>,
+    terminals: State<'_, TerminalManager>,
     session_id: String,
     summary: Option<String>,
 ) -> AppResult<Submitted> {
+    no_terminal(&terminals, &session_id)?;
     let prepared = {
         let store = lock(&store)?;
         let session = store.get_session(&session_id)?;
@@ -551,10 +633,12 @@ pub fn resolve_comment(store: State<'_, StoreState>, id: String) -> AppResult<Re
 pub fn reply_to_comment(
     store: State<'_, StoreState>,
     sessions: State<'_, SessionManager>,
+    terminals: State<'_, TerminalManager>,
     session_id: String,
     comment_id: String,
     body: String,
 ) -> AppResult<ThreadReplySent> {
+    no_terminal(&terminals, &session_id)?;
     let reply = {
         let store = lock(&store)?;
         let session = store.get_session(&session_id)?;

@@ -1,0 +1,334 @@
+//! Interactive sessions in a pseudoterminal (ConPTY on Windows): the real `claude`
+//! interface, shown by the frontend's terminal view. The app is the terminal's only
+//! writer: the view's keystrokes come through [`TerminalManager::write`].
+//!
+//! Output goes to the frontend as `terminal-output` events (`{ sessionId, data }`, text)
+//! and the end of the process as `terminal-exited` (`{ sessionId, code }`).
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde_json::json;
+
+use crate::error::{AppError, AppResult};
+use crate::sessions::{AppEvent, Emitter};
+
+pub struct TerminalManager {
+    open: Arc<Mutex<HashMap<String, Terminal>>>,
+    next_generation: AtomicU64,
+    emit: Emitter,
+}
+
+/// An open terminal. `generation` tells a replacement from the one before it, so a
+/// late exit from the old process can't remove the new one.
+struct Terminal {
+    generation: u64,
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+}
+
+impl TerminalManager {
+    pub fn new(emit: Emitter) -> TerminalManager {
+        TerminalManager {
+            open: Arc::new(Mutex::new(HashMap::new())),
+            next_generation: AtomicU64::new(0),
+            emit,
+        }
+    }
+
+    pub fn is_open(&self, session_id: &str) -> bool {
+        self.open
+            .lock()
+            .map(|o| o.contains_key(session_id))
+            .unwrap_or(false)
+    }
+
+    /// Starts `cmd` in a new pseudoterminal of `cols` x `rows` for the session.
+    /// `on_exit` runs after the process ends and the terminal is closed.
+    pub fn open(
+        &self,
+        session_id: &str,
+        cmd: CommandBuilder,
+        cols: u16,
+        rows: u16,
+        on_exit: impl FnOnce() + Send + 'static,
+    ) -> AppResult<()> {
+        let mut open = lock(&self.open)?;
+        if open.contains_key(session_id) {
+            return Err(AppError::Invalid("this session already has a terminal open".into()));
+        }
+        let pair = native_pty_system()
+            .openpty(size(cols, rows))
+            .map_err(|e| AppError::Invalid(format!("could not open a terminal: {e}")))?;
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| AppError::Invalid(format!("could not start the agent: {e}")))?;
+        // The process has its own handle to the terminal; holding this one would keep
+        // the output open after the process ends.
+        drop(pair.slave);
+        let reader = pair.master.try_clone_reader().map_err(pty_error)?;
+        let writer = pair.master.take_writer().map_err(pty_error)?;
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        open.insert(
+            session_id.to_string(),
+            Terminal { generation, master: pair.master, writer },
+        );
+        drop(open);
+
+        let terminals = self.open.clone();
+        let id = session_id.to_string();
+        let answer = move || {
+            if let Ok(mut open) = terminals.lock()
+                && let Some(t) = open.get_mut(&id).filter(|t| t.generation == generation)
+            {
+                let _ = t.writer.write_all(CURSOR_AT_TOP_LEFT);
+                let _ = t.writer.flush();
+            }
+        };
+        let reading = spawn_reader(session_id.to_string(), reader, self.emit.clone(), answer);
+        let terminals = self.open.clone();
+        let emit = self.emit.clone();
+        let id = session_id.to_string();
+        std::thread::spawn(move || {
+            let code = child.wait().map(|s| s.exit_code()).ok();
+            // Closing the terminal ends the output, so the reader finishes.
+            if let Ok(mut open) = terminals.lock()
+                && open.get(&id).is_some_and(|t| t.generation == generation)
+            {
+                open.remove(&id);
+            }
+            let _ = reading.join();
+            on_exit();
+            emit(AppEvent {
+                name: "terminal-exited",
+                payload: json!({ "sessionId": id, "code": code }),
+            });
+        });
+        Ok(())
+    }
+
+    /// Sends input (keystrokes, pastes) to the session's terminal.
+    pub fn write(&self, session_id: &str, data: &[u8]) -> AppResult<()> {
+        let mut open = lock(&self.open)?;
+        let t = get(&mut open, session_id)?;
+        t.writer.write_all(data)?;
+        t.writer.flush()?;
+        Ok(())
+    }
+
+    pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> AppResult<()> {
+        let mut open = lock(&self.open)?;
+        get(&mut open, session_id)?
+            .master
+            .resize(size(cols, rows))
+            .map_err(pty_error)
+    }
+
+    /// Closes the session's terminal, which ends its process (closing a ConPTY ends the
+    /// processes attached to it). `terminal-exited` follows when it has ended.
+    pub fn close(&self, session_id: &str) -> AppResult<()> {
+        lock(&self.open)?.remove(session_id);
+        Ok(())
+    }
+
+    /// Closes every terminal; used when the app exits.
+    pub fn close_all(&self) {
+        if let Ok(mut open) = self.open.lock() {
+            open.clear();
+        }
+    }
+}
+
+/// ConPTY asks where the cursor is when it starts (`ESC[6n`) and waits for the answer
+/// before the process's output comes through.
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+const CURSOR_AT_TOP_LEFT: &[u8] = b"\x1b[1;1R";
+
+/// Reads the terminal's output until it closes and emits it as text. A character split
+/// across two reads is held back until the rest of it arrives. The first cursor query is
+/// ConPTY's own: it's answered here and not passed on, so it doesn't depend on the
+/// view being ready, and the view doesn't answer it a second time.
+fn spawn_reader(
+    session_id: String,
+    mut reader: Box<dyn Read + Send>,
+    emit: Emitter,
+    mut answer_startup_query: impl FnMut() + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut pending: Vec<u8> = Vec::new();
+        let mut startup_query = true;
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            pending.extend_from_slice(&buf[..n]);
+            if startup_query && let Some(at) = find(&pending, CURSOR_QUERY) {
+                pending.drain(at..at + CURSOR_QUERY.len());
+                startup_query = false;
+                answer_startup_query();
+            }
+            let keep = incomplete_tail(&pending);
+            let ready: Vec<u8> = pending.drain(..pending.len() - keep).collect();
+            if !ready.is_empty() {
+                emit(AppEvent {
+                    name: "terminal-output",
+                    payload: json!({
+                        "sessionId": session_id,
+                        "data": String::from_utf8_lossy(&ready),
+                    }),
+                });
+            }
+        }
+    })
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// How many bytes at the end of `buf` are the start of a UTF-8 character whose
+/// remaining bytes haven't arrived yet.
+fn incomplete_tail(buf: &[u8]) -> usize {
+    for back in 1..=buf.len().min(3) {
+        let b = buf[buf.len() - back];
+        if b & 0b1100_0000 == 0b1000_0000 {
+            continue; // a continuation byte: look further back for the lead byte
+        }
+        let len = match b {
+            0xF0.. => 4,
+            0xE0.. => 3,
+            0xC0.. => 2,
+            _ => 1,
+        };
+        return if len > back { back } else { 0 };
+    }
+    0
+}
+
+fn size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        rows: rows.max(1),
+        cols: cols.max(1),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+fn get<'a>(
+    open: &'a mut HashMap<String, Terminal>,
+    session_id: &str,
+) -> AppResult<&'a mut Terminal> {
+    open.get_mut(session_id)
+        .ok_or_else(|| AppError::Invalid("this session has no open terminal".into()))
+}
+
+fn pty_error(e: impl std::fmt::Display) -> AppError {
+    AppError::Invalid(format!("terminal error: {e}"))
+}
+
+fn lock<T>(m: &Mutex<T>) -> AppResult<std::sync::MutexGuard<'_, T>> {
+    m.lock()
+        .map_err(|_| AppError::Invalid("terminal state is unavailable".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn incomplete_characters_are_held_back() {
+        assert_eq!(incomplete_tail(b"plain"), 0);
+        assert_eq!(incomplete_tail(b""), 0);
+        let check = "a✓"; // ✓ is three bytes
+        let bytes = check.as_bytes();
+        assert_eq!(incomplete_tail(bytes), 0);
+        assert_eq!(incomplete_tail(&bytes[..bytes.len() - 1]), 2);
+        assert_eq!(incomplete_tail(&bytes[..bytes.len() - 2]), 1);
+        let four = "😀".as_bytes();
+        assert_eq!(incomplete_tail(&four[..3]), 3);
+        assert_eq!(incomplete_tail(four), 0);
+    }
+
+    /// A manager whose events go to a channel.
+    fn manager() -> (TerminalManager, mpsc::Receiver<AppEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let emit: Emitter = Arc::new(move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        });
+        (TerminalManager::new(emit), rx)
+    }
+
+    /// Collects output until the terminal exits; returns the output and exit code.
+    fn until_exit(rx: &mpsc::Receiver<AppEvent>) -> (String, serde_json::Value) {
+        let mut out = String::new();
+        loop {
+            let e = rx.recv_timeout(Duration::from_secs(20)).expect("terminal exit");
+            match e.name {
+                "terminal-output" => out.push_str(e.payload["data"].as_str().unwrap()),
+                "terminal-exited" => return (out, e.payload["code"].clone()),
+                _ => {}
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn shell(args: &[&str]) -> CommandBuilder {
+        let mut c = CommandBuilder::new("cmd");
+        c.args(args);
+        c
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn output_and_exit_are_reported() {
+        let (m, rx) = manager();
+        let (done_tx, done_rx) = mpsc::channel();
+        m.open("s1", shell(&["/D", "/C", "echo hello-from-pty"]), 80, 24, move || {
+            let _ = done_tx.send(());
+        })
+        .unwrap();
+        let (out, code) = until_exit(&rx);
+        assert!(out.contains("hello-from-pty"), "{out:?}");
+        assert_eq!(code, 0);
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!m.is_open("s1"));
+        assert!(m.write("s1", b"x").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn input_reaches_the_process() {
+        let (m, rx) = manager();
+        m.open("s1", shell(&["/D", "/Q", "/K"]), 80, 24, || {}).unwrap();
+        assert!(m.is_open("s1"));
+        m.resize("s1", 100, 30).unwrap();
+        m.write("s1", b"echo typed-%COMPUTERNAME:~0,0%input\r").unwrap();
+        m.write("s1", b"exit 3\r").unwrap();
+        let (out, code) = until_exit(&rx);
+        // The expansion only happens if cmd ran the line, so this isn't just the echo
+        // of the typed characters.
+        assert!(out.contains("typed-input"), "{out:?}");
+        assert_eq!(code, 3);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn close_ends_the_process_and_one_terminal_per_session() {
+        let (m, rx) = manager();
+        m.open("s1", shell(&["/D", "/Q", "/K"]), 80, 24, || {}).unwrap();
+        let again = m.open("s1", shell(&["/D", "/C", "echo"]), 80, 24, || {});
+        assert!(again.is_err());
+        m.close("s1").unwrap();
+        until_exit(&rx);
+        assert!(!m.is_open("s1"));
+    }
+}

@@ -64,19 +64,82 @@ pub struct LaunchSpec<'a> {
     pub resume: bool,
 }
 
-/// The CLI arguments for a session.
-pub fn args(spec: &LaunchSpec) -> AppResult<Vec<String>> {
-    let mode = match spec.permission_mode {
+/// The `--permission-mode` value for a working mode or `plan`.
+fn cli_mode(mode: &str) -> AppResult<String> {
+    Ok(match mode {
         "plan" => "plan".to_string(),
         // The CLI reports this mode as "default" but only accepts "manual" as a flag.
         "default" => "manual".to_string(),
         m => modes::validate(m)?,
+    })
+}
+
+fn session_flag(spec: &LaunchSpec) -> &'static str {
+    if spec.resume { "--resume" } else { "--session-id" }
+}
+
+/// The CLI arguments for an interactive session in a terminal: the mode and the
+/// conversation. Verified with CLI 2.1.339 (design doc, "Terminal spike").
+pub fn interactive_args(spec: &LaunchSpec) -> AppResult<Vec<String>> {
+    Ok(vec![
+        "--permission-mode".to_string(),
+        cli_mode(spec.permission_mode)?,
+        session_flag(spec).to_string(),
+        spec.claude_session_id.to_string(),
+    ])
+}
+
+/// The command to run an interactive session in `cwd`, for a pseudoterminal.
+pub fn interactive_command(
+    program: &Program,
+    spec: &LaunchSpec,
+    cwd: &Path,
+) -> AppResult<portable_pty::CommandBuilder> {
+    let mut args = interactive_args(spec)?;
+    let mut cmd = match program {
+        Program::Exe(path) => {
+            args.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
+            portable_pty::CommandBuilder::new(path)
+        }
+        Program::CmdShim(path) => {
+            // As in `command`: only flags, mode names and UUIDs go through cmd.
+            let mut c = portable_pty::CommandBuilder::new("cmd");
+            c.args(["/D", "/C"]);
+            c.arg(path);
+            c
+        }
     };
-    let session_flag = if spec.resume {
-        "--resume"
-    } else {
-        "--session-id"
-    };
+    cmd.args(args);
+    cmd.cwd(cwd);
+    Ok(cmd)
+}
+
+/// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` in the home directory.
+pub fn claude_dir_from_env() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+    Some(Path::new(&home).join(".claude"))
+}
+
+/// Whether the CLI has a conversation for this session ID: a transcript named after it
+/// in any project folder. A session used only in a terminal starts its conversation
+/// without the app seeing it, so the next launch checks here before choosing between
+/// `--session-id` and `--resume`.
+pub fn conversation_exists(claude_dir: &Path, claude_session_id: &str) -> bool {
+    let name = format!("{claude_session_id}.jsonl");
+    std::fs::read_dir(claude_dir.join("projects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| entry.path().join(&name).is_file())
+}
+
+/// The CLI arguments for a session.
+pub fn args(spec: &LaunchSpec) -> AppResult<Vec<String>> {
+    let mode = cli_mode(spec.permission_mode)?;
+    let session_flag = session_flag(spec);
     Ok([
         "-p",
         "--input-format",
@@ -280,6 +343,41 @@ mod tests {
         let mut expected = args(&spec("default", true)).unwrap();
         expected.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
         assert_eq!(a, expected);
+    }
+
+    #[test]
+    fn interactive_args_have_no_stream_flags() {
+        let a = interactive_args(&spec("default", false)).unwrap();
+        assert_eq!(a, ["--permission-mode", "manual", "--session-id", ID]);
+        let a = interactive_args(&spec("auto", true)).unwrap();
+        assert_eq!(a, ["--permission-mode", "auto", "--resume", ID]);
+        assert!(interactive_args(&spec("yolo", false)).is_err());
+    }
+
+    #[test]
+    fn interactive_command_runs_in_the_worktree_with_the_system_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = Program::Exe(dir.path().join(exe_name()));
+        let cmd = interactive_command(&program, &spec("auto", false), dir.path()).unwrap();
+        let argv: Vec<String> = cmd
+            .get_argv()
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(argv[0], dir.path().join(exe_name()).to_string_lossy());
+        assert_eq!(argv[1..5], ["--permission-mode", "auto", "--session-id", ID]);
+        assert_eq!(argv[5..], ["--append-system-prompt", reviews::SYSTEM_PROMPT]);
+        assert_eq!(cmd.get_cwd().map(Path::new), Some(dir.path()));
+    }
+
+    #[test]
+    fn conversation_is_found_in_any_project_folder() {
+        let claude = tempfile::tempdir().unwrap();
+        assert!(!conversation_exists(claude.path(), ID));
+        touch(&claude.path().join("projects").join("C--other").join("x.jsonl"));
+        assert!(!conversation_exists(claude.path(), ID));
+        touch(&claude.path().join("projects").join("C--work-repo").join(format!("{ID}.jsonl")));
+        assert!(conversation_exists(claude.path(), ID));
     }
 
     /// The text goes on the command line as one argument: no line breaks, quotes or
