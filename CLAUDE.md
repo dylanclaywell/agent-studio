@@ -4,20 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Agent Studio is a local-first desktop app for running several Claude Code agents in parallel, each in its own Git worktree, and reviewing their work like a local PR: approval cards for agent permission prompts, a dashboard ordered by what needs the user next, batched line-comment reviews, and a chat panel per session. Stack: Tauri 2 (Rust) backend, Vue 3 + Vite + Tailwind frontend, Monaco for diffs, SQLite for app state.
+Agent Studio is a local-first desktop app for running several Claude Code agents in parallel, each in its own Git worktree, and reviewing their work like a local PR: the real interactive Claude Code in a terminal per session, a dashboard ordered by what needs the user next, and batched line-comment reviews sent into the session. Stack: Tauri 2 (Rust) backend, Vue 3 + Vite + Tailwind frontend, xterm.js and `portable-pty` for the terminals, Monaco for diffs, SQLite for app state.
 
 **Read [draft-design.md](draft-design.md) before starting work.** It holds the module design, data models, IPC surface, the phased roadmap and the open questions. Decisions in it are settled unless the user reopens them. Examples: reviews are batched into one message rather than sent per comment; `.worktreeinclude` files are copied, not symlinked; dev-server port management is deferred. If a task seems to require reversing one of these, stop and ask.
 
-The project is at the design stage: there is no code yet and the folder is not yet a git repository. Most of this file is invariants rather than conventions; conventions get added here as the code establishes them.
+It's a working proof of concept, used for real, built in small slices. Most of this file is invariants rather than conventions; conventions get added here as the code establishes them.
 
 ## The constraint that shapes everything
 
-**The agent is an external CLI, and the app only knows what that CLI's streaming JSON protocol tells it.** Every feature (approval cards, session info, live chat, review replies) is built on `claude -p --input-format stream-json --output-format stream-json`, an interface this project doesn't own. It changes between CLI versions, and examples on the web or from memory are often out of date. That leads to these rules:
+**The agent is an external CLI running in a terminal, and the app only knows what that CLI's hooks and transcript tell it.** Status, attention items, notifications and review replies are built on hook inputs (`http` hooks from a per-launch `--settings` file) and the session's transcript file; reviews reach the agent by being pasted into its terminal. None of these interfaces belong to this project. They change between CLI versions, and examples on the web or from memory are often out of date. That leads to these rules:
 
-- **Verify CLI flags and event shapes against the installed CLI** (`claude --help`, `claude --version`, and real captured output) before relying on them. Don't write parsing code from memory. The Phase 0 spike in the design doc exists for this reason.
-- **Parse defensively.** Unknown event types and fields are logged and skipped, never fatal. Keep the raw event available for debugging.
-- **One writer per Claude session.** Only the session controller sends to a session. A second process resuming the same session (the terminal handoff, a retry, a test) corrupts the conversation. Any new path that talks to a session must go through the controller's lock.
-- **Nothing blocks silently.** Anything that leaves an agent waiting on the user must create an attention item. A stalled headless process with nothing in the UI is the main failure this app exists to prevent.
+- **Verify CLI flags, hook inputs and transcript lines against the installed CLI** (`claude --help`, `claude --version`, and real captured output) before relying on them. Don't write parsing code from memory. The terminal spike in the design doc exists for this reason; its captures are in `src-tauri/tests/fixtures/hooks/`.
+- **Parse defensively.** Unknown hook events, transcript lines and fields are skipped, never fatal.
+- **One writer per Claude session.** The backend is the only writer to a session's terminal (keystrokes from the view go through it), and a session has at most one terminal. Anything the app sends goes through the outbox, which types only when no turn is running and the user has nothing unsent in the input. A second process resuming the same session corrupts the conversation.
+- **Nothing blocks silently.** Anything that leaves an agent waiting on the user must create an attention item. A stalled agent with nothing in the dashboard is the main failure this app exists to prevent.
+- **The user answers the agent in the terminal.** Hooks never return a decision; the app notifies and reports, and doesn't answer permissions, questions or plans for the user.
 
 ## Commands
 
@@ -30,7 +31,7 @@ pnpm build                   # frontend type-check (vue-tsc) + Vite build; must 
 cd src-tauri && cargo test   # Rust unit tests; must pass
 ```
 
-Rust tests that touch git create their own throwaway repositories in a temp directory (`git::test_support::temp_repo`). The app's database is `agent-studio.db` in the Tauri app data directory (`%APPDATA%\com.agentstudio.desktop` on Windows). Delete it to start fresh. There is no frontend test runner yet; add Vitest when the frontend has logic worth testing.
+The Rust code is formatted by hand, not with rustfmt: don't run `cargo fmt`, which would reformat every file. Rust tests that touch git create their own throwaway repositories in a temp directory (`git::test_support::temp_repo`). The app's database is `agent-studio.db` in the Tauri app data directory (`%APPDATA%\com.agentstudio.desktop` on Windows). Delete it to start fresh. There is no frontend test runner yet; add Vitest when the frontend has logic worth testing.
 
 ## Working agreement
 
@@ -57,7 +58,7 @@ Rust tests that touch git create their own throwaway repositories in a temp dire
 - **Branching:** Commit directly to `main`. Don't create branches or open PRs unless asked. This is a solo project with a linear history.
 - **Never publish or release** an app build, installer or package. The user does all releases. Stay out of CI configuration unless the task is about CI.
 - **Tests:** New behavior ships with a test (Rust unit tests in the backend, Vitest on the frontend once configured). Bug fixes get a regression test that fails before the fix. UI changes are also checked in the running app. Type-checking alone isn't verification.
-- **Never point the app's git operations at a real repository during development or tests.** Worktree creation, rebase, merge, teardown and branch deletion are destructive. Use throwaway repos created by the test itself (in a temp directory). Tests should use recorded CLI stream fixtures rather than spawning a real `claude` process, which costs money and isn't deterministic.
+- **Never point the app's git operations at a real repository during development or tests.** Worktree creation, rebase, merge, teardown and branch deletion are destructive. Use throwaway repos created by the test itself (in a temp directory). Tests should use recorded hook and transcript fixtures rather than spawning a real `claude` process, which costs money and isn't deterministic.
 - **Prefer the simplest viable change.** Don't add machinery for cases the design doc defers (ports, symlinks, merge strategies) until the user picks them up.
 
 ## Architecture
