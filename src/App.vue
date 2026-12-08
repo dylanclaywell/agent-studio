@@ -10,6 +10,7 @@ import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
 import ChatView from "./components/ChatView.vue";
 import ReviewView from "./components/ReviewView.vue";
 import TerminalView from "./components/TerminalView.vue";
+import { running as inTerminal } from "./terminals";
 import { onSessionEvent, startSessionEvents } from "./chat/store";
 import { syncSession } from "./chat/sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -42,6 +43,8 @@ const focusItemId = ref<string | null>(null);
 const openView = ref<"chat" | "review" | "terminal">("chat");
 
 function openChat(session: Session, itemId?: string) {
+  // A session in a terminal is answered there; its items come from its hooks.
+  if (inTerminal.has(session.id)) return openTerminal(session);
   focusItemId.value = itemId ?? null;
   openView.value = "chat";
   openSessionId.value = session.id;

@@ -1,0 +1,418 @@
+//! Hooks from sessions running in a terminal. Each launch gets a `--settings` file whose
+//! `http` hooks post the CLI's hook input to a small server in the app; a
+//! [`HookTracker`] per session turns those inputs into the same [`Update`]s the headless
+//! controller produces, so status, attention items and notifications work unchanged.
+//! The user answers permissions, questions and plans in the terminal: every hook
+//! response is empty ("no decision"), and a failed delivery doesn't block the agent.
+//!
+//! Shapes verified against CLI 2.1.339 (`tests/fixtures/hooks/hook-inputs.jsonl`).
+//! `PermissionRequest` carries no `tool_use_id`, so it's paired with the tool's later
+//! `PostToolUse` by tool name. `StopFailure`, `PostToolUseFailure` and
+//! `PermissionDenied` weren't captured; only `hook_event_name` and `tool_name` are relied
+//! on, and `error` is read if present.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use crate::controller::{Update, status};
+use crate::error::{AppError, AppResult};
+use crate::protocol::PermissionRequest;
+
+/// The events the app listens to. `SessionStart` doesn't allow `http` hooks; the app
+/// knows when it starts the agent.
+const EVENTS: &[&str] = &[
+    "UserPromptSubmit",
+    "PermissionRequest",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionDenied",
+    "Stop",
+    "StopFailure",
+    "SessionEnd",
+];
+
+/// Seconds the CLI waits for the app; the app answers at once, so this only matters if
+/// it's stuck.
+const TIMEOUT_SECS: u64 = 5;
+
+type Handler = Box<dyn FnMut(&Value) + Send>;
+
+/// The app's hook server: one per app run, on a loopback port, reachable only with a
+/// token made for this run. Clones share the server.
+#[derive(Clone)]
+pub struct HookReceiver {
+    port: u16,
+    token: String,
+    dir: PathBuf,
+    routes: Arc<Mutex<HashMap<String, Handler>>>,
+}
+
+impl HookReceiver {
+    /// Starts the server. Settings files go in `dir`.
+    pub fn start(dir: PathBuf) -> AppResult<HookReceiver> {
+        let server = tiny_http::Server::http("127.0.0.1:0")
+            .map_err(|e| AppError::Invalid(format!("could not start the hook receiver: {e}")))?;
+        let port = server
+            .server_addr()
+            .to_ip()
+            .map(|a| a.port())
+            .ok_or_else(|| AppError::Invalid("the hook receiver has no port".into()))?;
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let routes: Arc<Mutex<HashMap<String, Handler>>> = Arc::default();
+        let (r, prefix) = (routes.clone(), format!("/{token}/"));
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let session = request.url().strip_prefix(&prefix).map(str::to_string);
+                let code = match session {
+                    Some(id) if *request.method() == tiny_http::Method::Post => {
+                        let mut body = String::new();
+                        let input = request
+                            .as_reader()
+                            .read_to_string(&mut body)
+                            .ok()
+                            .and_then(|_| serde_json::from_str::<Value>(&body).ok());
+                        match input {
+                            Some(input) => {
+                                if let Ok(mut routes) = r.lock()
+                                    && let Some(handle) = routes.get_mut(&id)
+                                {
+                                    handle(&input);
+                                }
+                                200
+                            }
+                            None => 400,
+                        }
+                    }
+                    _ => 404,
+                };
+                // An empty 2xx is "no decision": the terminal asks the user as usual.
+                let _ = request.respond(tiny_http::Response::empty(code));
+            }
+        });
+        Ok(HookReceiver { port, token, dir, routes })
+    }
+
+    /// Hook inputs for the session go to `handler`, in order, until [`Self::unregister`].
+    pub fn register(&self, session_id: &str, handler: impl FnMut(&Value) + Send + 'static) {
+        if let Ok(mut routes) = self.routes.lock() {
+            routes.insert(session_id.to_string(), Box::new(handler));
+        }
+    }
+
+    pub fn unregister(&self, session_id: &str) {
+        if let Ok(mut routes) = self.routes.lock() {
+            routes.remove(session_id);
+        }
+    }
+
+    /// Writes the session's `--settings` file and returns its path.
+    pub fn settings_file(&self, session_id: &str) -> AppResult<PathBuf> {
+        let url = format!("http://127.0.0.1:{}/{}/{session_id}", self.port, self.token);
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.dir.join(format!("{session_id}.json"));
+        std::fs::write(&path, settings(&url).to_string())?;
+        Ok(path)
+    }
+}
+
+/// The settings that send each of [`EVENTS`] to `url`. They add to the user's own hooks.
+fn settings(url: &str) -> Value {
+    let hook = json!([{ "hooks": [{ "type": "http", "url": url, "timeout": TIMEOUT_SECS }] }]);
+    let hooks: serde_json::Map<String, Value> =
+        EVENTS.iter().map(|e| (e.to_string(), hook.clone())).collect();
+    json!({ "hooks": hooks })
+}
+
+/// A permission, question or plan waiting in the terminal.
+struct Pending {
+    request_id: String,
+    tool_name: String,
+    input: Value,
+}
+
+/// One session's view of its terminal agent, built from hook inputs.
+#[derive(Default)]
+pub struct HookTracker {
+    pending: Vec<Pending>,
+    mode: Option<String>,
+    next_request: u64,
+}
+
+impl HookTracker {
+    /// The updates a hook input means. `has_changes` decides, when a turn ends, between
+    /// ready for review and idle.
+    pub fn on_hook(&mut self, input: &Value, has_changes: &dyn Fn() -> bool) -> Vec<Update> {
+        let mut updates = Vec::new();
+        let field = |k: &str| input.get(k).and_then(Value::as_str);
+        if let Some(mode) = field("permission_mode")
+            && self.mode.as_deref() != Some(mode)
+        {
+            self.mode = Some(mode.to_string());
+            updates.push(Update::Mode(mode.to_string()));
+        }
+        match field("hook_event_name").unwrap_or("") {
+            "UserPromptSubmit" => {
+                self.resolve_all(&mut updates);
+                updates.push(Update::Status(self.working()));
+            }
+            "PermissionRequest" => {
+                self.next_request += 1;
+                let request_id = format!("hook-{}", self.next_request);
+                let tool_name = field("tool_name").unwrap_or("a tool").to_string();
+                let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
+                updates.push(Update::PermissionPending(PermissionRequest {
+                    request_id: request_id.clone(),
+                    tool_name: tool_name.clone(),
+                    display_name: None,
+                    input: tool_input.clone(),
+                    description: None,
+                    permission_suggestions: input
+                        .get("permission_suggestions")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                    tool_use_id: None,
+                }));
+                self.pending.push(Pending { request_id, tool_name, input: tool_input });
+                updates.push(Update::Status(status::AWAITING_USER));
+            }
+            "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
+                let tool = field("tool_name").unwrap_or("");
+                let tool_input = input.get("tool_input").unwrap_or(&Value::Null);
+                // The input can change on the way (a question's gains its answers), so
+                // an exact match is preferred, then the oldest request for the tool.
+                let at = self
+                    .pending
+                    .iter()
+                    .position(|p| p.tool_name == tool && &p.input == tool_input)
+                    .or_else(|| self.pending.iter().position(|p| p.tool_name == tool));
+                if let Some(at) = at {
+                    let p = self.pending.remove(at);
+                    updates.push(Update::PermissionResolved { request_id: p.request_id });
+                    if self.pending.is_empty() {
+                        updates.push(Update::Status(self.working()));
+                    }
+                }
+            }
+            "Stop" => {
+                self.resolve_all(&mut updates);
+                updates.push(Update::Status(at_rest(has_changes)));
+            }
+            "StopFailure" => {
+                self.resolve_all(&mut updates);
+                let error = field("error").unwrap_or("the API request failed");
+                updates.push(Update::Status(status::ERROR));
+                updates.push(Update::TurnFailed(format!("The agent's turn failed: {error}")));
+            }
+            "SessionEnd" => self.resolve_all(&mut updates),
+            _ => {}
+        }
+        updates
+    }
+
+    /// The updates when the terminal's process has ended: nothing can still be waiting.
+    pub fn on_exit(&mut self, has_changes: &dyn Fn() -> bool) -> Vec<Update> {
+        let mut updates = Vec::new();
+        self.resolve_all(&mut updates);
+        updates.push(Update::Status(at_rest(has_changes)));
+        updates
+    }
+
+    fn resolve_all(&mut self, updates: &mut Vec<Update>) {
+        updates.extend(
+            self.pending
+                .drain(..)
+                .map(|p| Update::PermissionResolved { request_id: p.request_id }),
+        );
+    }
+
+    fn working(&self) -> &'static str {
+        if self.mode.as_deref() == Some("plan") {
+            status::PLANNING
+        } else {
+            status::RUNNING
+        }
+    }
+}
+
+fn at_rest(has_changes: &dyn Fn() -> bool) -> &'static str {
+    if has_changes() { status::NEEDS_REVIEW } else { status::IDLE }
+}
+
+/// Where the app keeps per-launch settings files.
+pub fn settings_dir(app_data: &Path) -> PathBuf {
+    app_data.join("hooks")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    const FIXTURE: &str = include_str!("../tests/fixtures/hooks/hook-inputs.jsonl");
+
+    fn inputs() -> Vec<Value> {
+        FIXTURE.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    /// A short description of each update, for comparing sequences.
+    fn describe(u: &Update) -> String {
+        match u {
+            Update::Status(s) => format!("status {s}"),
+            Update::Mode(m) => format!("mode {m}"),
+            Update::PermissionPending(r) => format!("pending {} {}", r.request_id, r.tool_name),
+            Update::PermissionResolved { request_id } => format!("resolved {request_id}"),
+            Update::TurnFailed(m) => format!("failed {m}"),
+            _ => "other".into(),
+        }
+    }
+
+    fn run(tracker: &mut HookTracker, input: &Value, changes: bool) -> Vec<String> {
+        tracker.on_hook(input, &|| changes).iter().map(describe).collect()
+    }
+
+    #[test]
+    fn a_recorded_session_drives_status_and_attention() {
+        let mut t = HookTracker::default();
+        let all: Vec<String> = inputs().iter().flat_map(|i| run(&mut t, i, true)).collect();
+        assert_eq!(
+            all,
+            [
+                // First prompt: an edit that needs permission, then the turn ends.
+                "mode default",
+                "status RUNNING",
+                "pending hook-1 Edit",
+                "status AWAITING_USER",
+                "resolved hook-1",
+                "status RUNNING",
+                "status NEEDS_REVIEW",
+                // A question, answered.
+                "pending hook-2 AskUserQuestion",
+                "status AWAITING_USER",
+                "resolved hook-2",
+                "status RUNNING",
+                // Plan mode, up to the plan's approval; then `/exit`.
+                "mode plan",
+                "pending hook-3 ExitPlanMode",
+                "status AWAITING_USER",
+                "resolved hook-3",
+            ]
+        );
+        let pending = inputs()
+            .into_iter()
+            .find(|i| i["hook_event_name"] == "PermissionRequest")
+            .unwrap();
+        let mut t = HookTracker::default();
+        let updates = t.on_hook(&pending, &|| false);
+        let Some(Update::PermissionPending(req)) = updates.get(1) else { panic!("{updates:?}") };
+        assert_eq!(req.input["file_path"], "C:\\work\\sandbox\\calc.py");
+        assert_eq!(req.permission_suggestions[0]["mode"], "acceptEdits");
+    }
+
+    fn hook(event: &str, extra: Value) -> Value {
+        let mut v = json!({ "hook_event_name": event, "permission_mode": "default" });
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        v
+    }
+
+    #[test]
+    fn a_turn_without_changes_ends_idle_and_the_process_exit_clears_requests() {
+        let mut t = HookTracker::default();
+        run(&mut t, &hook("UserPromptSubmit", json!({})), false);
+        assert_eq!(run(&mut t, &hook("Stop", json!({})), false), ["status IDLE"]);
+        run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
+        let exit: Vec<String> = t.on_exit(&|| true).iter().map(describe).collect();
+        assert_eq!(exit, ["resolved hook-1", "status NEEDS_REVIEW"]);
+    }
+
+    #[test]
+    fn a_rejected_request_is_cleared_by_the_next_prompt() {
+        // A rejection fires no hook; the user's next message shows it's over.
+        let mut t = HookTracker::default();
+        run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
+        assert_eq!(
+            run(&mut t, &hook("UserPromptSubmit", json!({})), false),
+            ["resolved hook-1", "status RUNNING"]
+        );
+    }
+
+    #[test]
+    fn requests_resolve_by_tool_and_the_turn_resumes_when_none_wait() {
+        let mut t = HookTracker::default();
+        let bash = |cmd: &str| json!({ "tool_name": "Bash", "tool_input": { "command": cmd } });
+        run(&mut t, &hook("PermissionRequest", bash("a")), false);
+        run(&mut t, &hook("PermissionRequest", bash("b")), false);
+        assert_eq!(run(&mut t, &hook("PostToolUse", bash("b")), false), ["resolved hook-2"]);
+        assert!(run(&mut t, &hook("PostToolUse", json!({ "tool_name": "Read" })), false).is_empty());
+        assert_eq!(
+            run(&mut t, &hook("PermissionDenied", bash("changed")), false),
+            ["resolved hook-1", "status RUNNING"]
+        );
+    }
+
+    #[test]
+    fn a_failed_turn_is_an_error() {
+        let mut t = HookTracker::default();
+        let out = run(&mut t, &hook("StopFailure", json!({ "error": "rate_limit" })), false);
+        assert_eq!(
+            out,
+            ["mode default", "status ERROR", "failed The agent's turn failed: rate_limit"]
+        );
+        let unknown = run(&mut t, &json!({ "hook_event_name": "SomethingNew" }), false);
+        assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn settings_send_every_event_to_the_app_without_a_shell() {
+        let s = settings("http://127.0.0.1:1/t/s");
+        for e in EVENTS {
+            let h = &s["hooks"][e][0]["hooks"][0];
+            assert_eq!(h["type"], "http");
+            assert_eq!(h["url"], "http://127.0.0.1:1/t/s");
+        }
+        assert!(s["hooks"].get("SessionStart").is_none(), "http isn't allowed there");
+    }
+
+    #[test]
+    fn the_receiver_routes_inputs_by_session_and_needs_the_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = HookReceiver::start(dir.path().to_path_buf()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        r.register("s1", move |v| {
+            let _ = tx.lock().unwrap().send(v.clone());
+        });
+        let path = r.settings_file("s1").unwrap();
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let url = written["hooks"]["Stop"][0]["hooks"][0]["url"].as_str().unwrap().to_string();
+
+        let post = |url: &str, body: &str| -> u16 {
+            let rest = url.strip_prefix("http://").unwrap();
+            let (host, path) = rest.split_once('/').unwrap();
+            let mut s = std::net::TcpStream::connect(host).unwrap();
+            use std::io::Write;
+            write!(
+                s,
+                "POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut response = String::new();
+            s.read_to_string(&mut response).unwrap();
+            response[9..12].parse().unwrap()
+        };
+        assert_eq!(post(&url, r#"{"hook_event_name":"Stop"}"#), 200);
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(got["hook_event_name"], "Stop");
+
+        let wrong_token = url.replace(&r.token, "nope");
+        assert_eq!(post(&wrong_token, "{}"), 404);
+        assert_eq!(post(&url, "not json"), 400);
+        r.unregister("s1");
+        assert_eq!(post(&url, "{}"), 200, "an ended session's late hook is ignored");
+        assert!(rx.try_recv().is_err());
+    }
+}

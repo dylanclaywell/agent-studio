@@ -79,6 +79,9 @@ pub enum Update {
     },
     /// Something went wrong that the user may need to know about; the session goes on.
     Problem(String),
+    /// A turn ended in an error the user should see (an attention item). Reported for
+    /// terminal sessions, by their hooks.
+    TurnFailed(String),
     /// The process ended. `error` is set when it wasn't asked to stop.
     Exited {
         error: Option<String>,

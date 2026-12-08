@@ -7,6 +7,7 @@ mod git;
 mod history;
 mod launch;
 mod modes;
+mod hooks;
 mod notify;
 mod process;
 mod protocol;
@@ -76,7 +77,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            let db_path = app.path().app_data_dir()?.join("agent-studio.db");
+            let app_data = app.path().app_data_dir()?;
+            let db_path = app_data.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
             attention::recover(&store)?;
             let store = Arc::new(Mutex::new(store));
@@ -98,6 +100,7 @@ pub fn run() {
                 emit.clone(),
             ));
             app.manage(terminal::TerminalManager::new(emit));
+            app.manage(hooks::HookReceiver::start(hooks::settings_dir(&app_data))?);
             app.manage(store);
             // Startup recovery may have opened items.
             refresh_window_title(app.handle());

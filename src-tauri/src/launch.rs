@@ -89,20 +89,30 @@ pub fn interactive_args(spec: &LaunchSpec) -> AppResult<Vec<String>> {
     ])
 }
 
-/// The command to run an interactive session in `cwd`, for a pseudoterminal.
+/// The command to run an interactive session in `cwd`, for a pseudoterminal, with the
+/// app's hooks from the `settings` file.
 pub fn interactive_command(
     program: &Program,
     spec: &LaunchSpec,
     cwd: &Path,
+    settings: &Path,
 ) -> AppResult<portable_pty::CommandBuilder> {
     let mut args = interactive_args(spec)?;
+    let settings = settings.to_string_lossy().into_owned();
+    if matches!(program, Program::CmdShim(_)) && settings.contains(CMD_SPECIAL) {
+        return Err(AppError::Invalid(format!(
+            "can't pass the settings file through cmd: {settings}"
+        )));
+    }
+    args.extend(["--settings".to_string(), settings]);
     let mut cmd = match program {
         Program::Exe(path) => {
             args.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
             portable_pty::CommandBuilder::new(path)
         }
         Program::CmdShim(path) => {
-            // As in `command`: only flags, mode names and UUIDs go through cmd.
+            // As in `command`: only flags, mode names, UUIDs and paths without cmd's
+            // special characters go through cmd.
             let mut c = portable_pty::CommandBuilder::new("cmd");
             c.args(["/D", "/C"]);
             c.arg(path);
@@ -120,6 +130,9 @@ pub fn interactive_command(
     }
     Ok(cmd)
 }
+
+/// Characters cmd treats specially even inside quotes.
+const CMD_SPECIAL: &[char] = &['%', '!', '^', '&', '|', '<', '>', '"'];
 
 /// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` in the home directory.
 pub fn claude_dir_from_env() -> Option<PathBuf> {
@@ -365,7 +378,7 @@ mod tests {
     fn interactive_command_runs_in_the_worktree_with_the_system_prompt() {
         let dir = tempfile::tempdir().unwrap();
         let program = Program::Exe(dir.path().join(exe_name()));
-        let cmd = interactive_command(&program, &spec("auto", false), dir.path()).unwrap();
+        let cmd = interactive_command(&program, &spec("auto", false), dir.path(), &dir.path().join("hooks.json")).unwrap();
         let argv: Vec<String> = cmd
             .get_argv()
             .iter()
@@ -373,8 +386,22 @@ mod tests {
             .collect();
         assert_eq!(argv[0], dir.path().join(exe_name()).to_string_lossy());
         assert_eq!(argv[1..5], ["--permission-mode", "auto", "--session-id", ID]);
-        assert_eq!(argv[5..], ["--append-system-prompt", reviews::SYSTEM_PROMPT]);
+        let settings = dir.path().join("hooks.json").to_string_lossy().into_owned();
+        assert_eq!(argv[5..7], ["--settings", settings.as_str()]);
+        assert_eq!(argv[7..], ["--append-system-prompt", reviews::SYSTEM_PROMPT]);
         assert_eq!(cmd.get_cwd().map(Path::new), Some(dir.path()));
+    }
+
+    #[test]
+    fn a_settings_path_cmd_would_misread_is_refused_for_a_shim() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = Program::CmdShim(dir.path().join("claude.cmd"));
+        let ok = interactive_command(&shim, &spec("auto", false), dir.path(), Path::new(r"C:\a b\s.json"));
+        assert!(ok.is_ok());
+        let bad = Path::new(r"C:\100%\s.json");
+        assert!(interactive_command(&shim, &spec("auto", false), dir.path(), bad).is_err());
+        let exe = Program::Exe(dir.path().join(exe_name()));
+        assert!(interactive_command(&exe, &spec("auto", false), dir.path(), bad).is_ok());
     }
 
     /// Hooks run programs found on the app's PATH (a per-shell node, for example), so the
@@ -383,7 +410,7 @@ mod tests {
     fn interactive_command_keeps_the_apps_environment() {
         let dir = tempfile::tempdir().unwrap();
         let program = Program::Exe(dir.path().join(exe_name()));
-        let cmd = interactive_command(&program, &spec("auto", false), dir.path()).unwrap();
+        let cmd = interactive_command(&program, &spec("auto", false), dir.path(), &dir.path().join("hooks.json")).unwrap();
         assert_eq!(cmd.get_env("PATH"), std::env::var_os("PATH").as_deref());
         let ours: Vec<_> = std::env::vars_os().map(|(k, _)| k.to_ascii_uppercase()).collect();
         assert!(cmd

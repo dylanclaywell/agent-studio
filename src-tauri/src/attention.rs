@@ -171,6 +171,7 @@ pub fn apply(store: &Store, session_id: &str, update: &Update) -> AppResult<Vec<
         Update::Exited { error: Some(e) } => {
             changed.extend(error(store, session_id, &format!("The agent stopped: {e}"))?);
         }
+        Update::TurnFailed(message) => changed.extend(error(store, session_id, message)?),
         _ => {}
     }
     Ok(changed)

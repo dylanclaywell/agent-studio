@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use tauri::State;
 
 use crate::attention::AttentionItem;
-use crate::controller::Decision;
+use crate::controller::{Decision, Update, status};
+use crate::hooks::{HookReceiver, HookTracker};
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
 use crate::terminal::TerminalManager;
@@ -382,6 +383,7 @@ pub fn open_terminal(
     store: State<'_, StoreState>,
     sessions: State<'_, SessionManager>,
     terminals: State<'_, TerminalManager>,
+    hooks: State<'_, HookReceiver>,
     session_id: String,
     cols: u16,
     rows: u16,
@@ -403,18 +405,58 @@ pub fn open_terminal(
         resume: session.conversation_started || has_conversation(&session.claude_session_id),
     };
     let program = launch::find_claude_from_env()?;
-    let cmd = launch::interactive_command(&program, &spec, Path::new(&session.worktree_path))?;
-    // A conversation started in the terminal is resumed by the next launch, terminal
-    // or headless.
+    let settings = hooks.settings_file(&session_id)?;
+    let cmd = launch::interactive_command(
+        &program,
+        &spec,
+        Path::new(&session.worktree_path),
+        &settings,
+    )?;
+
+    // The agent's hooks drive the session's status and attention items, as the headless
+    // stream does.
+    let (worktree, base) = (session.worktree_path.clone(), session.base_branch.clone());
+    let has_changes = Arc::new(move || git::has_changes(Path::new(&worktree), &base).unwrap_or(false));
+    let tracker = Arc::new(Mutex::new(HookTracker::default()));
+    let apply = Arc::new(Mutex::new(sessions.terminal_updates(&session_id)));
+    let send = {
+        let apply = apply.clone();
+        move |updates: Vec<Update>| {
+            if let Ok(mut apply) = apply.lock() {
+                updates.into_iter().for_each(&mut *apply);
+            }
+        }
+    };
+    {
+        let (tracker, has_changes, send) = (tracker.clone(), has_changes.clone(), send.clone());
+        hooks.register(&session_id, move |input| {
+            let updates = tracker.lock().map(|mut t| t.on_hook(input, &*has_changes));
+            send(updates.unwrap_or_default());
+        });
+    }
+
     let store = store.inner().clone();
+    let receiver = hooks.inner().clone();
+    let send_last = send.clone();
     let (id, claude_id) = (session.id.clone(), session.claude_session_id.clone());
-    terminals.open(&session_id, cmd, cols, rows, move || {
+    let opened = terminals.open(&session_id, cmd, cols, rows, move || {
+        receiver.unregister(&id);
+        // A conversation started in the terminal is resumed by the next launch, terminal
+        // or headless.
         if has_conversation(&claude_id)
             && let Ok(s) = store.lock()
         {
             let _ = s.mark_conversation_started(&id);
         }
-    })
+        let updates = tracker.lock().map(|mut t| t.on_exit(&*has_changes));
+        send_last(updates.unwrap_or_default());
+    });
+    match opened {
+        // Up and waiting for the user's first message.
+        Ok(()) => send(vec![Update::Status(status::IDLE)]),
+        Err(_) => hooks.unregister(&session_id),
+    }
+    opened
 }
 
 /// Sends keystrokes or pasted text to the session's terminal.

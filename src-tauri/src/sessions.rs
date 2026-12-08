@@ -188,6 +188,12 @@ impl SessionManager {
         }
     }
 
+    /// Saves and reports updates for a session running in a terminal (from its hooks), as
+    /// for a headless process's. It never sends `Exited`, so no process is forgotten.
+    pub fn terminal_updates(&self, session_id: &str) -> impl FnMut(Update) + Send + 'static {
+        self.update_handler(session_id, true, u64::MAX)
+    }
+
     #[cfg(test)]
     pub fn is_running(&self, session_id: &str) -> bool {
         lock(&self.running)
@@ -317,6 +323,8 @@ impl SessionManager {
                     );
                     r
                 }
+                // Reported as an attention item (below).
+                Update::TurnFailed(_) => Ok(()),
                 Update::Problem(message) => {
                     eprintln!("[session {id}] {message}");
                     send("session-problem", json!({ "message": message }));
