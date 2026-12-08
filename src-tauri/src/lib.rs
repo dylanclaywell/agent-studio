@@ -122,6 +122,7 @@ pub fn run() {
             commands::list_settings_files,
             commands::open_settings_file,
             commands::create_local_settings,
+            commands::open_shell,
             commands::default_working_mode,
             commands::remove_session,
             commands::open_terminal,

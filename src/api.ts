@@ -72,6 +72,9 @@ export const api = {
   submitReview: (sessionId: string, summary: string | null, approve: boolean) =>
     invoke<SubmittedReview>("submit_review", { sessionId, summary, approve }),
 
+  /** Opens Windows Terminal in the session's worktree. */
+  openShell: (sessionId: string) => invoke<void>("open_shell", { sessionId }),
+
   /** The Claude settings files that apply to the session, and whether each exists. */
   listSettingsFiles: (sessionId: string) =>
     invoke<SettingsFile[]>("list_settings_files", { sessionId }),

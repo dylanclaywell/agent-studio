@@ -237,6 +237,22 @@ pub fn list_settings_files(store: State<'_, StoreState>, session_id: String) -> 
     Ok(settings::list(Path::new(&worktree)))
 }
 
+/// Opens Windows Terminal in the session's worktree, with the user's default profile.
+#[tauri::command]
+pub fn open_shell(store: State<'_, StoreState>, session_id: String) -> AppResult<()> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    shell_command(Path::new(&worktree))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| AppError::Invalid(format!("could not open Windows Terminal (wt): {e}")))
+}
+
+fn shell_command(worktree: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("wt");
+    cmd.arg("-d").arg(worktree);
+    cmd
+}
+
 /// Opens one of a session's settings files in the default editor.
 #[tauri::command]
 pub fn open_settings_file(
@@ -510,6 +526,14 @@ mod tests {
             let attribute = source[..at].lines().last().unwrap();
             assert_eq!(attribute, "#[tauri::command(async)]", "{name}");
         }
+    }
+
+    #[test]
+    fn the_shell_opens_windows_terminal_in_the_worktree() {
+        let cmd = shell_command(Path::new("C:/repo/.claude/worktrees/feat"));
+        assert_eq!(cmd.get_program(), "wt");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, ["-d", "C:/repo/.claude/worktrees/feat"]);
     }
 
     #[test]

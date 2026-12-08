@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { modeLabel, type Session } from "../types";
+import { Bot, FolderOpen, GitCompare, Trash2 } from "@lucide/vue";
 
 defineProps<{ session: Session; repoName: string | null }>();
 const emit = defineEmits<{ remove: []; open: []; review: [] }>();
@@ -31,28 +32,28 @@ const emit = defineEmits<{ remove: []; open: []; review: [] }>();
       </div>
       <div class="flex shrink-0 gap-2">
         <button
-          class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
           @click="emit('open')"
         >
-          Terminal
+          <Bot class="size-3.5" /> Terminal
         </button>
         <button
-          class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
           @click="emit('review')"
         >
-          Review
+          <GitCompare class="size-3.5" /> Review
         </button>
         <button
-          class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
           @click="revealItemInDir(session.worktreePath)"
         >
-          Show folder
+          <FolderOpen class="size-3.5" /> Show folder
         </button>
         <button
-          class="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
+          class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
           @click="emit('remove')"
         >
-          Remove
+          <Trash2 class="size-3.5" /> Remove
         </button>
       </div>
     </div>

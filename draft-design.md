@@ -324,6 +324,7 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `open_terminal` | `{ sessionId, cols, rows }` | Start the session's agent in its terminal (resuming the conversation if there is one); does nothing if it's open. |
 | Command | `write_terminal` / `resize_terminal` / `close_terminal` | `{ sessionId, data }` / `{ sessionId, cols, rows }` / `{ sessionId }` | Keystrokes from xterm.js (also feed the outbox's dirty tracking) / resize / close, which ends the agent. |
 | Command | `terminal_outbox` / `put_in_terminal_input` | `{ sessionId }` / `{ sessionId, id }` | What's waiting to be sent and why / paste that waiting message without Enter. |
+| Command | `open_shell` | `{ sessionId }` | Open Windows Terminal (`wt -d`) in the worktree, for the user's own commands. |
 | Command | `remove_session` | `{ sessionId, force, deleteBranch }` | Close the terminal and wait for the agent to end, then remove the worktree (and branch). |
 | Event | `terminal-output` / `terminal-exited` | `{ sessionId, data }` / `{ sessionId, code }` | Terminal output / the agent's process ended. |
 | Event | `terminal-outbox` | `{ sessionId, outbox }` | The session's outbox changed (waiting, why, sent, failed). |
@@ -439,7 +440,8 @@ Built on the headless stream; items 1, 2, 3 (approval cards) and 6 were replaced
 * **Merge strategy** settings (squash, merge commit) per repo.
 * **Plan panel layout:** drag to resize and a full-size view.
 * **Specs folder setting:** `.claude/specs` is fixed; a per-repo override if another layout is needed.
-* **Status line (next):** a `statusLine` command in the per-launch settings gets cost, duration, lines changed, context use and model on every update (terminal spike, finding 11). That brings back per-session cost and adds context use.
+* **Shell choice for other users:** the Shell button always runs Windows Terminal (`wt -d`); its default profile picks the shell. If others use the app (a team demo came up: half use PowerShell, some cmd, mostly not through Windows Terminal), add a fallback when `wt` is missing (PowerShell in a new console in the worktree) or a setting: Windows Terminal, PowerShell or cmd.
+* **Status line (not planned):** a `statusLine` command in the per-launch settings gets cost, duration, lines changed, context use and model on every update (terminal spike, finding 11). Skipped (Dec 2026): not needed for the workflow; `/usage` in the terminal, or the user's own `statusLine` in `~/.claude/settings.json` (which the app's terminals show), covers it. Worth revisiting only for cross-session numbers on the dashboard.
 * **Terminal-path gaps:** Backspace still counts as unsent input, so the outbox waits until Enter or Ctrl+C; the outbox is in memory only; the input shapes of `StopFailure`, `PostToolUseFailure` and `PermissionDenied` are from the docs, not captured; the terminal is always dark.
 * **Activity log of automatic approvals (dropped with the stream):** the headless stream reported each tool's permission decision (mode vs. classifier). Whether hooks carry it is unverified.
 * **Backlog view and a project manager agent:** read and edit the repo's drbacklog backlog in the app (by running the drbacklog server and calling its tools), and a per-repo terminal agent in the main checkout for docs and backlog work. The app must never remove that checkout or its branch.

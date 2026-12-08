@@ -22,6 +22,7 @@ import CommentComposer from "./CommentComposer.vue";
 import SubmitReview from "./SubmitReview.vue";
 import OutboxBanner from "./OutboxBanner.vue";
 import { onSessionEvent } from "../sessionEvents";
+import { Bot, Check, RefreshCw, Send } from "@lucide/vue";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; terminal: [] }>();
@@ -300,35 +301,35 @@ const STATUS_COLORS: Record<string, string> = {
         </button>
       </div>
       <button
-        class="shrink-0 rounded bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+        class="inline-flex shrink-0 items-center gap-1 rounded bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
         :disabled="!counts.toSend || submitBusy"
         :title="counts.toSend ? 'Send the draft comments to the agent as one message' : 'No draft comments to send'"
         @click="openSubmit(false)"
       >
-        Submit review<template v-if="counts.toSend"> ({{ counts.toSend }})</template>
+        <Send class="size-3.5" /> Submit review<template v-if="counts.toSend"> ({{ counts.toSend }})</template>
       </button>
       <button
-        class="shrink-0 rounded border border-emerald-400 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:border-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950"
+        class="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-400 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:border-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950"
         :disabled="submitBusy"
         title="Tell the agent the changes are approved (any drafts go with it as suggestions)"
         @click="openSubmit(true)"
       >
-        Approve
+        <Check class="size-3.5" /> Approve
       </button>
       <button
-        class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        class="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
         :disabled="loading"
         title="Reload the changes"
         @click="reload"
       >
-        ↻ Refresh
+        <RefreshCw class="size-3.5" /> Refresh
       </button>
       <button
-        class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        class="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
         title="Work with the agent in its own interface, in a terminal"
         @click="emit('terminal')"
       >
-        Terminal
+        <Bot class="size-3.5" /> Terminal
       </button>
     </header>
 
