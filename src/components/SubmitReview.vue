@@ -36,7 +36,7 @@ function onKeydown(e: KeyboardEvent) {
       <template v-if="approve">
         Tells the agent the changes are approved and leaves the next step to it<template v-if="toSend">,
           with {{ toSend }} comment{{ toSend === 1 ? "" : "s" }} as suggestions</template>.
-        Then opens its terminal.
+        Then switches to the Agent tab.
       </template>
       <template v-else>
         Sends {{ toSend }} comment{{ toSend === 1 ? "" : "s" }} to the agent as one message.

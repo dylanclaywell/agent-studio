@@ -504,7 +504,7 @@ function commentCard(c: ReviewComment): HTMLElement {
   if (c.status === "submitted" && c.missedReply) {
     // Nothing blocks silently: the turn ended, so the answer went somewhere else.
     const note = el("div", "thread-waiting thread-missed", "The agent's turn ended without a reply here. ");
-    const link = el("button", "thread-link", "Look in the terminal");
+    const link = el("button", "thread-link", "Look in the Agent tab");
     onPress(link, () => emit("openTerminal"));
     note.append(link);
     thread.append(note);

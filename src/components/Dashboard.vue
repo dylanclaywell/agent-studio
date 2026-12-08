@@ -32,7 +32,7 @@ const KINDS: Record<AttentionItem["kind"], { label: string; style: string; revie
   REVIEW_READY: { label: "Ready", style: "border-emerald-300 dark:border-emerald-800", review: true },
 };
 
-/** Ready-for-review items open the review; the rest are answered in the terminal. */
+/** Ready-for-review items open the review; the rest are answered in the Agent tab. */
 function openItem(session: Session, item: AttentionItem) {
   if (KINDS[item.kind].review) emit("review", session);
   else emit("open", session);
@@ -61,7 +61,7 @@ function openItem(session: Session, item: AttentionItem) {
           <span class="text-xs font-semibold uppercase">{{ KINDS[item.kind].label }}</span>
           <span class="min-w-0 flex-1 truncate">{{ item.summary }}</span>
           <span class="text-xs text-zinc-500">
-            {{ KINDS[item.kind].review ? "Review →" : "Terminal →" }}
+            {{ KINDS[item.kind].review ? "Review →" : "Agent →" }}
           </span>
         </button>
       </div>

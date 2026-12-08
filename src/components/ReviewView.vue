@@ -22,7 +22,8 @@ import CommentComposer from "./CommentComposer.vue";
 import SubmitReview from "./SubmitReview.vue";
 import OutboxBanner from "./OutboxBanner.vue";
 import { onSessionEvent } from "../sessionEvents";
-import { Bot, Check, RefreshCw, Send } from "@lucide/vue";
+import { ArrowLeft, Check, RefreshCw, Send } from "@lucide/vue";
+import SessionTabs from "./SessionTabs.vue";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; terminal: [] }>();
@@ -267,11 +268,12 @@ const STATUS_COLORS: Record<string, string> = {
   <div class="flex min-h-0 flex-1 flex-col">
     <header class="flex items-center gap-3 border-b border-zinc-200 px-6 py-3 dark:border-zinc-800">
       <button
-        class="rounded px-2 py-1 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
         @click="emit('back')"
       >
-        ← Sessions
+        <ArrowLeft class="size-3.5" /> Sessions
       </button>
+      <SessionTabs current="review" @agent="emit('terminal')" />
       <div class="min-w-0 flex-1">
         <h1 class="truncate text-base font-semibold">Review · {{ session.branchName }}</h1>
         <p class="truncate text-xs text-zinc-500">
@@ -324,13 +326,6 @@ const STATUS_COLORS: Record<string, string> = {
       >
         <RefreshCw class="size-3.5" /> Refresh
       </button>
-      <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-        title="Work with the agent in its own interface, in a terminal"
-        @click="emit('terminal')"
-      >
-        <Bot class="size-3.5" /> Terminal
-      </button>
     </header>
 
     <p v-if="error" class="px-6 py-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
@@ -339,8 +334,8 @@ const STATUS_COLORS: Record<string, string> = {
       class="flex items-center gap-2 border-b border-zinc-200 px-6 py-2 text-xs dark:border-zinc-800"
     >
       <span class="flex-1">
-        Review submitted with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. It goes to the agent in
-        its terminal; replies show up on the comments here.
+        Review submitted with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. It goes to the agent
+        (see the Agent tab); replies show up on the comments here.
       </span>
       <button class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="sent = null">
         Dismiss

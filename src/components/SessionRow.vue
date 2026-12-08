@@ -12,7 +12,7 @@ const emit = defineEmits<{ remove: []; open: []; review: [] }>();
     <div class="flex items-start gap-4">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
-          <button class="truncate font-medium hover:underline" title="Open the agent in its terminal" @click="emit('open')">
+          <button class="truncate font-medium hover:underline" title="Open the agent" @click="emit('open')">
             {{ session.branchName }}
           </button>
           <span
@@ -35,7 +35,7 @@ const emit = defineEmits<{ remove: []; open: []; review: [] }>();
           class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
           @click="emit('open')"
         >
-          <Bot class="size-3.5" /> Terminal
+          <Bot class="size-3.5" /> Agent
         </button>
         <button
           class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
