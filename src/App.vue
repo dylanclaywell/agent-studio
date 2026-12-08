@@ -7,12 +7,10 @@ import RepoSidebar from "./components/RepoSidebar.vue";
 import Dashboard from "./components/Dashboard.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
 import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
-import ChatView from "./components/ChatView.vue";
 import ReviewView from "./components/ReviewView.vue";
 import TerminalView from "./components/TerminalView.vue";
-import { running as inTerminal } from "./terminals";
-import { onSessionEvent, startSessionEvents } from "./chat/store";
-import { syncSession } from "./chat/sessionSync";
+import { onSessionEvent, startSessionEvents } from "./sessionEvents";
+import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
 import { saveSidebarCollapsed, savedSidebarCollapsed } from "./sidebar";
 
@@ -36,28 +34,15 @@ const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRep
 
 const openSessionId = ref<string | null>(null);
 const openSession = computed(() => sessions.value.find((s) => s.id === openSessionId.value));
-/** The attention item to scroll to when the chat opens. */
-const focusItemId = ref<string | null>(null);
-
-/** Which view of the open session is showing. */
-const openView = ref<"chat" | "review" | "terminal">("chat");
-
-function openChat(session: Session, itemId?: string) {
-  // A session in a terminal is answered there; its items come from its hooks.
-  if (inTerminal.has(session.id)) return openTerminal(session);
-  focusItemId.value = itemId ?? null;
-  openView.value = "chat";
-  openSessionId.value = session.id;
-}
+/** Which view of the open session is showing: its agent in a terminal, or its review. */
+const openView = ref<"review" | "terminal">("terminal");
 
 function openReview(session: Session) {
-  focusItemId.value = null;
   openView.value = "review";
   openSessionId.value = session.id;
 }
 
 function openTerminal(session: Session) {
-  focusItemId.value = null;
   openView.value = "terminal";
   openSessionId.value = session.id;
 }
@@ -152,25 +137,14 @@ onMounted(async () => {
         :key="`review-${openSession.id}`"
         :session="openSession"
         @back="openSessionId = null"
-        @chat="openChat(openSession)"
         @terminal="openTerminal(openSession)"
       />
       <TerminalView
-        v-else-if="openView === 'terminal'"
+        v-else
         :key="`terminal-${openSession.id}`"
         :session="openSession"
         @back="openSessionId = null"
-        @chat="openChat(openSession)"
         @review="openReview(openSession)"
-      />
-      <ChatView
-        v-else
-        :key="openSession.id"
-        :session="openSession"
-        :focus-item-id="focusItemId"
-        @back="openSessionId = null"
-        @review="openReview(openSession)"
-        @terminal="openTerminal(openSession)"
       />
     </main>
 
@@ -215,7 +189,7 @@ onMounted(async () => {
           :show-repo="selectedRepoId === null"
           :items="attention.items"
           @remove="removing = $event"
-          @open="openChat"
+          @open="openTerminal"
           @review="openReview"
         />
       </section>

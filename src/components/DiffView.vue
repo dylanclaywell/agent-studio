@@ -50,8 +50,8 @@ const emit = defineEmits<{
   composerSave: [body: string];
   composerDelete: [];
   composerCancel: [];
-  /** Show the chat, where an answer that missed its thread went. */
-  openChat: [];
+  /** Show the terminal, where an answer that missed its thread went. */
+  openTerminal: [];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -504,8 +504,8 @@ function commentCard(c: ReviewComment): HTMLElement {
   if (c.status === "submitted" && c.missedReply) {
     // Nothing blocks silently: the turn ended, so the answer went somewhere else.
     const note = el("div", "thread-waiting thread-missed", "The agent's turn ended without a reply here. ");
-    const link = el("button", "thread-link", "Look in the chat");
-    onPress(link, () => emit("openChat"));
+    const link = el("button", "thread-link", "Look in the terminal");
+    onPress(link, () => emit("openTerminal"));
     note.append(link);
     thread.append(note);
   } else if (c.status === "submitted") {

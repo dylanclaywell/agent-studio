@@ -2,7 +2,7 @@
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { modeLabel, type Session } from "../types";
 
-defineProps<{ session: Session; repoName: string | null; activity?: string | null }>();
+defineProps<{ session: Session; repoName: string | null }>();
 const emit = defineEmits<{ remove: []; open: []; review: [] }>();
 </script>
 
@@ -11,7 +11,7 @@ const emit = defineEmits<{ remove: []; open: []; review: [] }>();
     <div class="flex items-start gap-4">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
-          <button class="truncate font-medium hover:underline" title="Open chat" @click="emit('open')">
+          <button class="truncate font-medium hover:underline" title="Open the agent in its terminal" @click="emit('open')">
             {{ session.branchName }}
           </button>
           <span
@@ -25,10 +25,7 @@ const emit = defineEmits<{ remove: []; open: []; review: [] }>();
           from {{ session.baseBranch }} · {{ modeLabel(session.workingMode) }} ·
           {{ session.copiedFiles.length }} file{{ session.copiedFiles.length === 1 ? "" : "s" }} copied
         </div>
-        <div v-if="activity" class="mt-0.5 truncate text-xs text-zinc-600 dark:text-zinc-400" :title="activity">
-          {{ activity }}
-        </div>
-        <div v-else class="mt-0.5 truncate font-mono text-xs text-zinc-500" :title="session.worktreePath">
+        <div class="mt-0.5 truncate font-mono text-xs text-zinc-500" :title="session.worktreePath">
           {{ session.worktreePath }}
         </div>
       </div>
@@ -37,7 +34,7 @@ const emit = defineEmits<{ remove: []; open: []; review: [] }>();
           class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
           @click="emit('open')"
         >
-          Chat
+          Terminal
         </button>
         <button
           class="rounded px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"

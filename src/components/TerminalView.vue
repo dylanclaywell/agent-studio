@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import type { Session } from "../types";
+import { modeLabel, type Session } from "../types";
+import { useSpecs } from "../useSpecs";
+import PlanPanel from "./PlanPanel.vue";
+import InfoPanel from "./InfoPanel.vue";
 import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
 
 const props = defineProps<{ session: Session }>();
-const emit = defineEmits<{ back: []; chat: []; review: [] }>();
+const emit = defineEmits<{ back: []; review: [] }>();
 
 const container = ref<HTMLDivElement | null>(null);
 const error = ref<string | null>(null);
@@ -14,6 +17,34 @@ const starting = ref(false);
 const isRunning = computed(() => running.has(props.session.id));
 
 let observer: ResizeObserver | null = null;
+
+const mode = computed(() => props.session.currentMode ?? props.session.workingMode);
+
+// The Plan panel reloads when the status changes (a turn ended, the agent asked
+// something). It opens by itself the first time a spec appears, unless the user has
+// opened or closed it.
+const spec = useSpecs(
+  () => props.session.id,
+  () => props.session.status,
+);
+// One side panel at a time, beside the terminal (which re-fits to the space left).
+const panel = ref<"plan" | "info" | null>(null);
+let planToggled = false;
+watch(
+  () => spec.specs.value.length > 0,
+  (has) => {
+    if (has && !planToggled && panel.value === null) panel.value = "plan";
+  },
+);
+function togglePanel(which: "plan" | "info") {
+  if (which === "plan") planToggled = true;
+  panel.value = panel.value === which ? null : which;
+}
+function panelButton(which: "plan" | "info") {
+  return panel.value === which
+    ? "border-zinc-400 bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800"
+    : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800";
+}
 
 async function start() {
   error.value = null;
@@ -67,9 +98,13 @@ onUnmounted(() => {
         ← Sessions
       </button>
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-base font-semibold">Terminal · {{ session.branchName }}</h1>
+        <h1 class="truncate text-base font-semibold">{{ session.branchName }}</h1>
         <p class="truncate text-xs text-zinc-500">
-          {{ starting ? "Starting…" : isRunning ? "Agent running" : "Agent not running" }}
+          <template v-if="starting">Starting…</template>
+          <template v-else-if="isRunning">
+            {{ session.status }} · {{ mode === "plan" ? "Planning" : modeLabel(mode) }}
+          </template>
+          <template v-else>Agent not running</template>
         </p>
       </div>
       <button
@@ -89,22 +124,52 @@ onUnmounted(() => {
         Start agent
       </button>
       <button
+        class="shrink-0 rounded border px-2 py-1 text-xs"
+        :class="panelButton('plan')"
+        title="Show the spec the agent is working from (.claude/specs/ in the worktree)"
+        @click="togglePanel('plan')"
+      >
+        Plan<template v-if="spec.specs.value.length"> ({{ spec.specs.value.length }})</template>
+      </button>
+      <button
+        class="shrink-0 rounded border px-2 py-1 text-xs"
+        :class="panelButton('info')"
+        title="Session details and settings files"
+        @click="togglePanel('info')"
+      >
+        Info
+      </button>
+      <button
         class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        title="Review the session's changes"
         @click="emit('review')"
       >
         Review
       </button>
-      <button
-        class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-        @click="emit('chat')"
-      >
-        Chat
-      </button>
     </header>
     <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <OutboxBanner :session-id="session.id" />
-    <div class="min-h-0 flex-1 bg-[#0c0c0c] p-2">
-      <div ref="container" class="h-full w-full" />
+    <div class="flex min-h-0 flex-1">
+      <div class="min-h-0 min-w-0 flex-1 bg-[#0c0c0c] p-2">
+        <div ref="container" class="h-full w-full" />
+      </div>
+      <PlanPanel
+        v-if="panel === 'plan'"
+        class="w-[40%] max-w-2xl shrink-0"
+        :specs="spec.specs.value"
+        :selected="spec.selected.value"
+        :text="spec.text.value"
+        :error="spec.error.value"
+        @select="spec.select"
+        @refresh="spec.reload"
+        @close="togglePanel('plan')"
+      />
+      <InfoPanel
+        v-else-if="panel === 'info'"
+        class="w-[40%] max-w-md shrink-0"
+        :session="session"
+        @close="togglePanel('info')"
+      />
     </div>
   </div>
 </template>

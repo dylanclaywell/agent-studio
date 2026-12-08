@@ -16,8 +16,7 @@ import type {
   SpecFile,
   WorktreePlan,
 } from "./types";
-import type { AttentionItem } from "./chat/events";
-import type { HistoryEvent } from "./chat/history";
+import type { AttentionItem } from "./events";
 import type { Outbox } from "./outbox";
 
 export const api = {
@@ -42,22 +41,6 @@ export const api = {
 
   defaultWorkingMode: (repoId?: string) =>
     invoke<PermissionMode>("default_working_mode", { repoId }),
-
-  /** Starts the agent if needed; `plan` starts a new process in plan mode. */
-  sendMessage: (sessionId: string, text: string, plan: boolean) =>
-    invoke<void>("send_message", { sessionId, text, plan }),
-
-  interruptSession: (sessionId: string) => invoke<void>("interrupt_session", { sessionId }),
-
-  stopSession: (sessionId: string) => invoke<void>("stop_session", { sessionId }),
-
-  /** Answers the request behind an attention item; `answers` is for questions. */
-  respondPermission: (
-    itemId: string,
-    decision: PermissionDecision,
-    message?: string,
-    answers?: Record<string, string>,
-  ) => invoke<void>("respond_permission", { itemId, decision, message, answers }),
 
   /** Spec files in the session's worktree (`.claude/specs/`), newest first. */
   listSpecs: (sessionId: string) => invoke<SpecFile[]>("list_specs", { sessionId }),
@@ -100,18 +83,8 @@ export const api = {
   createLocalSettings: (sessionId: string) =>
     invoke<SettingsFile>("create_local_settings", { sessionId }),
 
-  /** The newest saved chat history row; rows up to it are earlier conversation. */
-  chatHistoryCutoff: () => invoke<number>("chat_history_cutoff"),
-
-  /** A session's saved chat events up to `upTo`, oldest first. */
-  chatHistory: (sessionId: string, upTo: number) =>
-    invoke<HistoryEvent[]>("chat_history", { sessionId, upTo }),
-
   /** Open attention items across all sessions, most urgent first. */
   listAttention: () => invoke<AttentionItem[]>("list_attention"),
-
-  setPermissionMode: (sessionId: string, mode: PermissionMode) =>
-    invoke<void>("set_permission_mode", { sessionId, mode }),
 
   /** Runs the session's agent interactively in a terminal (stopping its headless process). */
   openTerminal: (sessionId: string, cols: number, rows: number) =>
@@ -133,8 +106,6 @@ export const api = {
   /** Ends the terminal's agent process; `terminal-exited` follows. */
   closeTerminal: (sessionId: string) => invoke<void>("close_terminal", { sessionId }),
 };
-
-export type PermissionDecision = "allowOnce" | "allowForSession" | "deny" | "answer";
 
 /** Backend errors arrive as plain strings; anything else is stringified. */
 export function errorMessage(e: unknown): string {

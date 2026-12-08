@@ -21,12 +21,10 @@ import DiffView from "./DiffView.vue";
 import CommentComposer from "./CommentComposer.vue";
 import SubmitReview from "./SubmitReview.vue";
 import OutboxBanner from "./OutboxBanner.vue";
-import { running as inTerminal } from "../terminals";
-import { addUserMessage } from "../chat/chat";
-import { chatFor, onSessionEvent } from "../chat/store";
+import { onSessionEvent } from "../sessionEvents";
 
 const props = defineProps<{ session: Session }>();
-const emit = defineEmits<{ back: []; chat: []; terminal: [] }>();
+const emit = defineEmits<{ back: []; terminal: [] }>();
 
 const changes = ref<ChangeSet | null>(null);
 const error = ref<string | null>(null);
@@ -97,8 +95,6 @@ async function submitReview(summary: string) {
   submitBusy.value = true;
   try {
     const res = await api.submitReview(props.session.id, summary.trim() || null);
-    // The CLI doesn't echo messages back; the chat shows it like one typed there.
-    addUserMessage(chatFor(props.session.id), res.text);
     submitOpen.value = false;
     sent.value = res.review.commentIds.length;
     await loadComments();
@@ -179,11 +175,7 @@ function saveComment(body: string) {
   if (!c) return;
   if (c.reply && c.comment) {
     const id = c.comment.id;
-    composerAction(async () => {
-      const sent = await api.replyToComment(props.session.id, id, body);
-      // The CLI doesn't echo messages back; the chat shows it like one typed there.
-      addUserMessage(chatFor(props.session.id), sent.text);
-    });
+    composerAction(() => api.replyToComment(props.session.id, id, body));
     return;
   }
   composerAction(() =>
@@ -321,12 +313,6 @@ const STATUS_COLORS: Record<string, string> = {
       >
         Terminal
       </button>
-      <button
-        class="shrink-0 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-        @click="emit('chat')"
-      >
-        Chat
-      </button>
     </header>
 
     <p v-if="error" class="px-6 py-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
@@ -335,21 +321,9 @@ const STATUS_COLORS: Record<string, string> = {
       class="flex items-center gap-2 border-b border-zinc-200 px-6 py-2 text-xs dark:border-zinc-800"
     >
       <span class="flex-1">
-        <template v-if="inTerminal.has(session.id)">
-          Review submitted with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. It goes to the agent in
-          the terminal; replies show up on the comments here.
-        </template>
-        <template v-else>
-          Review sent with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. The agent's reply is in the chat.
-        </template>
+        Review submitted with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. It goes to the agent in
+        its terminal; replies show up on the comments here.
       </span>
-      <button
-        v-if="!inTerminal.has(session.id)"
-        class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-        @click="emit('chat')"
-      >
-        Open chat
-      </button>
       <button class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="sent = null">
         Dismiss
       </button>
@@ -450,7 +424,7 @@ const STATUS_COLORS: Record<string, string> = {
             @delete="deleteFromCard"
             @resolve="resolveComment"
             @reply="startReply"
-            @open-chat="emit('chat')"
+            @open-terminal="emit('terminal')"
             :composer="inlineComposer"
             @composer-save="saveComment"
             @composer-delete="deleteComment"

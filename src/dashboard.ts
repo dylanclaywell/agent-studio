@@ -1,9 +1,7 @@
 // How the dashboard orders sessions: by what needs the user next (design doc §5.1).
 // Pure functions, so the ordering is tested without the app.
 
-import type { AttentionItem } from "./chat/events";
-import type { ChatState } from "./chat/chat";
-import { toolSummary } from "./chat/chat";
+import type { AttentionItem } from "./events";
 import type { Session } from "./types";
 
 export interface NeedsYou {
@@ -53,24 +51,4 @@ export function groupSessions(sessions: Session[], items: AttentionItem[]): Dash
   working.sort(byUpdated);
   rest.sort(byUpdated);
   return { needsYou, working, rest };
-}
-
-/** A one-line description of what the agent is doing now, from its chat. */
-export function latestActivity(chat: ChatState | undefined): string | null {
-  if (!chat) return null;
-  if (chat.thinking) return "Thinking…";
-  for (let i = chat.items.length - 1; i >= 0; i--) {
-    const item = chat.items[i];
-    if (item.kind === "tool") {
-      const summary = toolSummary(item.name, item.input);
-      return summary === item.name ? summary : `${item.name}: ${summary}`;
-    }
-    if (item.kind === "text") {
-      const lines = item.text.trim().split("\n");
-      const last = lines[lines.length - 1].trim();
-      if (last) return last.length > 120 ? `${last.slice(0, 117)}...` : last;
-    }
-    if (item.kind === "user") return "Starting…";
-  }
-  return null;
 }

@@ -3,8 +3,8 @@
 
 import { reactive } from "vue";
 import { api } from "./api";
-import type { AttentionItem } from "./chat/events";
-import { onSessionEvent } from "./chat/store";
+import type { AttentionItem } from "./events";
+import { onSessionEvent } from "./sessionEvents";
 
 /** Most urgent first, then oldest first. Reactive. */
 export const attention = reactive<{ items: AttentionItem[] }>({ items: [] });

@@ -4,8 +4,8 @@ vi.mock("./api", () => ({ api: { listAttention: vi.fn() } }));
 
 import { api } from "./api";
 import { applyAttentionChange, attention, dropSession, itemsFor, startAttention } from "./attention";
-import { dispatch } from "./chat/store";
-import type { AttentionItem, AttentionKind } from "./chat/events";
+import { dispatch } from "./sessionEvents";
+import type { AttentionItem, AttentionKind } from "./events";
 
 const PRIORITY: Record<AttentionKind, number> = { PERMISSION: 1, QUESTION: 2, ERROR: 3, REVIEW_READY: 4 };
 

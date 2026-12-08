@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { groupSessions, latestActivity } from "./dashboard";
-import { addUserMessage, applyEvent, emptyChat } from "./chat/chat";
-import type { AttentionItem, AttentionKind, SessionEvent, StreamEvent } from "./chat/events";
+import { groupSessions } from "./dashboard";
+import type { AttentionItem, AttentionKind } from "./events";
 import type { Session, SessionStatus } from "./types";
 
 function session(id: string, status: SessionStatus, updatedAt: string): Session {
@@ -89,41 +88,5 @@ describe("dashboard grouping", () => {
     const g = groupSessions([session("a", "IDLE", t(1))], [item("x", "elsewhere", "ERROR", t(0))]);
     expect(g.needsYou).toEqual([]);
     expect(g.rest.map((s) => s.id)).toEqual(["a"]);
-  });
-});
-
-describe("latest activity", () => {
-  const stream = (event: StreamEvent): SessionEvent => ({
-    name: "session-stream",
-    sessionId: "s",
-    event: { type: "stream", parentToolUseId: null, event },
-  });
-
-  it("describes the newest tool or line of text", () => {
-    expect(latestActivity(undefined)).toBeNull();
-    const chat = emptyChat();
-    expect(latestActivity(chat)).toBeNull();
-    addUserMessage(chat, "go");
-    expect(latestActivity(chat)).toBe("Starting…");
-
-    applyEvent(chat, stream({ type: "textStart", index: 0 }));
-    applyEvent(chat, stream({ type: "textDelta", index: 0, text: "Looking around.\nReading the config  " }));
-    expect(latestActivity(chat)).toBe("Reading the config");
-
-    applyEvent(chat, stream({ type: "toolUseStart", index: 1, id: "t1", name: "Bash" }));
-    expect(latestActivity(chat)).toBe("Bash");
-    applyEvent(chat, stream({ type: "inputJsonDelta", index: 1, partialJson: '{"command":"pnpm test"}' }));
-    applyEvent(chat, stream({ type: "blockStop", index: 1 }));
-    expect(latestActivity(chat)).toBe("Bash: pnpm test");
-
-    applyEvent(chat, stream({ type: "thinkingStart", index: 2 }));
-    expect(latestActivity(chat)).toBe("Thinking…");
-  });
-
-  it("shortens a long line", () => {
-    const chat = emptyChat();
-    applyEvent(chat, stream({ type: "textStart", index: 0 }));
-    applyEvent(chat, stream({ type: "textDelta", index: 0, text: "x".repeat(300) }));
-    expect(latestActivity(chat)).toHaveLength(120);
   });
 });
