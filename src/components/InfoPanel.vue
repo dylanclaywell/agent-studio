@@ -94,8 +94,12 @@ async function rename() {
       <section>
         <h2 class="mb-1 text-xs font-semibold uppercase text-zinc-500">Session</h2>
         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-          <dt class="text-zinc-500">Branch</dt>
-          <dd class="flex min-w-0 items-center gap-2">
+          <template v-if="session.kind === 'pm'">
+            <dt class="text-zinc-500">Runs in</dt>
+            <dd>the main checkout, on whatever branch it's on</dd>
+          </template>
+          <dt v-if="session.kind !== 'pm'" class="text-zinc-500">Branch</dt>
+          <dd v-if="session.kind !== 'pm'" class="flex min-w-0 items-center gap-2">
             <span class="truncate">{{ session.branchName }} (from {{ session.baseBranch }})</span>
             <button
               v-if="!renaming"
@@ -106,7 +110,7 @@ async function rename() {
               Rename
             </button>
           </dd>
-          <dt class="text-zinc-500">Worktree</dt>
+          <dt class="text-zinc-500">{{ session.kind === "pm" ? "Folder" : "Worktree" }}</dt>
           <dd class="break-all">{{ session.worktreePath }}</dd>
           <dt class="text-zinc-500">Mode</dt>
           <dd>{{ modeLabel(mode) }}</dd>

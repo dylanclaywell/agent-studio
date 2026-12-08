@@ -175,6 +175,17 @@ Each repository's backlog is the drbacklog file the user already keeps, read and
 * **Edits** change the backlog file in the main checkout and leave it uncommitted; committing is the user's (or later the PM agent's).
 * Recorded exchanges with drbacklog 0.9.0 are in `src-tauri/tests/fixtures/drbacklog/`.
 
+
+### 5.9 Project manager
+
+One agent per repository for the big picture (the backlog, planning and breaking down features, docs) so that work needs neither a terminal outside the app nor a feature session. It's a session of kind `pm`, so it has the same terminal, hooks, status, attention items, notifications and outbox as any session.
+
+* **Where it runs:** the repository's main checkout, not a worktree. The app never removes that folder or renames its branch: Remove and Rename branch are refused for it (in the backend, before its agent is ended), and the UI doesn't offer them.
+* **One per repository,** recorded when the repository is added and, for repositories added earlier, when the app starts. A unique index allows at most one. The agent starts when its terminal is first opened, like any session.
+* **No review:** its uncommitted edits on the main checkout aren't a change set, so it has no Review tab and its turns never mark it ready for review; a finished turn just notifies.
+* **Role prompt,** appended at launch in place of the review conventions feature sessions get (`pm::SYSTEM_PROMPT`): it's the project manager, works on the backlog (through drbacklog), planning and docs, doesn't implement features, and doesn't commit, switch branches, rebase or merge unless asked, listing the files it changed instead. Merging a feature needs a clean main checkout, so its uncommitted edits block merges until they're committed.
+* **In the UI:** a **Project manager** button beside a repository's Sessions | Backlog tabs opens its Agent view, and it's pinned at the top of the dashboard so what it's waiting on shows like any session's.
+
 ---
 
 ## 6. Data Models
@@ -208,6 +219,7 @@ interface Session {
   currentMode: PermissionMode | 'plan'; // as last reported by the CLI
   copiedFiles: string[];     // manifest from .worktreeinclude
   assignedPort?: number;     // reserved; not used yet (see §10)
+  kind: 'feature' | 'pm';    // pm: the repository's project manager (§5.9)
   createdAt: string;
   updatedAt: string;
 }
@@ -424,7 +436,8 @@ The road to starting feature sessions from the backlog (§5.8).
 2. Read-only Backlog view per repository: tasks by status with priority and epic, task details, and the file picker when drbacklog won't pick one.
 3. Editing: add a task; edit title and description; move between TODO, DONE and CLOSED; priority and epic.
 4. Intake form: from a task, a headless one-shot `claude -p` proposes the branch name, options and the first message; the session starts with that message as the CLI's startup prompt.
-5. A PM terminal agent per repository in the main checkout, then the PM agent starting feature sessions.
+5. Done: a PM terminal agent per repository in the main checkout (§5.9).
+6. The PM agent starting feature sessions.
 
 ### Phase 1: Foundation
 1. Scaffold Tauri 2 + Vue 3 + Tailwind; SQLite store.

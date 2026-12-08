@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import { modeLabel, type Session } from "../types";
+import { modeLabel, sessionName, type Session } from "../types";
 import { useSpecs } from "../useSpecs";
 import PlanPanel from "./PlanPanel.vue";
 import InfoPanel from "./InfoPanel.vue";
@@ -109,9 +109,9 @@ onUnmounted(() => {
       >
         <ArrowLeft class="size-3.5" /> Sessions
       </button>
-      <SessionTabs current="agent" @review="emit('review')" />
+      <SessionTabs v-if="session.kind !== 'pm'" current="agent" @review="emit('review')" />
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-base font-semibold">{{ session.branchName }}</h1>
+        <h1 class="truncate text-base font-semibold">{{ sessionName(session) }}</h1>
         <p class="truncate text-xs text-zinc-500">
           <template v-if="starting">Starting…</template>
           <template v-else-if="isRunning">

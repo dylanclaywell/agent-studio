@@ -63,6 +63,11 @@ pub fn detect_default_base(repo: &Path) -> AppResult<String> {
     run(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
 }
 
+/// The branch the checkout at `repo` is on (`HEAD` when detached).
+pub fn current_branch(repo: &Path) -> AppResult<String> {
+    run(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+}
+
 /// Whether a worktree has anything to review against `base`: uncommitted changes
 /// (including untracked files that aren't ignored) or commits not on `base`.
 pub fn has_changes(worktree: &Path, base: &str) -> AppResult<bool> {

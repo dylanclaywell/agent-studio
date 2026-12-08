@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
-use crate::{modes, reviews};
+use crate::modes;
 
 /// How to start the CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +70,8 @@ pub struct LaunchSpec<'a> {
     pub permission_mode: &'a str,
     /// Continue an existing conversation (`--resume`) rather than start one.
     pub resume: bool,
+    /// Appended to the agent's system prompt: one line, with no quotes or percent signs.
+    pub system_prompt: &'a str,
 }
 
 /// The `--permission-mode` value for a working mode or `plan`.
@@ -115,7 +117,7 @@ pub fn interactive_command(
     args.extend(["--settings".to_string(), settings]);
     let mut cmd = match program {
         Program::Exe(path) => {
-            args.extend(["--append-system-prompt".to_string(), reviews::SYSTEM_PROMPT.to_string()]);
+            args.extend(["--append-system-prompt".to_string(), spec.system_prompt.to_string()]);
             portable_pty::CommandBuilder::new(path)
         }
         Program::CmdShim(path) => {
@@ -167,6 +169,7 @@ pub fn conversation_exists(claude_dir: &Path, claude_session_id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{pm, reviews};
     use std::ffi::OsString;
 
     const ID: &str = "8558244f-2fdd-41a9-a1ef-27fc823b87e6";
@@ -176,6 +179,7 @@ mod tests {
             claude_session_id: ID,
             permission_mode: mode,
             resume,
+            system_prompt: reviews::SYSTEM_PROMPT,
         }
     }
 
@@ -355,5 +359,8 @@ mod tests {
         assert!(text.contains("[CODE REVIEW from Agent Studio]") && text.contains("[REVIEW THREAD from Agent Studio]"));
         assert!(text.contains(reviews::REPLY_START));
         assert!(!text.contains("  "), "joined lines left a double space");
+        let pm = pm::SYSTEM_PROMPT;
+        assert!(!pm.contains(['\n', '\r', '"', '%']), "{pm}");
+        assert!(!pm.contains("  "), "joined lines left a double space");
     }
 }

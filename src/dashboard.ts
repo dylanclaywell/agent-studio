@@ -11,7 +11,8 @@ export interface DashboardRow {
   items: AttentionItem[];
 }
 
-/** Sessions in the order they were created, each with its open items. `items` must be
+/** Project managers first, then sessions in the order they were created, each with its
+ * open items. `items` must be
  * sorted most urgent first (as the attention store keeps them). */
 export function dashboardRows(sessions: Session[], items: AttentionItem[]): DashboardRow[] {
   const bySession = new Map<string, AttentionItem[]>();
@@ -22,6 +23,11 @@ export function dashboardRows(sessions: Session[], items: AttentionItem[]): Dash
   }
   return sessions
     .slice()
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        Number(b.kind === "pm") - Number(a.kind === "pm") ||
+        a.createdAt.localeCompare(b.createdAt) ||
+        a.id.localeCompare(b.id),
+    )
     .map((session) => ({ session, items: bySession.get(session.id) ?? [] }));
 }

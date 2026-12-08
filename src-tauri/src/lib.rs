@@ -9,6 +9,7 @@ mod modes;
 mod hooks;
 mod notify;
 mod outbox;
+mod pm;
 mod review;
 mod reviews;
 mod sessions;
@@ -81,6 +82,7 @@ pub fn run() {
             let db_path = app_data.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
             attention::recover(&store)?;
+            pm::ensure_all(&store)?;
             let store = Arc::new(Mutex::new(store));
 
             let handle = app.handle().clone();

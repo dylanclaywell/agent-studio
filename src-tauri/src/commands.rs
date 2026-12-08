@@ -21,7 +21,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, launch, modes};
+use crate::{backlog, git, launch, modes, pm};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -34,7 +34,9 @@ pub fn add_repository_impl(store: &Store, path: &Path) -> AppResult<Repository> 
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| top.display().to_string());
     let base = git::detect_default_base(&top)?;
-    store.insert_repository(&top.display().to_string(), &name, &base)
+    let repo = store.insert_repository(&top.display().to_string(), &name, &base)?;
+    pm::ensure(store, &repo)?;
+    Ok(repo)
 }
 
 /// Works out what creating a session would do, without changing anything.
@@ -98,6 +100,7 @@ pub fn remove_session_impl(
     delete_branch: bool,
 ) -> AppResult<()> {
     let session = store.get_session(session_id)?;
+    pm::refuse(&session, "removed")?;
     let repo = store.get_repository(&session.repo_id)?;
     worktree::remove(
         Path::new(&repo.path),
@@ -113,6 +116,7 @@ pub fn remove_session_impl(
 /// the old name and the updated session.
 pub fn rename_branch_impl(store: &Store, session_id: &str, new_name: &str) -> AppResult<(String, Session)> {
     let session = store.get_session(session_id)?;
+    pm::refuse(&session, "renamed")?;
     if [status::RUNNING, status::PLANNING, status::AWAITING_USER].contains(&session.status.as_str()) {
         return Err(AppError::Invalid(
             "the agent is in the middle of a turn; rename the branch once it's done".into(),
@@ -383,6 +387,8 @@ pub fn remove_session(
     force: bool,
     delete_branch: bool,
 ) -> AppResult<()> {
+    // Checked before the agent is ended, not only when the worktree would be deleted.
+    pm::refuse(&lock(&store)?.get_session(&session_id)?, "removed")?;
     // The agent has to end before its worktree can be deleted.
     terminals.close_and_wait(&session_id, Duration::from_secs(10))?;
     remove_session_impl(&*lock(&store)?, &session_id, force, delete_branch)?;
@@ -420,6 +426,7 @@ pub fn open_terminal(
         claude_session_id: &session.claude_session_id,
         permission_mode: &session.working_mode,
         resume: session.conversation_started || has_conversation(&session.claude_session_id),
+        system_prompt: if pm::is_pm(&session) { pm::SYSTEM_PROMPT } else { reviews::SYSTEM_PROMPT },
     };
     let program = launch::find_claude_from_env()?;
     let settings = hooks.settings_file(&session_id)?;
@@ -431,8 +438,10 @@ pub fn open_terminal(
     )?;
 
     // The agent's hooks drive the session's status and attention items.
-    let (worktree, base) = (session.worktree_path.clone(), session.base_branch.clone());
-    let has_changes = Arc::new(move || git::has_changes(Path::new(&worktree), &base).unwrap_or(false));
+    // The project manager's edits on the main checkout aren't a change set to review.
+    let (worktree, base, is_pm) = (session.worktree_path.clone(), session.base_branch.clone(), pm::is_pm(&session));
+    let has_changes =
+        Arc::new(move || !is_pm && git::has_changes(Path::new(&worktree), &base).unwrap_or(false));
     let tracker = Arc::new(Mutex::new(HookTracker::default()));
     let apply = Arc::new(Mutex::new(sessions::recorder(
         store.inner().clone(),
@@ -661,11 +670,30 @@ mod tests {
         assert_eq!(s.status, "IDLE");
         assert_eq!(s.working_mode, "auto");
         assert!(Path::new(&s.worktree_path).is_dir());
-        assert_eq!(store.list_sessions(None).unwrap().len(), 1);
+        // The repository's project manager, and the new session.
+        assert_eq!(store.list_sessions(None).unwrap().len(), 2);
 
         remove_session_impl(&store, &s.id, false, true).unwrap();
         assert!(!Path::new(&s.worktree_path).exists());
-        assert!(store.list_sessions(None).unwrap().is_empty());
+        let left = store.list_sessions(None).unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(pm::is_pm(&left[0]));
+    }
+
+    #[test]
+    fn the_project_manager_is_never_removed_or_renamed() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+        let manager = store.pm_session(&r.id).unwrap().expect("added with the repository");
+        assert_eq!(Path::new(&manager.worktree_path), Path::new(&r.path));
+
+        let err = remove_session_impl(&store, &manager.id, true, true).unwrap_err().to_string();
+        assert!(err.contains("main checkout"), "{err}");
+        assert!(rename_branch_impl(&store, &manager.id, "other").is_err());
+        assert!(repo.path().join(".git").exists());
+        assert_eq!(git::current_branch(repo.path()).unwrap(), "main");
+        assert!(store.get_session(&manager.id).is_ok());
     }
 
     #[test]
@@ -700,7 +728,7 @@ mod tests {
 
         assert!(create_session_impl(&store, &r.id, "feat/x", None, Some("plan")).is_err());
         assert!(!repo.path().join(".claude").exists());
-        assert!(store.list_sessions(None).unwrap().is_empty());
+        assert!(store.list_sessions(None).unwrap().iter().all(pm::is_pm));
     }
 }
 

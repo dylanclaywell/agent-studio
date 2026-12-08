@@ -20,6 +20,7 @@ function session(id: string): Session {
     updatedAt: "",
     costUsd: 0.5,
     conversationStarted: false,
+    kind: "feature",
   };
 }
 

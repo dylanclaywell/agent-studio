@@ -115,6 +115,10 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE review_comments ADD COLUMN missed_reply INTEGER NOT NULL DEFAULT 0;",
     // 10: the headless chat is gone (its history with it); Claude keeps its own transcripts
     "DROP TABLE chat_history;",
+    // 11: a session is a feature (in its own worktree) or a repository's project manager
+    // (in the main checkout); at most one project manager per repository
+    "ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'feature';
+    CREATE UNIQUE INDEX sessions_one_pm ON sessions(repo_id) WHERE kind = 'pm';",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -125,7 +129,7 @@ const LIVE_STATUSES: &[&str] = &["PLANNING", "RUNNING", "AWAITING_USER"];
 
 const SESSION_COLUMNS: &str = "id, repo_id, title, branch_name, base_branch, worktree_path,
     claude_session_id, status, working_mode, current_mode, copied_files, assigned_port,
-    created_at, updated_at, cost_usd, conversation_started";
+    created_at, updated_at, cost_usd, conversation_started, kind";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,6 +165,9 @@ pub struct Session {
     pub cost_usd: f64,
     /// The CLI has a conversation for `claude_session_id`, so the next launch resumes it.
     pub conversation_started: bool,
+    /// `feature`, in its own worktree, or `pm`, the repository's project manager in its
+    /// main checkout (design doc §5.9).
+    pub kind: String,
 }
 
 /// The fields a caller supplies when recording a new session.
@@ -261,14 +268,36 @@ impl Store {
 
     /// Records a session. The id and the Claude session id are generated here.
     pub fn insert_session(&self, s: &NewSession) -> AppResult<Session> {
+        self.insert_session_of_kind(s, "feature")
+    }
+
+    /// Records a repository's project manager session. A second one for the same
+    /// repository is refused.
+    pub fn insert_pm_session(&self, s: &NewSession) -> AppResult<Session> {
+        self.insert_session_of_kind(s, "pm")
+    }
+
+    /// The repository's project manager session, if it has one.
+    pub fn pm_session(&self, repo_id: &str) -> AppResult<Option<Session>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE repo_id = ?1 AND kind = 'pm'"),
+                [repo_id],
+                row_to_session,
+            )
+            .optional()?)
+    }
+
+    fn insert_session_of_kind(&self, s: &NewSession, kind: &str) -> AppResult<Session> {
         let id = uuid::Uuid::new_v4().to_string();
         let claude_session_id = uuid::Uuid::new_v4().to_string();
         let copied = serde_json::to_string(s.copied_files)
             .map_err(|e| AppError::Invalid(format!("could not encode file list: {e}")))?;
         self.conn.execute(
             "INSERT INTO sessions (id, repo_id, title, branch_name, base_branch, worktree_path,
-                 claude_session_id, status, working_mode, copied_files)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 claude_session_id, status, working_mode, copied_files, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 id,
                 s.repo_id,
@@ -279,7 +308,8 @@ impl Store {
                 claude_session_id,
                 s.status,
                 s.working_mode,
-                copied
+                copied,
+                kind
             ],
         )?;
         self.get_session(&id)
@@ -791,6 +821,7 @@ fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
         updated_at: row.get(13)?,
         cost_usd: row.get(14)?,
         conversation_started: row.get(15)?,
+        kind: row.get(16)?,
     })
 }
 

@@ -3,7 +3,13 @@ import { dashboardRows } from "./dashboard";
 import type { AttentionItem, AttentionKind } from "./events";
 import type { Session, SessionStatus } from "./types";
 
-function session(id: string, status: SessionStatus, createdAt: string, updatedAt = createdAt): Session {
+function session(
+  id: string,
+  status: SessionStatus,
+  createdAt: string,
+  updatedAt = createdAt,
+  kind: Session["kind"] = "feature",
+): Session {
   return {
     id,
     repoId: "r",
@@ -21,6 +27,7 @@ function session(id: string, status: SessionStatus, createdAt: string, updatedAt
     updatedAt,
     costUsd: 0,
     conversationStarted: true,
+    kind,
   };
 }
 
@@ -52,6 +59,11 @@ describe("dashboard rows", () => {
     expect(rows.map((r) => r.session.id)).toEqual(["first", "second", "third"]);
     // The input isn't reordered in place.
     expect(sessions[0].id).toBe("third");
+  });
+
+  it("pins project managers above the sessions, however late they were created", () => {
+    const sessions = [session("feature", "IDLE", t(1)), session("pm", "IDLE", t(5), t(5), "pm")];
+    expect(dashboardRows(sessions, []).map((r) => r.session.id)).toEqual(["pm", "feature"]);
   });
 
   it("puts each session's open items on its row, most urgent first", () => {

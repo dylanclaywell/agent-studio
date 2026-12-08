@@ -55,6 +55,14 @@ export interface Session {
   costUsd: number;
   /** The CLI has a conversation for this session, so the next start resumes it. */
   conversationStarted: boolean;
+  /** A feature in its own worktree, or the repository's project manager in its main
+   *  checkout (design doc §5.9), which is never removed, renamed or reviewed. */
+  kind: "feature" | "pm";
+}
+
+/** What a session is called: its branch, or "Project manager". */
+export function sessionName(s: Session): string {
+  return s.kind === "pm" ? "Project manager" : s.branchName;
 }
 
 export interface WorktreePlan {
