@@ -2,10 +2,17 @@ name: Release
 
 # release-please keeps a release PR open from the Conventional Commits on main. Merging
 # it tags the release, and then the Windows installer is built and attached to it.
+# Run by hand with a tag to build the installer for an existing release (one whose
+# build failed or was cancelled).
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, e.g. agent-studio-v0.2.0
+        required: true
 
 permissions:
   contents: write
@@ -13,11 +20,11 @@ permissions:
 
 jobs:
   release-please:
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
-      release_id: ${{ steps.release_id.outputs.id }}
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
@@ -25,24 +32,34 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      # tauri-action uploads to a release given by id without touching it. Given only a
-      # tag, it rewrites the release's name and body, which hold release-please's notes.
-      - name: Look up the release's id
-        id: release_id
-        if: ${{ steps.release.outputs.release_created == 'true' }}
+  # The release to build for: the one release-please just created, or the tag given by
+  # hand. tauri-action uploads to a release given by id without touching it; given only
+  # a tag, it rewrites the release's name and body, which hold release-please's notes.
+  release:
+    needs: release-please
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created == 'true') }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+      id: ${{ steps.find.outputs.id }}
+    steps:
+      - id: find
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
-        run: echo "id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)" >> "$GITHUB_OUTPUT"
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    needs: release
+    if: ${{ always() && needs.release.result == 'success' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.release.outputs.tag }}
 
       # pnpm (the version in package.json's packageManager), Node, and `pnpm install`,
       # which uses the lockfile as is in CI.
@@ -66,5 +83,5 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          releaseId: ${{ needs.release-please.outputs.release_id }}
-          tagName: ${{ needs.release-please.outputs.tag_name }}
+          releaseId: ${{ needs.release.outputs.id }}
+          tagName: ${{ needs.release.outputs.tag }}
