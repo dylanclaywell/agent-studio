@@ -3,13 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tauri::State;
 
 use crate::attention::AttentionItem;
 use crate::controller::{Decision, Update, status};
-use crate::hooks::{HookReceiver, HookTracker};
+use crate::hooks::{HookReceiver, HookTracker, TranscriptTail};
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
 use crate::terminal::TerminalManager;
@@ -438,8 +440,11 @@ pub fn open_terminal(
     let store = store.inner().clone();
     let receiver = hooks.inner().clone();
     let send_last = send.clone();
+    let alive = Arc::new(AtomicBool::new(true));
     let (id, claude_id) = (session.id.clone(), session.claude_session_id.clone());
+    let (tracker_last, has_changes_last, alive_last) = (tracker.clone(), has_changes.clone(), alive.clone());
     let opened = terminals.open(&session_id, cmd, cols, rows, move || {
+        alive_last.store(false, Ordering::Relaxed);
         receiver.unregister(&id);
         // A conversation started in the terminal is resumed by the next launch, terminal
         // or headless.
@@ -448,15 +453,40 @@ pub fn open_terminal(
         {
             let _ = s.mark_conversation_started(&id);
         }
-        let updates = tracker.lock().map(|mut t| t.on_exit(&*has_changes));
+        let updates = tracker_last.lock().map(|mut t| t.on_exit(&*has_changes_last));
         send_last(updates.unwrap_or_default());
     });
     match opened {
-        // Up and waiting for the user's first message.
-        Ok(()) => send(vec![Update::Status(status::IDLE)]),
+        Ok(()) => {
+            // Up and waiting for the user's first message.
+            send(vec![Update::Status(status::IDLE)]);
+            watch_transcript(alive, tracker, has_changes, send);
+        }
         Err(_) => hooks.unregister(&session_id),
     }
     opened
+}
+
+/// Interrupts and rejected prompts fire no hook: while the terminal runs, the
+/// conversation's transcript is read for them.
+fn watch_transcript(
+    alive: Arc<AtomicBool>,
+    tracker: Arc<Mutex<HookTracker>>,
+    has_changes: Arc<dyn Fn() -> bool + Send + Sync>,
+    send: impl Fn(Vec<Update>) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let mut tail = TranscriptTail::default();
+        while alive.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(300));
+            let path = tracker.lock().ok().and_then(|t| t.transcript_path().map(Path::to_path_buf));
+            let Some(path) = path else { continue };
+            for line in tail.read_new(&path) {
+                let updates = tracker.lock().map(|mut t| t.on_transcript_line(&line, &*has_changes));
+                send(updates.unwrap_or_default());
+            }
+        }
+    });
 }
 
 /// Sends keystrokes or pasted text to the session's terminal.

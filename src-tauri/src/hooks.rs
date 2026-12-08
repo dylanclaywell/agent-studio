@@ -10,8 +10,14 @@
 //! `PostToolUse` by tool name. `StopFailure`, `PostToolUseFailure` and
 //! `PermissionDenied` weren't captured; only `hook_event_name` and `tool_name` are relied
 //! on, and `error` is read if present.
+//!
+//! Interrupts and rejected prompts fire no hook. They're read from the conversation's
+//! transcript ([`TranscriptTail`]): a rejection is a `tool_result` with
+//! `toolDenialKind`, and a turn cut short ends with a user line
+//! `[Request interrupted by user]` (or `… for tool use]`).
 
 use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -139,6 +145,9 @@ pub struct HookTracker {
     pending: Vec<Pending>,
     mode: Option<String>,
     next_request: u64,
+    /// A turn is running: from a prompt until it stops, fails or is interrupted.
+    in_turn: bool,
+    transcript: Option<PathBuf>,
 }
 
 impl HookTracker {
@@ -153,12 +162,17 @@ impl HookTracker {
             self.mode = Some(mode.to_string());
             updates.push(Update::Mode(mode.to_string()));
         }
+        if self.transcript.is_none() {
+            self.transcript = field("transcript_path").map(PathBuf::from);
+        }
         match field("hook_event_name").unwrap_or("") {
             "UserPromptSubmit" => {
+                self.in_turn = true;
                 self.resolve_all(&mut updates);
                 updates.push(Update::Status(self.working()));
             }
             "PermissionRequest" => {
+                self.in_turn = true;
                 self.next_request += 1;
                 let request_id = format!("hook-{}", self.next_request);
                 let tool_name = field("tool_name").unwrap_or("a tool").to_string();
@@ -198,23 +212,62 @@ impl HookTracker {
                 }
             }
             "Stop" => {
+                self.in_turn = false;
                 self.resolve_all(&mut updates);
                 updates.push(Update::Status(at_rest(has_changes)));
             }
             "StopFailure" => {
+                self.in_turn = false;
                 self.resolve_all(&mut updates);
                 let error = field("error").unwrap_or("the API request failed");
                 updates.push(Update::Status(status::ERROR));
                 updates.push(Update::TurnFailed(format!("The agent's turn failed: {error}")));
             }
-            "SessionEnd" => self.resolve_all(&mut updates),
+            "SessionEnd" => {
+                self.in_turn = false;
+                self.resolve_all(&mut updates);
+            }
             _ => {}
+        }
+        updates
+    }
+
+    /// The conversation's transcript, once a hook has named it.
+    pub fn transcript_path(&self) -> Option<&Path> {
+        self.transcript.as_deref()
+    }
+
+    /// The updates a new transcript line means: a rejected prompt is no longer waiting,
+    /// and an interrupt ends the turn. Lines while no turn runs are ignored, so a late
+    /// one can't end the next turn.
+    pub fn on_transcript_line(&mut self, line: &Value, has_changes: &dyn Fn() -> bool) -> Vec<Update> {
+        let mut updates = Vec::new();
+        if !self.in_turn || line.get("type").and_then(Value::as_str) != Some("user") {
+            return updates;
+        }
+        let content = line.pointer("/message/content").and_then(Value::as_array);
+        let items = content.map(Vec::as_slice).unwrap_or_default();
+        let interrupted = items.iter().any(|c| {
+            c.get("type").and_then(Value::as_str) == Some("text")
+                && c.get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.starts_with("[Request interrupted by user"))
+        });
+        if interrupted {
+            self.in_turn = false;
+            self.resolve_all(&mut updates);
+            updates.push(Update::Status(at_rest(has_changes)));
+        } else if line.get("toolDenialKind").is_some() && !self.pending.is_empty() {
+            // Rejected, perhaps with instructions: the turn may go on.
+            self.resolve_all(&mut updates);
+            updates.push(Update::Status(self.working()));
         }
         updates
     }
 
     /// The updates when the terminal's process has ended: nothing can still be waiting.
     pub fn on_exit(&mut self, has_changes: &dyn Fn() -> bool) -> Vec<Update> {
+        self.in_turn = false;
         let mut updates = Vec::new();
         self.resolve_all(&mut updates);
         updates.push(Update::Status(at_rest(has_changes)));
@@ -242,6 +295,47 @@ fn at_rest(has_changes: &dyn Fn() -> bool) -> &'static str {
     if has_changes() { status::NEEDS_REVIEW } else { status::IDLE }
 }
 
+/// Reads the lines added to a transcript since the last read. It starts at the end of
+/// what's there when it's first read (the history is old news); a file that doesn't
+/// exist yet is read from its start once it does.
+#[derive(Default)]
+pub struct TranscriptTail {
+    path: Option<PathBuf>,
+    offset: u64,
+    partial: Vec<u8>,
+}
+
+impl TranscriptTail {
+    pub fn read_new(&mut self, path: &Path) -> Vec<Value> {
+        if self.path.as_deref() != Some(path) {
+            self.path = Some(path.to_path_buf());
+            self.offset = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            self.partial.clear();
+            return Vec::new();
+        }
+        let Ok(mut file) = std::fs::File::open(path) else { return Vec::new() };
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < self.offset {
+            // Replaced or truncated: start again from its end.
+            self.offset = len;
+            self.partial.clear();
+            return Vec::new();
+        }
+        let mut added = Vec::new();
+        if file.seek(SeekFrom::Start(self.offset)).is_err() || file.read_to_end(&mut added).is_err() {
+            return Vec::new();
+        }
+        self.offset += added.len() as u64;
+        self.partial.extend_from_slice(&added);
+        let Some(end) = self.partial.iter().rposition(|&b| b == b'\n') else { return Vec::new() };
+        let complete: Vec<u8> = self.partial.drain(..=end).collect();
+        String::from_utf8_lossy(&complete)
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    }
+}
+
 /// Where the app keeps per-launch settings files.
 pub fn settings_dir(app_data: &Path) -> PathBuf {
     app_data.join("hooks")
@@ -250,7 +344,6 @@ pub fn settings_dir(app_data: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     const FIXTURE: &str = include_str!("../tests/fixtures/hooks/hook-inputs.jsonl");
 
@@ -363,6 +456,97 @@ mod tests {
         );
         let unknown = run(&mut t, &json!({ "hook_event_name": "SomethingNew" }), false);
         assert!(unknown.is_empty());
+    }
+
+    const TRANSCRIPT: &str = include_str!("../tests/fixtures/hooks/transcript-excerpt.jsonl");
+
+    fn transcript_line(pred: impl Fn(&Value) -> bool) -> Value {
+        TRANSCRIPT
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| pred(v))
+            .unwrap()
+    }
+
+    fn interrupt_line() -> Value {
+        transcript_line(|v| v.get("interruptedMessageId").is_some())
+    }
+
+    fn rejection_line() -> Value {
+        transcript_line(|v| v.get("toolDenialKind").is_some())
+    }
+
+    fn on_line(t: &mut HookTracker, line: &Value, changes: bool) -> Vec<String> {
+        t.on_transcript_line(line, &|| changes).iter().map(describe).collect()
+    }
+
+    #[test]
+    fn an_interrupt_in_the_transcript_ends_the_turn() {
+        let mut t = HookTracker::default();
+        assert!(on_line(&mut t, &interrupt_line(), true).is_empty(), "no turn running");
+        run(&mut t, &hook("UserPromptSubmit", json!({ "transcript_path": "C:\\t.jsonl" })), false);
+        assert_eq!(t.transcript_path(), Some(Path::new("C:\\t.jsonl")));
+        run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
+        assert_eq!(on_line(&mut t, &interrupt_line(), true), ["resolved hook-1", "status NEEDS_REVIEW"]);
+        assert!(on_line(&mut t, &interrupt_line(), true).is_empty(), "already over");
+    }
+
+    #[test]
+    fn a_rejection_in_the_transcript_clears_the_request_and_the_turn_may_go_on() {
+        let mut t = HookTracker::default();
+        run(&mut t, &hook("UserPromptSubmit", json!({})), false);
+        assert!(on_line(&mut t, &rejection_line(), false).is_empty(), "nothing was waiting");
+        run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "ExitPlanMode" })), false);
+        assert_eq!(on_line(&mut t, &rejection_line(), false), ["resolved hook-1", "status RUNNING"]);
+        // The recorded rejection was followed by the interrupt line.
+        let after_rejection = TRANSCRIPT
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .skip_while(|v| v.get("toolDenialKind").is_none())
+            .nth(1)
+            .unwrap();
+        assert_eq!(on_line(&mut t, &after_rejection, false), ["status IDLE"]);
+    }
+
+    #[test]
+    fn other_transcript_lines_change_nothing() {
+        let mut t = HookTracker::default();
+        run(&mut t, &hook("UserPromptSubmit", json!({})), false);
+        let quiet: Vec<String> = TRANSCRIPT
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v.get("interruptedMessageId").is_none() && v.get("toolDenialKind").is_none())
+            .filter(|v| !v.to_string().contains("[Request interrupted by user"))
+            .flat_map(|v| on_line(&mut t, &v, false))
+            .collect();
+        assert!(quiet.is_empty(), "{quiet:?}");
+    }
+
+    #[test]
+    fn the_tail_reads_only_complete_new_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let mut tail = TranscriptTail::default();
+        assert!(tail.read_new(&path).is_empty(), "not there yet");
+        std::fs::write(&path, "{\"a\":1}\n").unwrap();
+        assert_eq!(tail.read_new(&path), [json!({ "a": 1 })], "created later: read from the start");
+
+        let mut tail = TranscriptTail::default();
+        assert!(tail.read_new(&path).is_empty(), "existing history is skipped");
+        let append = |s: &str| {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            f.write_all(s.as_bytes()).unwrap();
+        };
+        append("{\"b\":2}\n{\"c\":");
+        assert_eq!(tail.read_new(&path), [json!({ "b": 2 })]);
+        append("3}\nnot json\n");
+        assert_eq!(tail.read_new(&path), [json!({ "c": 3 })]);
+        assert!(tail.read_new(&path).is_empty());
+        std::fs::write(&path, "").unwrap();
+        assert!(tail.read_new(&path).is_empty(), "truncated");
+        append("{\"d\":4}\n");
+        assert_eq!(tail.read_new(&path), [json!({ "d": 4 })]);
     }
 
     #[test]
