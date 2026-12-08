@@ -1,20 +1,35 @@
 <script setup lang="ts">
-// A repository's backlog, read through drbacklog (design doc §5.8). Read-only for now.
-import { computed, onMounted, reactive, ref } from "vue";
-import { ChevronDown, ChevronRight, RefreshCw } from "@lucide/vue";
+// A repository's backlog, read through drbacklog (design doc §5.8): a list grouped by
+// status or epic, and the selected task in a panel beside it. Read-only for now.
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleSlash, RefreshCw, X } from "@lucide/vue";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../api";
-import type { Backlog, Repository } from "../types";
-import { epicTitle, groupByStatus, relativePath, unresolvedReason } from "../backlog";
+import type { Backlog, BacklogTask, Repository, TaskPriority, TaskStatus } from "../types";
+import {
+  STATUS_LABELS,
+  type Grouping,
+  epicTitle,
+  excerpt,
+  groupByEpic,
+  groupByStatus,
+  relativePath,
+  saveGrouping,
+  savedGrouping,
+  unresolvedReason,
+} from "../backlog";
+import { externalLink, renderMarkdown } from "../plan";
 
 const props = defineProps<{ repo: Repository }>();
 
 const backlog = ref<Backlog | null>(null);
 const error = ref<string | null>(null);
 const busy = ref(false);
-/** Tasks whose details are open. */
-const openTasks = reactive(new Set<number>());
-/** Done and Closed start folded: To do is what's worked from. */
-const folded = reactive(new Set<string>(["DONE", "CLOSED"]));
+const grouping = ref<Grouping>(savedGrouping());
+watch(grouping, (g) => saveGrouping(g));
+/** Group keys folded shut. Done and Closed start folded: To do is what's worked from. */
+const folded = reactive(new Set<string>(["status:DONE", "status:CLOSED"]));
+const selectedId = ref<number | null>(null);
 
 async function run(fn: () => Promise<Backlog>) {
   busy.value = true;
@@ -33,7 +48,6 @@ const choose = (file: string, create: boolean) =>
   run(() => api.chooseBacklogFile(props.repo.id, file, create));
 
 const data = computed(() => (backlog.value?.kind === "loaded" ? backlog.value.data : null));
-const groups = computed(() => (data.value ? groupByStatus(data.value.tasks) : []));
 const unresolved = computed(() => (backlog.value?.kind === "unresolved" ? backlog.value : null));
 /** A missing file drbacklog resolved to, which can be started as a new backlog. */
 const creatable = computed(() => {
@@ -41,118 +55,354 @@ const creatable = computed(() => {
   return u?.active && !u.candidates.includes(u.active) ? u.active : null;
 });
 
-function toggle<T>(set: Set<T>, v: T) {
-  if (set.has(v)) set.delete(v);
-  else set.add(v);
+interface Group {
+  key: string;
+  label: string;
+  tasks: BacklogTask[];
+  /** Epic progress: finished of counted. */
+  progress?: { done: number; total: number };
+}
+
+const groups = computed<Group[]>(() => {
+  const d = data.value;
+  if (!d) return [];
+  if (grouping.value === "epic") {
+    return groupByEpic(d.tasks, d.epics).map((g) => ({
+      key: `epic:${g.epicId ?? "none"}`,
+      label: g.label,
+      tasks: g.tasks,
+      progress: { done: g.done, total: g.total },
+    }));
+  }
+  return groupByStatus(d.tasks).map((g) => ({ key: `status:${g.status}`, label: g.label, tasks: g.tasks }));
+});
+
+const todoCount = computed(() => data.value?.tasks.filter((t) => t.status === "TODO").length ?? 0);
+/** The tasks showing, top to bottom, for moving the selection with the arrow keys. */
+const visible = computed(() => groups.value.flatMap((g) => (folded.has(g.key) ? [] : g.tasks)));
+const selected = computed(() => data.value?.tasks.find((t) => t.id === selectedId.value) ?? null);
+
+// A task that's gone after a refresh closes the panel.
+watch(data, () => {
+  if (selectedId.value !== null && !selected.value) selectedId.value = null;
+});
+
+function toggleFold(key: string) {
+  if (folded.has(key)) folded.delete(key);
+  else folded.add(key);
+}
+
+const list = ref<HTMLElement | null>(null);
+
+async function select(id: number | null) {
+  selectedId.value = id;
+  if (id === null) return;
+  await nextTick();
+  list.value?.querySelector(`[data-task="${id}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+function onKey(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    select(null);
+    return;
+  }
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  const tasks = visible.value;
+  if (!tasks.length) return;
+  const at = tasks.findIndex((t) => t.id === selectedId.value);
+  const next = at < 0 ? 0 : Math.min(tasks.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)));
+  select(tasks[next].id);
 }
 
 const rel = (file: string) => relativePath(props.repo.path, file);
 
-const PRIORITY_STYLES: Record<string, string> = {
-  HIGH: "border-red-300 text-red-700 dark:border-red-800 dark:text-red-400",
-  MEDIUM: "border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-400",
-  LOW: "border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400",
+const PRIORITY: Record<TaskPriority, { label: string; bar: string }> = {
+  HIGH: { label: "High", bar: "bg-red-500" },
+  MEDIUM: { label: "Medium", bar: "bg-amber-400" },
+  LOW: { label: "Low", bar: "bg-zinc-400 dark:bg-zinc-500" },
 };
+
+const STATUS_ICON: Record<TaskStatus, typeof Circle> = {
+  TODO: Circle,
+  DONE: CircleCheck,
+  CLOSED: CircleSlash,
+};
+
+function onMarkdownClick(e: MouseEvent) {
+  const a = (e.target as HTMLElement).closest("a");
+  if (!a) return;
+  e.preventDefault();
+  const href = externalLink(a.getAttribute("href"));
+  if (href) openUrl(href);
+}
 
 onMounted(load);
 </script>
 
 <template>
-  <div class="py-3">
-    <div class="mb-3 flex items-center gap-2 text-xs text-zinc-500">
-      <span v-if="data" class="truncate" :title="data.file">{{ rel(data.file) }}</span>
-      <span v-else-if="busy">Reading the backlog…</span>
-      <button
-        class="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800"
-        title="Read the backlog file again"
-        :disabled="busy"
-        @click="load"
-      >
-        <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': busy }" /> Refresh
-      </button>
-    </div>
-
-    <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-
-    <div v-if="unresolved" class="space-y-3 text-sm">
-      <p>{{ unresolvedReason(repo.path, unresolved.active) }}</p>
-      <ul v-if="unresolved.candidates.length" class="space-y-1">
-        <li v-for="c in unresolved.candidates" :key="c" class="flex items-center gap-2">
-          <span class="min-w-0 flex-1 truncate" :title="c">{{ rel(c) }}</span>
+  <div class="flex min-h-0 min-w-0 flex-1">
+    <div class="flex min-w-0 flex-1 flex-col">
+      <div class="flex items-center gap-3 border-b border-zinc-200 px-6 py-2 text-xs dark:border-zinc-800">
+        <span v-if="data" class="min-w-0 truncate text-zinc-500" :title="data.file">{{ rel(data.file) }}</span>
+        <span v-if="data" class="shrink-0 tabular-nums text-zinc-500">{{ todoCount }} to do</span>
+        <span v-else-if="busy" class="text-zinc-500">Reading the backlog…</span>
+        <div class="ml-auto flex shrink-0 items-center gap-2">
+          <div
+            v-if="data"
+            class="flex rounded-md border border-zinc-200 p-0.5 dark:border-zinc-800"
+            role="radiogroup"
+            aria-label="Group tasks by"
+          >
+            <button
+              v-for="g in (['status', 'epic'] as const)"
+              :key="g"
+              role="radio"
+              :aria-checked="grouping === g"
+              class="rounded px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-zinc-500"
+              :class="grouping === g ? 'bg-zinc-200 font-medium dark:bg-zinc-800' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'"
+              @click="grouping = g"
+            >
+              {{ g === "status" ? "By status" : "By epic" }}
+            </button>
+          </div>
           <button
-            class="shrink-0 rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            class="flex items-center gap-1 rounded px-1.5 py-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800"
+            title="Read the backlog file again"
             :disabled="busy"
-            @click="choose(c, false)"
+            @click="load"
           >
-            Use this
+            <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin motion-reduce:animate-none': busy }" />
+            Refresh
           </button>
-        </li>
-      </ul>
-      <button
-        v-if="creatable"
-        class="rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-        :disabled="busy"
-        @click="choose(creatable, true)"
-      >
-        Start a new backlog at {{ rel(creatable) }}
-      </button>
-      <p class="text-xs text-zinc-500">
-        drbacklog saves the choice in .drbacklog.json in the repository, for agents too.
-      </p>
-      <details class="text-xs text-zinc-500">
-        <summary class="cursor-pointer">drbacklog's message</summary>
-        <p class="mt-1 whitespace-pre-wrap">{{ unresolved.message }}</p>
-      </details>
-    </div>
+        </div>
+      </div>
 
-    <template v-if="data">
-      <p v-if="data.tasks.length === 0" class="py-6 text-center text-sm text-zinc-500">
-        The backlog has no tasks yet.
-      </p>
-      <template v-else>
-        <section v-for="g in groups" :key="g.status" class="mb-4">
+      <div
+        ref="list"
+        class="min-h-0 flex-1 overflow-y-auto px-6 py-3 outline-none"
+        tabindex="0"
+        @keydown="onKey"
+      >
+        <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+
+        <div v-if="unresolved" class="max-w-xl space-y-3 text-sm">
+          <p>{{ unresolvedReason(repo.path, unresolved.active) }}</p>
+          <ul v-if="unresolved.candidates.length" class="space-y-1">
+            <li v-for="c in unresolved.candidates" :key="c" class="flex items-center gap-2">
+              <span class="min-w-0 flex-1 truncate" :title="c">{{ rel(c) }}</span>
+              <button
+                class="shrink-0 rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                :disabled="busy"
+                @click="choose(c, false)"
+              >
+                Use this
+              </button>
+            </li>
+          </ul>
           <button
-            class="mb-1 flex items-center gap-1 text-xs font-semibold uppercase text-zinc-500"
-            @click="toggle(folded, g.status)"
+            v-if="creatable"
+            class="rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            :disabled="busy"
+            @click="choose(creatable, true)"
           >
-            <ChevronRight v-if="folded.has(g.status)" class="h-3.5 w-3.5" />
-            <ChevronDown v-else class="h-3.5 w-3.5" />
-            {{ g.label }} ({{ g.tasks.length }})
+            Start a new backlog at {{ rel(creatable) }}
           </button>
-          <ul v-if="!folded.has(g.status)" class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <p class="text-xs text-zinc-500">
+            drbacklog saves the choice in .drbacklog.json in the repository, for agents too.
+          </p>
+          <details class="text-xs text-zinc-500">
+            <summary class="cursor-pointer">drbacklog's message</summary>
+            <p class="mt-1 whitespace-pre-wrap">{{ unresolved.message }}</p>
+          </details>
+        </div>
+
+        <p v-if="data && data.tasks.length === 0" class="py-10 text-center text-sm text-zinc-500">
+          The backlog has no tasks yet.
+        </p>
+
+        <section v-for="g in groups" :key="g.key" class="mb-5">
+          <button
+            class="mb-1 flex w-full items-center gap-2 py-1 text-left text-sm"
+            :aria-expanded="!folded.has(g.key)"
+            @click="toggleFold(g.key)"
+          >
+            <ChevronRight v-if="folded.has(g.key)" class="h-3.5 w-3.5 text-zinc-400" />
+            <ChevronDown v-else class="h-3.5 w-3.5 text-zinc-400" />
+            <span class="font-semibold">{{ g.label }}</span>
+            <span class="tabular-nums text-zinc-400">{{ g.tasks.length }}</span>
+            <template v-if="g.progress && g.progress.total">
+              <span class="ml-auto text-xs tabular-nums text-zinc-500">
+                {{ g.progress.done }} of {{ g.progress.total }} done
+              </span>
+              <span class="h-1 w-20 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+                <span
+                  class="block h-full bg-zinc-700 dark:bg-zinc-300"
+                  :style="{ width: `${(100 * g.progress.done) / g.progress.total}%` }"
+                />
+              </span>
+            </template>
+          </button>
+
+          <ul v-if="!folded.has(g.key)">
             <li v-for="t in g.tasks" :key="t.id">
               <button
-                class="flex w-full items-center gap-2 py-1.5 text-left text-sm hover:bg-zinc-50 dark:hover:bg-zinc-900"
-                @click="toggle(openTasks, t.id)"
+                class="relative flex w-full items-start gap-3 rounded-md py-2 pr-3 pl-4 text-left focus-visible:outline-2 focus-visible:outline-zinc-500"
+                :class="
+                  t.id === selectedId
+                    ? 'bg-zinc-100 dark:bg-zinc-900'
+                    : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/50'
+                "
+                :data-task="t.id"
+                :aria-current="t.id === selectedId"
+                :title="t.priority ? `${PRIORITY[t.priority].label} priority` : 'No priority set'"
+                @click="select(t.id === selectedId ? null : t.id)"
               >
-                <span class="w-10 shrink-0 text-xs text-zinc-500">#{{ t.id }}</span>
-                <span class="min-w-0 flex-1 truncate">{{ t.title }}</span>
-                <span
-                  v-if="epicTitle(data.epics, t.epicId)"
-                  class="shrink-0 truncate text-xs text-zinc-500"
-                >
-                  {{ epicTitle(data.epics, t.epicId) }}
-                </span>
                 <span
                   v-if="t.priority"
-                  class="shrink-0 rounded border px-1.5 text-[11px]"
-                  :class="PRIORITY_STYLES[t.priority]"
+                  class="absolute top-2.5 bottom-2.5 left-1 w-[3px] rounded-full"
+                  :class="PRIORITY[t.priority].bar"
+                />
+                <component
+                  :is="STATUS_ICON[t.status]"
+                  v-if="grouping === 'epic'"
+                  class="mt-0.5 h-4 w-4 shrink-0 text-zinc-400"
+                  :aria-label="STATUS_LABELS[t.status]"
+                />
+                <span class="mt-px w-8 shrink-0 text-right text-xs tabular-nums text-zinc-400">{{ t.id }}</span>
+                <span class="min-w-0 flex-1">
+                  <span
+                    class="block truncate text-sm font-medium"
+                    :class="{
+                      'text-zinc-500': t.status !== 'TODO',
+                      'line-through decoration-zinc-400': t.status === 'CLOSED',
+                    }"
+                  >
+                    {{ t.title }}
+                  </span>
+                  <span v-if="excerpt(t.description)" class="mt-0.5 block truncate text-xs text-zinc-500">
+                    {{ excerpt(t.description) }}
+                  </span>
+                </span>
+                <span
+                  v-if="grouping === 'status' && epicTitle(data!.epics, t.epicId)"
+                  class="mt-px max-w-[12rem] shrink-0 truncate text-xs text-zinc-500"
                 >
-                  {{ t.priority.toLowerCase() }}
+                  {{ epicTitle(data!.epics, t.epicId) }}
                 </span>
               </button>
-              <div v-if="openTasks.has(t.id)" class="mb-2 ml-12 space-y-2 text-sm">
-                <p v-if="t.description" class="whitespace-pre-wrap">{{ t.description }}</p>
-                <p v-else class="text-zinc-500">No description.</p>
-                <p v-if="t.resolution" class="whitespace-pre-wrap">
-                  <span class="text-zinc-500">Resolution:</span> {{ t.resolution }}
-                </p>
-                <p v-if="t.created" class="text-xs text-zinc-500">Created {{ t.created }}</p>
-              </div>
             </li>
           </ul>
         </section>
-      </template>
-    </template>
+      </div>
+    </div>
+
+    <Transition
+      enter-active-class="transition duration-150 ease-out motion-reduce:transition-none"
+      enter-from-class="translate-x-2 opacity-0"
+      leave-active-class="transition duration-100 ease-in motion-reduce:transition-none"
+      leave-to-class="translate-x-2 opacity-0"
+    >
+      <aside
+        v-if="selected && data"
+        class="flex w-[30rem] max-w-[50%] shrink-0 flex-col border-l border-zinc-200 dark:border-zinc-800"
+        aria-label="Task details"
+      >
+        <div class="flex items-center gap-2 px-6 pt-4">
+          <span class="flex items-center gap-1.5 text-xs text-zinc-500">
+            <component :is="STATUS_ICON[selected.status]" class="h-3.5 w-3.5" />
+            {{ STATUS_LABELS[selected.status] }}
+          </span>
+          <button
+            class="ml-auto rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            title="Close (Esc)"
+            @click="select(null)"
+          >
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <div class="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+          <header class="ticket mt-2 flex items-baseline gap-3">
+            <span class="ticket-number shrink-0 tabular-nums">{{ selected.id }}</span>
+            <h2 class="ticket-title min-w-0">{{ selected.title }}</h2>
+          </header>
+
+          <dl
+            class="mt-5 grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 border-y border-zinc-200 py-3 text-sm dark:border-zinc-800"
+          >
+            <dt class="text-zinc-500">Priority</dt>
+            <dd class="flex items-center gap-2">
+              <template v-if="selected.priority">
+                <span class="h-3 w-[3px] rounded-full" :class="PRIORITY[selected.priority].bar" />
+                {{ PRIORITY[selected.priority].label }}
+              </template>
+              <span v-else class="text-zinc-500">Not set</span>
+            </dd>
+            <dt class="text-zinc-500">Epic</dt>
+            <dd>
+              <span v-if="epicTitle(data.epics, selected.epicId)">{{ epicTitle(data.epics, selected.epicId) }}</span>
+              <span v-else class="text-zinc-500">None</span>
+            </dd>
+            <template v-if="selected.created">
+              <dt class="text-zinc-500">Created</dt>
+              <dd class="tabular-nums">{{ selected.created }}</dd>
+            </template>
+          </dl>
+
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <article
+            v-if="selected.description.trim()"
+            class="spec-body mt-5 text-sm leading-relaxed"
+            @click="onMarkdownClick"
+            v-html="renderMarkdown(selected.description)"
+          />
+          <p v-else class="mt-5 text-sm text-zinc-500">No description.</p>
+
+          <section v-if="selected.resolution" class="mt-6 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+            <h3 class="mb-2 text-sm font-semibold">Resolution</h3>
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <article
+              class="spec-body text-sm leading-relaxed"
+              @click="onMarkdownClick"
+              v-html="renderMarkdown(selected.resolution)"
+            />
+          </section>
+        </div>
+      </aside>
+    </Transition>
   </div>
 </template>
+
+<style scoped>
+/* The panel's one display moment: the task's number as a large ticket figure beside
+   its title, in Segoe's display cut. */
+.ticket {
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+.ticket-number {
+  font-size: 2rem;
+  line-height: 1;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  color: rgb(161 161 170); /* zinc-400 */
+}
+.ticket-number::before {
+  content: "#";
+  font-size: 0.55em;
+  vertical-align: 0.6em;
+  margin-right: 0.05em;
+}
+.ticket-title {
+  font-size: 1.375rem;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+@media (prefers-color-scheme: dark) {
+  .ticket-number {
+    color: rgb(82 82 91); /* zinc-600 */
+  }
+}
+</style>
