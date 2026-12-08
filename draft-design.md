@@ -82,12 +82,8 @@ The app is built around one question: **"What needs me next?"** Every agent even
 
 ### 5.1 Attention Dashboard
 
-The home screen is a prioritized list of sessions.
+The home screen lists sessions in **one fixed order: creation order, oldest first.** Rows never move. Branch names look alike (`feat/…`), so a list that reorders invites clicking the wrong session; grouping by what needs the user, then by recent use, was tried and dropped (Dec 2026). Each row shows its status and its open attention items, most urgent first.
 
-* **Grouping, top to bottom:**
-  1. **Needs you:** sessions with open attention items, ordered by item priority, then age.
-  2. **Working:** `RUNNING` / `PLANNING` sessions.
-  3. **Idle & done:** everything else, most recent first.
 * **Attention priority (highest first):**
   1. Permission request (agent is blocked)
   2. Agent question (agent ended its turn asking something)

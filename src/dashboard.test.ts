@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { groupSessions } from "./dashboard";
+import { dashboardRows } from "./dashboard";
 import type { AttentionItem, AttentionKind } from "./events";
 import type { Session, SessionStatus } from "./types";
 
-function session(id: string, status: SessionStatus, updatedAt: string): Session {
+function session(id: string, status: SessionStatus, createdAt: string, updatedAt = createdAt): Session {
   return {
     id,
     repoId: "r",
@@ -17,7 +17,7 @@ function session(id: string, status: SessionStatus, updatedAt: string): Session 
     currentMode: null,
     copiedFiles: [],
     assignedPort: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
+    createdAt,
     updatedAt,
     costUsd: 0,
     conversationStarted: true,
@@ -41,52 +41,30 @@ function item(id: string, sessionId: string, kind: AttentionKind, createdAt: str
 
 const t = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
 
-describe("dashboard grouping", () => {
-  it("puts sessions that need the user first, by their most urgent item, then its age", () => {
+describe("dashboard rows", () => {
+  it("lists sessions in creation order, however recently they were updated", () => {
     const sessions = [
-      session("review", "NEEDS_REVIEW", t(9)),
-      session("old-permission", "AWAITING_USER", t(1)),
-      session("crashed", "ERROR", t(8)),
-      session("new-permission", "AWAITING_USER", t(7)),
+      session("third", "RUNNING", t(3), t(9)),
+      session("first", "IDLE", t(1), t(2)),
+      session("second", "NEEDS_REVIEW", t(2), t(8)),
     ];
-    // Sorted most urgent first, as the attention store keeps them.
-    const items = [
-      item("p1", "old-permission", "PERMISSION", t(2)),
-      item("p2", "new-permission", "PERMISSION", t(5)),
-      item("e", "crashed", "ERROR", t(1)),
-      item("e2", "new-permission", "ERROR", t(0)),
-      item("r", "review", "REVIEW_READY", t(0)),
-    ];
-    const g = groupSessions(sessions, items);
-    expect(g.needsYou.map((n) => n.session.id)).toEqual([
-      "old-permission",
-      "new-permission",
-      "crashed",
-      "review",
-    ]);
-    expect(g.needsYou[1].items.map((i) => i.id)).toEqual(["p2", "e2"]);
-    expect(g.working).toEqual([]);
-    expect(g.rest).toEqual([]);
+    const rows = dashboardRows(sessions, [item("r", "second", "REVIEW_READY", t(8))]);
+    expect(rows.map((r) => r.session.id)).toEqual(["first", "second", "third"]);
+    // The input isn't reordered in place.
+    expect(sessions[0].id).toBe("third");
   });
 
-  it("splits the rest into working and idle, most recently updated first", () => {
-    const sessions = [
-      session("idle-old", "IDLE", t(1)),
-      session("running", "RUNNING", t(2)),
-      session("merged", "MERGED", t(5)),
-      session("planning", "PLANNING", t(4)),
-      // Its error was cleared, so it's just idle-looking now.
-      session("error-cleared", "ERROR", t(3)),
-    ];
-    const g = groupSessions(sessions, []);
-    expect(g.needsYou).toEqual([]);
-    expect(g.working.map((s) => s.id)).toEqual(["planning", "running"]);
-    expect(g.rest.map((s) => s.id)).toEqual(["merged", "error-cleared", "idle-old"]);
+  it("puts each session's open items on its row, most urgent first", () => {
+    const sessions = [session("a", "AWAITING_USER", t(1)), session("b", "IDLE", t(2))];
+    // Sorted most urgent first, as the attention store keeps them.
+    const items = [item("p", "a", "PERMISSION", t(5)), item("e", "a", "ERROR", t(4))];
+    const rows = dashboardRows(sessions, items);
+    expect(rows[0].items.map((i) => i.id)).toEqual(["p", "e"]);
+    expect(rows[1].items).toEqual([]);
   });
 
   it("ignores items for sessions that aren't shown (another repository)", () => {
-    const g = groupSessions([session("a", "IDLE", t(1))], [item("x", "elsewhere", "ERROR", t(0))]);
-    expect(g.needsYou).toEqual([]);
-    expect(g.rest.map((s) => s.id)).toEqual(["a"]);
+    const rows = dashboardRows([session("a", "IDLE", t(1))], [item("x", "elsewhere", "ERROR", t(0))]);
+    expect(rows).toEqual([{ session: expect.objectContaining({ id: "a" }), items: [] }]);
   });
 });
