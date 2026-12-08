@@ -25,10 +25,10 @@ use serde_json::{Value, json};
 
 use crate::controller::{Update, status};
 use crate::error::{AppError, AppResult};
-use crate::protocol::PermissionRequest;
+use crate::protocol::{PermissionRequest, TurnResult};
 
-/// The events the app listens to. `SessionStart` doesn't allow `http` hooks; the app
-/// knows when it starts the agent.
+/// The events the app listens to with `http` hooks. `SessionStart` doesn't allow them,
+/// so it gets a command hook that posts with `curl` (hooks run in Git Bash, which has it).
 const EVENTS: &[&str] = &[
     "UserPromptSubmit",
     "PermissionRequest",
@@ -127,9 +127,55 @@ impl HookReceiver {
 /// The settings that send each of [`EVENTS`] to `url`. They add to the user's own hooks.
 fn settings(url: &str) -> Value {
     let hook = json!([{ "hooks": [{ "type": "http", "url": url, "timeout": TIMEOUT_SECS }] }]);
-    let hooks: serde_json::Map<String, Value> =
+    let mut hooks: serde_json::Map<String, Value> =
         EVENTS.iter().map(|e| (e.to_string(), hook.clone())).collect();
+    // Its output would go into Claude's context, so the (empty) response is dropped.
+    let post = format!(
+        "curl -s -o /dev/null -m {TIMEOUT_SECS} -H 'Content-Type: application/json' --data-binary @- '{url}'"
+    );
+    hooks.insert(
+        "SessionStart".into(),
+        json!([{ "hooks": [{ "type": "command", "command": post, "timeout": TIMEOUT_SECS }] }]),
+    );
     json!({ "hooks": hooks })
+}
+
+/// A prompt as the user's message: a terminal reports pasted text inside
+/// `<pasted_content id="…">` lines, which are taken off.
+pub fn unwrap_pasted(prompt: &str) -> String {
+    let mut out = String::new();
+    let mut rest = prompt;
+    while let Some(start) = rest.find("<pasted_content id=\"") {
+        let after = &rest[start + "<pasted_content id=\"".len()..];
+        let Some(close) = after.find("\">") else { break };
+        let id = &after[..close];
+        let body = &after[close + 2..];
+        let end_tag = format!("</pasted_content id=\"{id}\">");
+        let Some(end) = body.find(&end_tag) else { break };
+        out.push_str(&rest[..start]);
+        let inner = &body[..end];
+        let inner = inner.strip_prefix('\n').unwrap_or(inner);
+        out.push_str(inner.strip_suffix('\n').unwrap_or(inner));
+        rest = &body[end + end_tag.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn turn_ended(result: Option<&str>, subtype: &str) -> Update {
+    Update::TurnEnded {
+        result: TurnResult {
+            subtype: subtype.into(),
+            is_error: subtype != "success" && subtype != "interrupted",
+            result: result.map(str::to_string),
+            errors: vec![],
+            total_cost_usd: None,
+            permission_denials: vec![],
+            session_id: None,
+        },
+        // The terminal shows the cost; hooks don't report it.
+        cost_usd: 0.0,
+    }
 }
 
 /// A permission, question or plan waiting in the terminal.
@@ -147,6 +193,8 @@ pub struct HookTracker {
     next_request: u64,
     /// A turn is running: from a prompt until it stops, fails or is interrupted.
     in_turn: bool,
+    /// The agent has started and can take input (`SessionStart`, after any trust dialog).
+    ready: bool,
     transcript: Option<PathBuf>,
 }
 
@@ -166,10 +214,13 @@ impl HookTracker {
             self.transcript = field("transcript_path").map(PathBuf::from);
         }
         match field("hook_event_name").unwrap_or("") {
+            "SessionStart" => self.ready = true,
             "UserPromptSubmit" => {
                 self.in_turn = true;
                 self.resolve_all(&mut updates);
                 updates.push(Update::Status(self.working()));
+                let text = unwrap_pasted(field("prompt").unwrap_or(""));
+                updates.push(Update::TurnStarted { text });
             }
             "PermissionRequest" => {
                 self.in_turn = true;
@@ -214,22 +265,34 @@ impl HookTracker {
             "Stop" => {
                 self.in_turn = false;
                 self.resolve_all(&mut updates);
+                updates.push(turn_ended(field("last_assistant_message"), "success"));
                 updates.push(Update::Status(at_rest(has_changes)));
             }
             "StopFailure" => {
                 self.in_turn = false;
                 self.resolve_all(&mut updates);
+                updates.push(turn_ended(None, "error_during_execution"));
                 let error = field("error").unwrap_or("the API request failed");
                 updates.push(Update::Status(status::ERROR));
                 updates.push(Update::TurnFailed(format!("The agent's turn failed: {error}")));
             }
             "SessionEnd" => {
-                self.in_turn = false;
-                self.resolve_all(&mut updates);
+                self.ready = false;
+                self.end_turn(&mut updates);
             }
             _ => {}
         }
         updates
+    }
+
+    /// A turn is running (or waiting on the user mid-turn).
+    pub fn in_turn(&self) -> bool {
+        self.in_turn
+    }
+
+    /// The agent has started and its input can take a message.
+    pub fn ready(&self) -> bool {
+        self.ready
     }
 
     /// The conversation's transcript, once a hook has named it.
@@ -254,8 +317,7 @@ impl HookTracker {
                     .is_some_and(|t| t.starts_with("[Request interrupted by user"))
         });
         if interrupted {
-            self.in_turn = false;
-            self.resolve_all(&mut updates);
+            self.end_turn(&mut updates);
             updates.push(Update::Status(at_rest(has_changes)));
         } else if line.get("toolDenialKind").is_some() && !self.pending.is_empty() {
             // Rejected, perhaps with instructions: the turn may go on.
@@ -267,11 +329,20 @@ impl HookTracker {
 
     /// The updates when the terminal's process has ended: nothing can still be waiting.
     pub fn on_exit(&mut self, has_changes: &dyn Fn() -> bool) -> Vec<Update> {
-        self.in_turn = false;
+        self.ready = false;
         let mut updates = Vec::new();
-        self.resolve_all(&mut updates);
+        self.end_turn(&mut updates);
         updates.push(Update::Status(at_rest(has_changes)));
         updates
+    }
+
+    /// Ends a turn cut short (interrupted, or the agent exited): nothing is waiting, and
+    /// it has no final reply.
+    fn end_turn(&mut self, updates: &mut Vec<Update>) {
+        self.resolve_all(updates);
+        if std::mem::take(&mut self.in_turn) {
+            updates.push(turn_ended(None, "interrupted"));
+        }
     }
 
     fn resolve_all(&mut self, updates: &mut Vec<Update>) {
@@ -359,6 +430,12 @@ mod tests {
             Update::PermissionPending(r) => format!("pending {} {}", r.request_id, r.tool_name),
             Update::PermissionResolved { request_id } => format!("resolved {request_id}"),
             Update::TurnFailed(m) => format!("failed {m}"),
+            Update::TurnStarted { text } => format!("started {}", text.len()),
+            Update::TurnEnded { result, .. } => format!(
+                "ended {} {}",
+                result.subtype,
+                result.result.as_deref().map_or(0, str::len)
+            ),
             _ => "other".into(),
         }
     }
@@ -377,10 +454,12 @@ mod tests {
                 // First prompt: an edit that needs permission, then the turn ends.
                 "mode default",
                 "status RUNNING",
+                "started 56",
                 "pending hook-1 Edit",
                 "status AWAITING_USER",
                 "resolved hook-1",
                 "status RUNNING",
+                "ended success 156",
                 "status NEEDS_REVIEW",
                 // A question, answered.
                 "pending hook-2 AskUserQuestion",
@@ -392,6 +471,7 @@ mod tests {
                 "pending hook-3 ExitPlanMode",
                 "status AWAITING_USER",
                 "resolved hook-3",
+                "ended interrupted 0",
             ]
         );
         let pending = inputs()
@@ -415,10 +495,10 @@ mod tests {
     fn a_turn_without_changes_ends_idle_and_the_process_exit_clears_requests() {
         let mut t = HookTracker::default();
         run(&mut t, &hook("UserPromptSubmit", json!({})), false);
-        assert_eq!(run(&mut t, &hook("Stop", json!({})), false), ["status IDLE"]);
+        assert_eq!(run(&mut t, &hook("Stop", json!({})), false), ["ended success 0", "status IDLE"]);
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
         let exit: Vec<String> = t.on_exit(&|| true).iter().map(describe).collect();
-        assert_eq!(exit, ["resolved hook-1", "status NEEDS_REVIEW"]);
+        assert_eq!(exit, ["resolved hook-1", "ended interrupted 0", "status NEEDS_REVIEW"]);
     }
 
     #[test]
@@ -428,7 +508,7 @@ mod tests {
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
         assert_eq!(
             run(&mut t, &hook("UserPromptSubmit", json!({})), false),
-            ["resolved hook-1", "status RUNNING"]
+            ["resolved hook-1", "status RUNNING", "started 0"]
         );
     }
 
@@ -452,7 +532,12 @@ mod tests {
         let out = run(&mut t, &hook("StopFailure", json!({ "error": "rate_limit" })), false);
         assert_eq!(
             out,
-            ["mode default", "status ERROR", "failed The agent's turn failed: rate_limit"]
+            [
+                "mode default",
+                "ended error_during_execution 0",
+                "status ERROR",
+                "failed The agent's turn failed: rate_limit"
+            ]
         );
         let unknown = run(&mut t, &json!({ "hook_event_name": "SomethingNew" }), false);
         assert!(unknown.is_empty());
@@ -487,7 +572,10 @@ mod tests {
         run(&mut t, &hook("UserPromptSubmit", json!({ "transcript_path": "C:\\t.jsonl" })), false);
         assert_eq!(t.transcript_path(), Some(Path::new("C:\\t.jsonl")));
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
-        assert_eq!(on_line(&mut t, &interrupt_line(), true), ["resolved hook-1", "status NEEDS_REVIEW"]);
+        assert_eq!(
+            on_line(&mut t, &interrupt_line(), true),
+            ["resolved hook-1", "ended interrupted 0", "status NEEDS_REVIEW"]
+        );
         assert!(on_line(&mut t, &interrupt_line(), true).is_empty(), "already over");
     }
 
@@ -505,7 +593,7 @@ mod tests {
             .skip_while(|v| v.get("toolDenialKind").is_none())
             .nth(1)
             .unwrap();
-        assert_eq!(on_line(&mut t, &after_rejection, false), ["status IDLE"]);
+        assert_eq!(on_line(&mut t, &after_rejection, false), ["ended interrupted 0", "status IDLE"]);
     }
 
     #[test]
@@ -557,7 +645,45 @@ mod tests {
             assert_eq!(h["type"], "http");
             assert_eq!(h["url"], "http://127.0.0.1:1/t/s");
         }
-        assert!(s["hooks"].get("SessionStart").is_none(), "http isn't allowed there");
+        // http isn't allowed on SessionStart: a command posts it instead.
+        let start = &s["hooks"]["SessionStart"][0]["hooks"][0];
+        assert_eq!(start["type"], "command");
+        let command = start["command"].as_str().unwrap();
+        assert!(command.starts_with("curl ") && command.contains("@- 'http://127.0.0.1:1/t/s'"));
+        assert!(command.contains("-o /dev/null"), "its output would reach Claude");
+    }
+
+    #[test]
+    fn pasted_prompts_are_unwrapped() {
+        let review = TRANSCRIPT
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find_map(|v| v.pointer("/message/content")?.as_str().filter(|c| c.contains("<pasted_content")).map(str::to_string))
+            .unwrap();
+        let text = unwrap_pasted(&review);
+        assert!(text.trim_start().starts_with("[CODE REVIEW from Agent Studio]"), "{text:?}");
+        assert!(text.trim_end().ends_with("Write anything else before the block."));
+        assert!(!text.contains("pasted_content"));
+        assert_eq!(unwrap_pasted("typed only"), "typed only");
+        assert_eq!(
+            unwrap_pasted("a <pasted_content id=\"1\">
+x
+</pasted_content id=\"1\"> b"),
+            "a x b"
+        );
+        assert_eq!(unwrap_pasted("<pasted_content id=\"1\">unclosed"), "<pasted_content id=\"1\">unclosed");
+    }
+
+    #[test]
+    fn readiness_follows_the_session_start_and_end() {
+        let mut t = HookTracker::default();
+        assert!(!t.ready());
+        assert!(run(&mut t, &json!({ "hook_event_name": "SessionStart" }), false).is_empty());
+        assert!(t.ready() && !t.in_turn());
+        run(&mut t, &hook("UserPromptSubmit", json!({})), false);
+        assert!(t.in_turn());
+        run(&mut t, &hook("SessionEnd", json!({})), false);
+        assert!(!t.ready() && !t.in_turn());
     }
 
     #[test]

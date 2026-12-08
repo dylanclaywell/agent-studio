@@ -181,7 +181,7 @@ pub fn prompt(
 /// start before `send` returns.
 pub fn mark_sent(store: &Store, prepared: &Prepared) -> AppResult<()> {
     let ids: Vec<String> = prepared.comments.iter().map(|c| c.id.clone()).collect();
-    store.mark_sent(&ids, &comments::content_ref(&prepared.text))
+    store.mark_sent(&ids, &message_ref(&prepared.text))
 }
 
 /// Records a review once its message is sent.
@@ -263,7 +263,7 @@ pub fn thread_prompt(c: &ReviewComment, body: &str) -> String {
 
 /// Notes the thread reply's message before it's sent (see `mark_sent`).
 pub fn mark_thread_reply_sent(store: &Store, reply: &ThreadReply) -> AppResult<()> {
-    store.mark_sent(std::slice::from_ref(&reply.comment_id), &comments::content_ref(&reply.text))
+    store.mark_sent(std::slice::from_ref(&reply.comment_id), &message_ref(&reply.text))
 }
 
 /// Records a thread reply once its message is sent: it joins the thread, and the
@@ -343,8 +343,14 @@ pub fn apply_reply(store: &Store, session_id: &str, text: &str) -> AppResult<usi
 
 /// A turn began with `text`: if it carries review comments, they're what it should answer.
 pub fn turn_started(store: &Store, session_id: &str, text: &str) -> AppResult<()> {
-    store.mark_in_turn(session_id, &comments::content_ref(text))?;
+    store.mark_in_turn(session_id, &message_ref(text))?;
     Ok(())
+}
+
+/// Identifies a message's text when its turn starts. Trimmed, because a terminal
+/// reports a pasted message without its trailing newline.
+pub fn message_ref(text: &str) -> String {
+    comments::content_ref(text.trim())
 }
 
 /// A turn ended with `text` as its final response (none if it was interrupted): replies
@@ -377,6 +383,19 @@ pub struct Submitted {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_is_known_by_its_text_without_surrounding_whitespace() {
+        assert_eq!(message_ref("review
+C1: x
+"), message_ref("
+
+review
+C1: x"));
+        assert_ne!(message_ref("review
+C1: x"), message_ref("review
+C1: y"));
+    }
     use crate::comments::NewComment;
     use crate::git::{self, test_support::temp_repo};
     use crate::store::NewSession;

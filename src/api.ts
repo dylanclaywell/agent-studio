@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import type { AttentionItem } from "./chat/events";
 import type { HistoryEvent } from "./chat/history";
+import type { Outbox } from "./outbox";
 
 export const api = {
   addRepository: (path: string) => invoke<Repository>("add_repository", { path }),
@@ -121,6 +122,13 @@ export const api = {
 
   resizeTerminal: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("resize_terminal", { sessionId, cols, rows }),
+
+  /** Reviews and replies waiting to be typed into the session's terminal, and why. */
+  terminalOutbox: (sessionId: string) => invoke<Outbox | null>("terminal_outbox", { sessionId }),
+
+  /** Pastes a waiting message into the terminal's input box without sending it. */
+  putInTerminalInput: (sessionId: string, id: string) =>
+    invoke<void>("put_in_terminal_input", { sessionId, id }),
 
   /** Ends the terminal's agent process; `terminal-exited` follows. */
   closeTerminal: (sessionId: string) => invoke<void>("close_terminal", { sessionId }),

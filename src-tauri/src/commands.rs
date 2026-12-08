@@ -12,6 +12,7 @@ use tauri::State;
 use crate::attention::AttentionItem;
 use crate::controller::{Decision, Update, status};
 use crate::hooks::{HookReceiver, HookTracker, TranscriptTail};
+use crate::outbox::{Courier, Outgoing};
 use crate::error::{AppError, AppResult};
 use crate::sessions::SessionManager;
 use crate::terminal::TerminalManager;
@@ -381,11 +382,13 @@ fn no_terminal(terminals: &TerminalManager, session_id: &str) -> AppResult<()> {
 /// its conversation if it has one. Stops the session's headless process first, so only
 /// one process talks to the conversation.
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)] // Tauri passes each piece of app state separately.
 pub fn open_terminal(
     store: State<'_, StoreState>,
     sessions: State<'_, SessionManager>,
     terminals: State<'_, TerminalManager>,
     hooks: State<'_, HookReceiver>,
+    courier: State<'_, Courier>,
     session_id: String,
     cols: u16,
     rows: u16,
@@ -429,17 +432,36 @@ pub fn open_terminal(
             }
         }
     };
+    // Updates go to the session; the outbox hears what the agent is doing, so it knows
+    // when a review can be sent.
+    let relay = {
+        let (send, courier, id) = (send.clone(), courier.inner().clone(), session_id.clone());
+        move |updates: Vec<Update>, ready: bool, busy: bool| {
+            let prompt = updates.iter().find_map(|u| match u {
+                Update::TurnStarted { text } => Some(text.clone()),
+                _ => None,
+            });
+            send(updates);
+            if let Some(prompt) = prompt {
+                courier.on_prompt(&id, &prompt);
+            }
+            courier.set_agent(&id, ready, busy);
+        }
+    };
     {
-        let (tracker, has_changes, send) = (tracker.clone(), has_changes.clone(), send.clone());
+        let (tracker, has_changes, relay) = (tracker.clone(), has_changes.clone(), relay.clone());
         hooks.register(&session_id, move |input| {
-            let updates = tracker.lock().map(|mut t| t.on_hook(input, &*has_changes));
-            send(updates.unwrap_or_default());
+            let Ok(mut t) = tracker.lock() else { return };
+            let updates = t.on_hook(input, &*has_changes);
+            let (ready, busy) = (t.ready(), t.in_turn());
+            drop(t);
+            relay(updates, ready, busy);
         });
     }
 
     let store = store.inner().clone();
     let receiver = hooks.inner().clone();
-    let send_last = send.clone();
+    let relay_last = relay.clone();
     let alive = Arc::new(AtomicBool::new(true));
     let (id, claude_id) = (session.id.clone(), session.claude_session_id.clone());
     let (tracker_last, has_changes_last, alive_last) = (tracker.clone(), has_changes.clone(), alive.clone());
@@ -454,13 +476,13 @@ pub fn open_terminal(
             let _ = s.mark_conversation_started(&id);
         }
         let updates = tracker_last.lock().map(|mut t| t.on_exit(&*has_changes_last));
-        send_last(updates.unwrap_or_default());
+        relay_last(updates.unwrap_or_default(), false, false);
     });
     match opened {
         Ok(()) => {
             // Up and waiting for the user's first message.
             send(vec![Update::Status(status::IDLE)]);
-            watch_transcript(alive, tracker, has_changes, send);
+            watch_transcript(alive, tracker, has_changes, relay);
         }
         Err(_) => hooks.unregister(&session_id),
     }
@@ -473,7 +495,7 @@ fn watch_transcript(
     alive: Arc<AtomicBool>,
     tracker: Arc<Mutex<HookTracker>>,
     has_changes: Arc<dyn Fn() -> bool + Send + Sync>,
-    send: impl Fn(Vec<Update>) + Send + 'static,
+    relay: impl Fn(Vec<Update>, bool, bool) + Send + 'static,
 ) {
     std::thread::spawn(move || {
         let mut tail = TranscriptTail::default();
@@ -482,17 +504,41 @@ fn watch_transcript(
             let path = tracker.lock().ok().and_then(|t| t.transcript_path().map(Path::to_path_buf));
             let Some(path) = path else { continue };
             for line in tail.read_new(&path) {
-                let updates = tracker.lock().map(|mut t| t.on_transcript_line(&line, &*has_changes));
-                send(updates.unwrap_or_default());
+                let Ok(mut t) = tracker.lock() else { continue };
+                let updates = t.on_transcript_line(&line, &*has_changes);
+                let (ready, busy) = (t.ready(), t.in_turn());
+                drop(t);
+                if !updates.is_empty() {
+                    relay(updates, ready, busy);
+                }
             }
         }
     });
 }
 
-/// Sends keystrokes or pasted text to the session's terminal.
+/// Sends the user's keystrokes or pasted text to the session's terminal. The outbox
+/// notes them: it won't send a review over unsent text.
 #[tauri::command]
-pub fn write_terminal(terminals: State<'_, TerminalManager>, session_id: String, data: String) -> AppResult<()> {
+pub fn write_terminal(
+    terminals: State<'_, TerminalManager>,
+    courier: State<'_, Courier>,
+    session_id: String,
+    data: String,
+) -> AppResult<()> {
+    courier.on_input(&session_id, &data);
     terminals.write(&session_id, data.as_bytes())
+}
+
+/// What's waiting to be sent into the session's terminal, and why.
+#[tauri::command]
+pub fn terminal_outbox(courier: State<'_, Courier>, session_id: String) -> serde_json::Value {
+    courier.waiting(&session_id)
+}
+
+/// Puts a waiting message in the terminal's input box, for the user to send.
+#[tauri::command]
+pub fn put_in_terminal_input(courier: State<'_, Courier>, session_id: String, id: String) -> AppResult<()> {
+    courier.put_in_input(&session_id, &id)
 }
 
 #[tauri::command]
@@ -668,10 +714,10 @@ pub fn submit_review(
     store: State<'_, StoreState>,
     sessions: State<'_, SessionManager>,
     terminals: State<'_, TerminalManager>,
+    courier: State<'_, Courier>,
     session_id: String,
     summary: Option<String>,
 ) -> AppResult<Submitted> {
-    no_terminal(&terminals, &session_id)?;
     let prepared = {
         let store = lock(&store)?;
         let session = store.get_session(&session_id)?;
@@ -686,6 +732,13 @@ pub fn submit_review(
         reviews::mark_sent(&store, &prepared)?;
         prepared
     };
+    if terminals.is_open(&session_id) {
+        // Typed into the terminal when it can't mix with the user's own input.
+        let review = reviews::record(&*lock(&store)?, &session_id, &prepared)?;
+        let message = Outgoing { id: review.id.clone(), kind: "review", text: prepared.text.clone() };
+        courier.push(&session_id, message);
+        return Ok(Submitted { review, text: prepared.text });
+    }
     // The store lock is released first: sending records the message in the history.
     sessions.send_message(&session_id, &prepared.text, false)?;
     let store = lock(&store)?;
@@ -706,11 +759,11 @@ pub fn reply_to_comment(
     store: State<'_, StoreState>,
     sessions: State<'_, SessionManager>,
     terminals: State<'_, TerminalManager>,
+    courier: State<'_, Courier>,
     session_id: String,
     comment_id: String,
     body: String,
 ) -> AppResult<ThreadReplySent> {
-    no_terminal(&terminals, &session_id)?;
     let reply = {
         let store = lock(&store)?;
         let session = store.get_session(&session_id)?;
@@ -725,6 +778,12 @@ pub fn reply_to_comment(
         reviews::mark_thread_reply_sent(&store, &reply)?;
         reply
     };
+    if terminals.is_open(&session_id) {
+        let comment = reviews::record_thread_reply(&*lock(&store)?, &reply)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        courier.push(&session_id, Outgoing { id, kind: "reply", text: reply.text.clone() });
+        return Ok(ThreadReplySent { comment, text: reply.text });
+    }
     sessions.send_message(&session_id, &reply.text, false)?;
     let store = lock(&store)?;
     let comment = reviews::record_thread_reply(&store, &reply)?;

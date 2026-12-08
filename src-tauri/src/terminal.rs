@@ -113,11 +113,12 @@ impl TerminalManager {
 
     /// Sends input (keystrokes, pastes) to the session's terminal.
     pub fn write(&self, session_id: &str, data: &[u8]) -> AppResult<()> {
-        let mut open = lock(&self.open)?;
-        let t = get(&mut open, session_id)?;
-        t.writer.write_all(data)?;
-        t.writer.flush()?;
-        Ok(())
+        self.writer().write(session_id, data)
+    }
+
+    /// A handle for writing to the terminals from elsewhere (the outbox).
+    pub fn writer(&self) -> TerminalWriter {
+        TerminalWriter { open: self.open.clone() }
     }
 
     pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> AppResult<()> {
@@ -140,6 +141,22 @@ impl TerminalManager {
         if let Ok(mut open) = self.open.lock() {
             open.clear();
         }
+    }
+}
+
+/// Writes to open terminals; see [`TerminalManager::writer`].
+#[derive(Clone)]
+pub struct TerminalWriter {
+    open: Arc<Mutex<HashMap<String, Terminal>>>,
+}
+
+impl TerminalWriter {
+    pub fn write(&self, session_id: &str, data: &[u8]) -> AppResult<()> {
+        let mut open = lock(&self.open)?;
+        let t = get(&mut open, session_id)?;
+        t.writer.write_all(data)?;
+        t.writer.flush()?;
+        Ok(())
     }
 }
 

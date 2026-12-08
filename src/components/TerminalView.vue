@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { api, errorMessage } from "../api";
 import type { Session } from "../types";
 import { running, sessionTerminal, startTerminal } from "../terminals";
+import OutboxBanner from "./OutboxBanner.vue";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; chat: []; review: [] }>();
@@ -101,6 +102,7 @@ onUnmounted(() => {
       </button>
     </header>
     <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <OutboxBanner :session-id="session.id" />
     <div class="min-h-0 flex-1 bg-[#0c0c0c] p-2">
       <div ref="container" class="h-full w-full" />
     </div>

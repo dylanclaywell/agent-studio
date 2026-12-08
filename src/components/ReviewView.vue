@@ -20,6 +20,8 @@ import {
 import DiffView from "./DiffView.vue";
 import CommentComposer from "./CommentComposer.vue";
 import SubmitReview from "./SubmitReview.vue";
+import OutboxBanner from "./OutboxBanner.vue";
+import { running as inTerminal } from "../terminals";
 import { addUserMessage } from "../chat/chat";
 import { chatFor, onSessionEvent } from "../chat/store";
 
@@ -333,15 +335,27 @@ const STATUS_COLORS: Record<string, string> = {
       class="flex items-center gap-2 border-b border-zinc-200 px-6 py-2 text-xs dark:border-zinc-800"
     >
       <span class="flex-1">
-        Review sent with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. The agent's reply is in the chat.
+        <template v-if="inTerminal.has(session.id)">
+          Review submitted with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. It goes to the agent in
+          the terminal; replies show up on the comments here.
+        </template>
+        <template v-else>
+          Review sent with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. The agent's reply is in the chat.
+        </template>
       </span>
-      <button class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="emit('chat')">
+      <button
+        v-if="!inTerminal.has(session.id)"
+        class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        @click="emit('chat')"
+      >
         Open chat
       </button>
       <button class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="sent = null">
         Dismiss
       </button>
     </p>
+
+    <OutboxBanner :session-id="session.id" />
 
     <div class="flex min-h-0 flex-1">
       <nav class="w-72 shrink-0 overflow-y-auto border-r border-zinc-200 py-2 text-sm dark:border-zinc-800">

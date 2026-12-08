@@ -9,6 +9,7 @@ mod launch;
 mod modes;
 mod hooks;
 mod notify;
+mod outbox;
 mod process;
 mod protocol;
 mod review;
@@ -99,7 +100,9 @@ pub fn run() {
                 sessions::cli_launcher(),
                 emit.clone(),
             ));
-            app.manage(terminal::TerminalManager::new(emit));
+            let terminals = terminal::TerminalManager::new(emit.clone());
+            app.manage(outbox::Courier::new(store.clone(), terminals.writer(), emit));
+            app.manage(terminals);
             app.manage(hooks::HookReceiver::start(hooks::settings_dir(&app_data))?);
             app.manage(store);
             // Startup recovery may have opened items.
@@ -140,6 +143,8 @@ pub fn run() {
             commands::write_terminal,
             commands::resize_terminal,
             commands::close_terminal,
+            commands::terminal_outbox,
+            commands::put_in_terminal_input,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
