@@ -305,6 +305,23 @@ pub async fn load_backlog(store: State<'_, StoreState>, repo_id: String) -> AppR
         .map_err(|e| AppError::Invalid(format!("reading the backlog failed: {e}")))?
 }
 
+/// Makes `file` the repository's backlog (drbacklog saves the choice in `.drbacklog.json`
+/// in the main checkout), creating it when `create` is set, and returns it.
+#[tauri::command]
+pub async fn choose_backlog_file(
+    store: State<'_, StoreState>,
+    repo_id: String,
+    file: String,
+    create: bool,
+) -> AppResult<backlog::Backlog> {
+    let path = lock(&store)?.get_repository(&repo_id)?.path;
+    tauri::async_runtime::spawn_blocking(move || {
+        backlog::with_server(Path::new(&path), |c| backlog::choose(c, &file, create))
+    })
+    .await
+    .map_err(|e| AppError::Invalid(format!("choosing the backlog failed: {e}")))?
+}
+
 fn shell_command(worktree: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new("wt");
     cmd.arg("-d").arg(worktree);

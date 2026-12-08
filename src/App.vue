@@ -9,6 +9,7 @@ import NewFeatureDialog from "./components/NewFeatureDialog.vue";
 import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
 import ReviewView from "./components/ReviewView.vue";
 import TerminalView from "./components/TerminalView.vue";
+import BacklogView from "./components/BacklogView.vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -31,6 +32,9 @@ function setSidebarCollapsed(collapsed: boolean) {
 const removing = ref<Session | null>(null);
 
 const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRepoId.value));
+/** A selected repository shows its sessions or its backlog. */
+const repoView = ref<"sessions" | "backlog">("sessions");
+const showBacklog = computed(() => selectedRepo.value !== undefined && repoView.value === "backlog");
 
 const openSessionId = ref<string | null>(null);
 const openSession = computed(() => sessions.value.find((s) => s.id === openSessionId.value));
@@ -94,7 +98,10 @@ function onRemoved() {
   loadSessions();
 }
 
-watch(selectedRepoId, loadSessions);
+watch(selectedRepoId, (id) => {
+  if (id === null) repoView.value = "sessions";
+  loadSessions();
+});
 onMounted(async () => {
   try {
     stopListening = await startSessionEvents();
@@ -158,6 +165,17 @@ onMounted(async () => {
           </h1>
           <p v-if="selectedRepo" class="truncate text-xs text-zinc-500">{{ selectedRepo.path }}</p>
         </div>
+        <nav v-if="selectedRepo" class="ml-4 flex shrink-0 gap-1 text-sm">
+          <button
+            v-for="v in (['sessions', 'backlog'] as const)"
+            :key="v"
+            class="rounded px-2 py-1"
+            :class="repoView === v ? 'bg-zinc-200 font-medium dark:bg-zinc-800' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-900'"
+            @click="repoView = v"
+          >
+            {{ v === "sessions" ? "Sessions" : "Backlog" }}
+          </button>
+        </nav>
         <span
           v-if="attention.items.length"
           class="mr-auto ml-3 shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
@@ -174,7 +192,10 @@ onMounted(async () => {
         </button>
       </header>
 
-      <section class="flex-1 overflow-y-auto px-6 py-2">
+      <section v-if="showBacklog && selectedRepo" class="flex-1 overflow-y-auto px-6 py-2">
+        <BacklogView :key="selectedRepo.id" :repo="selectedRepo" />
+      </section>
+      <section v-else class="flex-1 overflow-y-auto px-6 py-2">
         <p v-if="loadError" class="py-4 text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
         <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-zinc-500">
           Add a repository to get started.

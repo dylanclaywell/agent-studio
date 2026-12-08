@@ -197,6 +197,21 @@ pub fn load<W: Write>(client: &mut Client<W>) -> AppResult<Backlog> {
     })
 }
 
+/// Makes `file` the repository's backlog, then reads it. drbacklog records the choice in
+/// `.drbacklog.json` in the project folder. With `create`, a missing file is started as
+/// an empty backlog; without it, a missing file is refused.
+pub fn choose<W: Write>(client: &mut Client<W>, file: &str, create: bool) -> AppResult<Backlog> {
+    let mut args = json!({ "file": file });
+    if create {
+        args["create"] = json!(true);
+    }
+    let r = client.call("set_backlog_file", args)?;
+    if r.is_error {
+        return Err(invalid(r.text));
+    }
+    load(client)
+}
+
 /// Parses `get_backlog_data`'s structured content. A task or epic that doesn't parse is
 /// skipped rather than failing the whole backlog.
 fn parse_data(v: &Value) -> Option<BacklogData> {
@@ -413,6 +428,35 @@ mod tests {
         assert!(message.starts_with("No backlog file exists"));
         assert_eq!(active.as_deref(), Some(r"C:\repo\backlog.md"));
         assert!(candidates.is_empty());
+    }
+
+    #[test]
+    fn choosing_a_backlog_file_reads_it_and_a_missing_one_is_refused() {
+        let rec = recording(include_str!("../tests/fixtures/drbacklog/choose.txt"));
+        let (mut client, sink) = replay(&rec.received);
+        client.initialize().unwrap();
+        let err = choose(&mut client, r"C:\repo\nope.md", false).unwrap_err().to_string();
+        assert!(err.contains("does not exist"), "{err}");
+        let Backlog::Loaded { data } = choose(&mut client, r"C:\repo\b\backlog.md", false).unwrap() else {
+            panic!("not loaded")
+        };
+        assert_eq!(data.file, r"C:\repo\b\backlog.md");
+        assert_eq!(data.tasks[0].title, "Task in b");
+        let sent: Vec<Value> = sink.messages().iter().map(without_version).collect();
+        assert_eq!(sent, rec.sent.iter().map(without_version).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_new_backlog_can_be_created() {
+        let rec = recording(include_str!("../tests/fixtures/drbacklog/create.txt"));
+        let (mut client, sink) = replay(&rec.received);
+        client.initialize().unwrap();
+        let Backlog::Loaded { data } = choose(&mut client, r"C:\repo\backlog.md", true).unwrap() else {
+            panic!("not loaded")
+        };
+        assert!(data.tasks.is_empty());
+        let sent: Vec<Value> = sink.messages().iter().map(without_version).collect();
+        assert_eq!(sent, rec.sent.iter().map(without_version).collect::<Vec<_>>());
     }
 
     #[test]

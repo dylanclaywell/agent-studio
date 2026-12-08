@@ -178,3 +178,48 @@ export interface NewComment {
   endLine: number;
   body: string;
 }
+
+/** A repository's backlog, as drbacklog reports it (design doc §5.8). */
+export interface BacklogData {
+  /** The backlog file's absolute path. */
+  file: string;
+  title: string;
+  /** In the file's order. */
+  tasks: BacklogTask[];
+  epics: BacklogEpic[];
+}
+
+export type TaskStatus = "TODO" | "DONE" | "CLOSED";
+export type TaskPriority = "HIGH" | "MEDIUM" | "LOW";
+
+export interface BacklogTask {
+  id: number;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  /** `YYYY-MM-DD`; empty when the file has none. */
+  created: string;
+  resolution: string | null;
+  /** None when nobody has triaged the task. */
+  priority: TaskPriority | null;
+  epicId: number | null;
+}
+
+export interface BacklogEpic {
+  id: number;
+  title: string;
+  description: string;
+}
+
+/** What loading a backlog found: the backlog, or no file drbacklog will pick. */
+export type Backlog =
+  | { kind: "loaded"; data: BacklogData }
+  | {
+      kind: "unresolved";
+      /** drbacklog's explanation, written for an agent. */
+      message: string;
+      /** The file drbacklog resolved to (missing), or null when several were found. */
+      active: string | null;
+      /** Backlog files found that have tasks. */
+      candidates: string[];
+    };

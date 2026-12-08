@@ -126,6 +126,7 @@ pub fn run() {
             commands::open_shell,
             commands::rename_branch,
             commands::load_backlog,
+            commands::choose_backlog_file,
             commands::default_working_mode,
             commands::remove_session,
             commands::open_terminal,

@@ -2,6 +2,7 @@
 // argument names to the snake_case parameters of the Rust functions.
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  Backlog,
   ChangeSet,
   FileDiff,
   NewComment,
@@ -71,6 +72,13 @@ export const api = {
    * suggestions); returns the review and the message. */
   submitReview: (sessionId: string, summary: string | null, approve: boolean) =>
     invoke<SubmittedReview>("submit_review", { sessionId, summary, approve }),
+
+  /** Reads the repository's backlog through drbacklog. */
+  loadBacklog: (repoId: string) => invoke<Backlog>("load_backlog", { repoId }),
+
+  /** Makes `file` the repository's backlog (creating it with `create`) and reads it. */
+  chooseBacklogFile: (repoId: string, file: string, create: boolean) =>
+    invoke<Backlog>("choose_backlog_file", { repoId, file, create }),
 
   /** Renames the session's branch (not its folder); with tellAgent, the agent gets a note. */
   renameBranch: (sessionId: string, newName: string, tellAgent: boolean) =>

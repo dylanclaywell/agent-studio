@@ -1,0 +1,7 @@
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-studio","version":"0.1.0"}}}
+< {"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"drbacklog","version":"0.1.0"}},"jsonrpc":"2.0","id":1}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_backlog_file","arguments":{"file":"C:\\repo\\backlog.md","create":true}}}
+< {"result":{"content":[{"type":"text","text":"Created backlog.md and saved it to .drbacklog.json."}]},"jsonrpc":"2.0","id":2}
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_backlog_data","arguments":{}}}
+< {"result":{"content":[{"type":"text","text":"0 tasks, 0 epics in backlog.md."}],"structuredContent":{"file":"C:\\repo\\backlog.md","title":"DrBacklog","tasks":[],"epics":[]}},"jsonrpc":"2.0","id":3}
