@@ -16,12 +16,16 @@ import {
   type DiffLayout,
   type LineRange,
 } from "../review";
-import type { ChangedFile, CommentSide, FileDiff, ReviewComment } from "../types";
+import type { ChangedFile, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
 
 const props = defineProps<{
   sessionId: string;
   file: ChangedFile;
   layout: DiffLayout;
+  /** The part of the changes shown. */
+  range: ReviewRange;
+  /** The sides comments can be started on here. */
+  commentSides: CommentSide[];
   /** Changes when the change set reloads, so the open file is read again. */
   version: number;
   /** This file's comments. */
@@ -90,7 +94,7 @@ watch([isDark, accentColors], () => {
 
 function startComment(s: SideState, line: number) {
   const model = s.editor.getModel();
-  if (!model) return;
+  if (!model || !props.commentSides.includes(s.side)) return;
   const range = commentRange(line, s.editor.getSelection());
   const snippet = model.getValueInRange({
     startLineNumber: range.startLine,
@@ -133,7 +137,7 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
     t === m.editor.MouseTargetType.GUTTER_LINE_NUMBERS;
   ed.onMouseMove((e) => {
     const line = e.target.position?.lineNumber;
-    if (!line || !gutter(e.target.type)) {
+    if (!line || !gutter(e.target.type) || !props.commentSides.includes(s.side)) {
       s.hover.clear();
       return;
     }
@@ -536,7 +540,7 @@ function commentCard(c: ReviewComment): HTMLElement {
 async function load() {
   const run = ++latest;
   try {
-    const d = await api.fileDiff(props.sessionId, props.file.path);
+    const d = await api.fileDiff(props.sessionId, props.file.path, props.range);
     if (run !== latest) return;
     diff.value = d;
     error.value = null;

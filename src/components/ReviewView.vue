@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import type { ChangeSet, CommentSide, ReviewComment, Session } from "../types";
+import type { BranchCommit, ChangeSet, CommentSide, ReviewComment, ReviewRange, Session } from "../types";
 import {
+  commentSides,
+  commentsInRange,
   draftCounts,
+  keepRange,
+  rangeFromKey,
+  rangeKey,
   fileName,
   groupByFolder,
   keepSelection,
@@ -46,13 +51,36 @@ function setLayout(l: DiffLayout) {
 // Only the latest load may update the view; a slower earlier one is dropped.
 let latest = 0;
 
+// The part of the changes shown. Until one is picked, it's the uncommitted changes if
+// there are any (the change → review → commit loop), else all of them.
+const picked = ref<ReviewRange | null>(null);
+const range = ref<ReviewRange>({ kind: "all" });
+const commits = ref<BranchCommit[]>([]);
+
+function pickRange(key: string) {
+  picked.value = rangeFromKey(key);
+  composer.value = null;
+  reload();
+}
+
 async function reload() {
   const run = ++latest;
   loading.value = true;
   loadComments();
   try {
-    const set = await api.listChanges(props.session.id);
+    const list = await api.listCommits(props.session.id);
     if (run !== latest) return;
+    commits.value = list;
+    picked.value = keepRange(picked.value, list);
+    let r: ReviewRange = picked.value ?? { kind: "uncommitted" };
+    let set = await api.listChanges(props.session.id, r);
+    if (!picked.value && set.files.length === 0) {
+      r = { kind: "all" };
+      set = await api.listChanges(props.session.id, r);
+    }
+    if (run !== latest) return;
+    if (rangeKey(r) !== rangeKey(range.value)) composer.value = null;
+    range.value = r;
     changes.value = set;
     selected.value = keepSelection(set.files, selected.value);
     version.value += 1;
@@ -73,10 +101,17 @@ async function loadComments() {
     error.value = errorMessage(e);
   }
 }
-// Outdated comments aren't on a line; they're listed under the files instead.
+// Outdated comments aren't on a line; they're listed under the files instead. A range
+// shows only the comments whose lines are in its diff.
 const fileComments = computed(() =>
-  comments.value.filter((c) => c.filePath === selected.value && !c.outdated),
+  commentsInRange(range.value, comments.value).filter((c) => c.filePath === selected.value && !c.outdated),
 );
+const sides = computed(() => commentSides(range.value));
+/** Open comments with lines elsewhere than this range's diff. */
+const hiddenComments = computed(() => {
+  const open = comments.value.filter((c) => !c.outdated && c.status !== "resolved");
+  return open.length - commentsInRange(range.value, open).length;
+});
 // Resolved ones are done with, so they aren't listed.
 const outdated = computed(() => comments.value.filter((c) => c.outdated && c.status !== "resolved"));
 const drafts = computed(() => draftCounts(comments.value));
@@ -281,9 +316,13 @@ const STATUS_COLORS: Record<string, string> = {
       <div class="min-w-0 flex-1">
         <h1 class="truncate text-base font-semibold">Review · {{ session.branchName }}</h1>
         <p class="truncate text-xs text-ink-500">
-          {{ session.status }} · against {{ session.baseBranch }}
+          {{ session.status }} ·
+          <template v-if="range.kind === 'uncommitted'">uncommitted, against HEAD</template>
+          <template v-else-if="range.kind === 'commit'">one commit, against its parent</template>
+          <template v-else>against {{ session.baseBranch }}</template>
           <template v-if="changes">
-            (merge base {{ changes.mergeBase.slice(0, 8) }}) · {{ changes.files.length }}
+            <template v-if="range.kind === 'all'">(merge base {{ changes.mergeBase.slice(0, 8) }})</template>
+            · {{ changes.files.length }}
             file{{ changes.files.length === 1 ? "" : "s" }}
             <span class="text-emerald-600 dark:text-emerald-400">+{{ sum.additions }}</span>
             <span class="text-red-600 dark:text-red-400">−{{ sum.deletions }}</span>
@@ -291,6 +330,9 @@ const STATUS_COLORS: Record<string, string> = {
               · {{ draftTotal }} draft comment{{ draftTotal === 1 ? "" : "s" }}
             </template>
             <template v-if="outdated.length"> ({{ outdated.length }} outdated)</template>
+            <template v-if="hiddenComments">
+              · {{ hiddenComments }} comment{{ hiddenComments === 1 ? "" : "s" }} not shown here (see All changes)
+            </template>
           </template>
         </p>
       </div>
@@ -349,12 +391,31 @@ const STATUS_COLORS: Record<string, string> = {
     <OutboxBanner :session-id="session.id" />
 
     <div class="flex min-h-0 flex-1">
-      <nav
-        class="shrink-0 overflow-y-auto border-r border-ink-200 py-2 text-sm dark:border-ink-800"
+      <div
+        class="flex shrink-0 flex-col border-r border-ink-200 dark:border-ink-800"
         :style="{ width: `${filesWidth.width.value}px`, maxWidth: 'calc(100% - 20rem)' }"
       >
+      <div class="border-b border-ink-200 px-3 py-2 dark:border-ink-800">
+        <select
+          class="w-full truncate rounded border border-ink-300 bg-transparent px-1.5 py-1 text-xs dark:border-ink-700"
+          :value="rangeKey(range)"
+          title="Which changes to show"
+          @change="pickRange(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="all">All changes</option>
+          <option value="uncommitted">Uncommitted changes</option>
+          <optgroup v-if="commits.length" label="Commits">
+            <option v-for="c in commits" :key="c.sha" :value="`commit:${c.sha}`">
+              {{ c.shortSha }} {{ c.subject }}
+            </option>
+          </optgroup>
+        </select>
+      </div>
+      <nav class="min-h-0 flex-1 overflow-y-auto py-2 text-sm">
         <p v-if="changes && changes.files.length === 0" class="px-4 py-6 text-center text-xs text-ink-500">
-          No changes against {{ session.baseBranch }} yet.
+          <template v-if="range.kind === 'uncommitted'">No uncommitted changes.</template>
+          <template v-else-if="range.kind === 'commit'">This commit changes no files.</template>
+          <template v-else>No changes against {{ session.baseBranch }} yet.</template>
         </p>
         <div v-for="g in groups" :key="g.folder" class="mb-1">
           <div v-if="g.folder" class="truncate px-4 pt-2 pb-0.5 text-[11px] text-ink-500" :title="g.folder">
@@ -427,6 +488,7 @@ const STATUS_COLORS: Record<string, string> = {
           </template>
         </div>
       </nav>
+      </div>
       <ResizeHandle
         v-model="filesWidth.width.value"
         :spec="PANEL_WIDTHS.reviewFiles"
@@ -442,6 +504,8 @@ const STATUS_COLORS: Record<string, string> = {
           <DiffView
             :session-id="session.id"
             :file="current"
+            :range="range"
+            :comment-sides="sides"
             :layout="layout"
             :version="version"
             :comments="fileComments"

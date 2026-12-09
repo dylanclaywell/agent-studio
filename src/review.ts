@@ -1,6 +1,6 @@
 // The Review view (design doc §5.5): pure helpers, tested without the app.
 
-import type { ChangedFile } from "./types";
+import type { BranchCommit, ChangedFile, CommentSide, ReviewRange } from "./types";
 
 export interface FolderGroup {
   /** Repo-relative folder, "" for the top level. */
@@ -218,4 +218,39 @@ export function lastReply(c: { thread: { author: string; body: string }[] }): st
     if (c.thread[i].author === "agent") return c.thread[i].body;
   }
   return null;
+}
+
+/** A range as one string, for the picker's `<select>`: `all`, `uncommitted` or `commit:<sha>`. */
+export function rangeKey(r: ReviewRange): string {
+  return r.kind === "commit" ? `commit:${r.sha}` : r.kind;
+}
+
+export function rangeFromKey(key: string): ReviewRange {
+  if (key.startsWith("commit:")) return { kind: "commit", sha: key.slice("commit:".length) };
+  return key === "uncommitted" ? { kind: "uncommitted" } : { kind: "all" };
+}
+
+/**
+ * The range picked, or null to go back to the default, once the branch's commits are
+ * known: a picked commit that's gone (amended or rebased away) falls back to the default.
+ */
+export function keepRange(picked: ReviewRange | null, commits: BranchCommit[]): ReviewRange | null {
+  if (picked?.kind === "commit" && !commits.some((c) => c.sha === picked.sha)) return null;
+  return picked;
+}
+
+/**
+ * The sides a comment can be written on in a range. Comments are placed against all the
+ * changes: the uncommitted view's right side is the same worktree text, but its left side
+ * (HEAD) and a commit's sides aren't.
+ */
+export function commentSides(r: ReviewRange): CommentSide[] {
+  if (r.kind === "all") return ["original", "modified"];
+  return r.kind === "uncommitted" ? ["modified"] : [];
+}
+
+/** The comments that have lines in a range's diff (see `commentSides`). */
+export function commentsInRange<T extends { side: CommentSide }>(r: ReviewRange, comments: T[]): T[] {
+  const sides = commentSides(r);
+  return comments.filter((c) => sides.includes(c.side));
 }

@@ -18,6 +18,11 @@ import {
   statusLook,
   timeAgo,
   lastReply,
+  rangeKey,
+  rangeFromKey,
+  keepRange,
+  commentSides,
+  commentsInRange,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -212,5 +217,41 @@ describe("lastReply", () => {
     expect(lastReply({ thread: [] })).toBeNull();
     expect(lastReply({ thread: [m("user", "why?")] })).toBeNull();
     expect(lastReply({ thread: [m("agent", "a"), m("user", "and?"), m("agent", "b"), m("user", "ok")] })).toBe("b");
+  });
+});
+
+describe("review ranges", () => {
+  const commit = (sha: string) => ({ sha, shortSha: sha.slice(0, 7), subject: "s", date: "" });
+
+  it("round-trips ranges through the picker's keys", () => {
+    for (const r of [
+      { kind: "all" } as const,
+      { kind: "uncommitted" } as const,
+      { kind: "commit", sha: "abc123" } as const,
+    ]) {
+      expect(rangeFromKey(rangeKey(r))).toEqual(r);
+    }
+    expect(rangeKey({ kind: "commit", sha: "abc" })).toBe("commit:abc");
+    expect(rangeFromKey("nonsense")).toEqual({ kind: "all" });
+  });
+
+  it("keeps a picked range unless its commit is gone", () => {
+    const picked = { kind: "commit", sha: "aaa" } as const;
+    expect(keepRange(picked, [commit("aaa"), commit("bbb")])).toEqual(picked);
+    expect(keepRange(picked, [commit("bbb")])).toBeNull();
+    expect(keepRange({ kind: "uncommitted" }, [])).toEqual({ kind: "uncommitted" });
+    expect(keepRange(null, [commit("aaa")])).toBeNull();
+  });
+
+  it("allows comments only where they're placed against the same text", () => {
+    expect(commentSides({ kind: "all" })).toEqual(["original", "modified"]);
+    expect(commentSides({ kind: "uncommitted" })).toEqual(["modified"]);
+    expect(commentSides({ kind: "commit", sha: "a" })).toEqual([]);
+
+    const left = { id: "l", side: "original" as const };
+    const right = { id: "r", side: "modified" as const };
+    expect(commentsInRange({ kind: "all" }, [left, right])).toEqual([left, right]);
+    expect(commentsInRange({ kind: "uncommitted" }, [left, right])).toEqual([right]);
+    expect(commentsInRange({ kind: "commit", sha: "a" }, [left, right])).toEqual([]);
   });
 });
