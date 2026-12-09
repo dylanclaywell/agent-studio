@@ -4,9 +4,13 @@ import {
   excerpt,
   groupByEpic,
   groupByStatus,
+  matchScore,
   relativePath,
   saveGrouping,
+  saveSort,
   savedGrouping,
+  savedSort,
+  sortTasks,
   unresolvedReason,
 } from "./backlog";
 import type { BacklogTask } from "./types";
@@ -89,5 +93,64 @@ describe("backlog", () => {
     saveGrouping("epic", storage);
     expect(savedGrouping(storage)).toBe("epic");
     expect(savedGrouping({ getItem: () => { throw new Error("blocked"); } })).toBe("status");
+  });
+
+  it("matches a search by number, title, fuzzy title, description or epic", () => {
+    const t = { ...task(12, "TODO"), title: "Resizable backlog panel", description: "Drag handle on the edge." };
+    expect(matchScore(t, "Layout", "")).toBe(0);
+    expect(matchScore(t, null, "12")).not.toBeNull();
+    expect(matchScore(t, null, "#12")).not.toBeNull();
+    expect(matchScore(t, null, "1")).toBeNull();
+    expect(matchScore(t, null, "BACKLOG")).not.toBeNull();
+    expect(matchScore(t, null, "rszbl")).not.toBeNull();
+    expect(matchScore(t, null, "handle")).not.toBeNull();
+    expect(matchScore(t, "Layout", "layout")).not.toBeNull();
+    // Every word must match.
+    expect(matchScore(t, null, "panel nowhere")).toBeNull();
+    // Letters strewn across the whole title aren't a match.
+    expect(matchScore(t, null, "rzp")).toBeNull();
+  });
+
+  it("scores closer matches higher", () => {
+    const t = { ...task(3, "TODO"), title: "Search the backlog", description: "" };
+    const s = (q: string) => matchScore(t, null, q)!;
+    expect(s("3")).toBeGreaterThan(s("search"));
+    expect(s("back")).toBeGreaterThan(s("ack"));
+    expect(s("ack")).toBeGreaterThan(s("bcklg"));
+  });
+
+  it("sorts tasks, keeping blanks last and ties in file order", () => {
+    const tasks = [
+      { ...task(3, "TODO"), title: "beta", priority: null, created: "" },
+      { ...task(1, "TODO"), title: "Alpha", priority: "LOW" as const, created: "2026-01-02" },
+      { ...task(2, "TODO"), title: "gamma", priority: "HIGH" as const, created: "2026-03-01" },
+      { ...task(4, "TODO"), title: "alpha", priority: "LOW" as const, created: "2026-01-02" },
+    ];
+    const ids = (key: Parameters<typeof sortTasks>[1], reversed = false) =>
+      sortTasks(tasks, key, reversed).map((t) => t.id);
+    expect(ids("file")).toEqual([3, 1, 2, 4]);
+    expect(ids("file", true)).toEqual([4, 2, 1, 3]);
+    expect(ids("priority")).toEqual([2, 1, 4, 3]);
+    expect(ids("priority", true)).toEqual([1, 4, 2, 3]);
+    expect(ids("title")).toEqual([1, 4, 3, 2]);
+    expect(ids("number")).toEqual([1, 2, 3, 4]);
+    expect(ids("number", true)).toEqual([4, 3, 2, 1]);
+    expect(ids("created")).toEqual([2, 1, 4, 3]);
+    expect(ids("created", true)).toEqual([1, 4, 2, 3]);
+    // The input isn't reordered.
+    expect(tasks.map((t) => t.id)).toEqual([3, 1, 2, 4]);
+  });
+
+  it("remembers the sort, file order when unknown or unreadable", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    expect(savedSort(storage)).toEqual({ key: "file", reversed: false });
+    saveSort({ key: "created", reversed: true }, storage);
+    expect(savedSort(storage)).toEqual({ key: "created", reversed: true });
+    expect(savedSort({ getItem: () => '{"key":"bogus"}' })).toEqual({ key: "file", reversed: false });
+    expect(savedSort({ getItem: () => "not json" })).toEqual({ key: "file", reversed: false });
   });
 });

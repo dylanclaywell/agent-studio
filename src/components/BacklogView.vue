@@ -3,20 +3,37 @@
 // status or epic, and the selected task in a panel beside it, where a to-do task can be
 // started as a feature session.
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
-import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleSlash, RefreshCw, X } from "@lucide/vue";
+import {
+  ArrowDownNarrowWide,
+  ArrowUpNarrowWide,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleCheck,
+  CircleSlash,
+  RefreshCw,
+  Search,
+  X,
+} from "@lucide/vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorMessage } from "../api";
 import type { Backlog, BacklogTask, Repository, TaskPriority, TaskStatus } from "../types";
 import {
+  SORT_KEYS,
+  SORT_LABELS,
   STATUS_LABELS,
   type Grouping,
   epicTitle,
   excerpt,
   groupByEpic,
   groupByStatus,
+  matchScore,
   relativePath,
   saveGrouping,
+  saveSort,
   savedGrouping,
+  savedSort,
+  sortTasks,
   unresolvedReason,
 } from "../backlog";
 import { externalLink, renderMarkdown } from "../plan";
@@ -35,6 +52,17 @@ const grouping = ref<Grouping>(savedGrouping());
 watch(grouping, (g) => saveGrouping(g));
 /** Group keys folded shut. Done and Closed start folded: To do is what's worked from. */
 const folded = reactive(new Set<string>(["status:DONE", "status:CLOSED"]));
+const sort = reactive(savedSort());
+watch(sort, (s) => saveSort({ ...s }));
+const query = ref("");
+const searching = computed(() => query.value.trim() !== "");
+/** While searching, every group with a match starts open; folds made then are kept
+ *  apart and forgotten when the search is cleared. */
+const searchFolded = reactive(new Set<string>());
+watch(searching, (on) => {
+  if (!on) searchFolded.clear();
+});
+const isFolded = (key: string) => (searching.value ? searchFolded : folded).has(key);
 const selectedId = ref<number | null>(null);
 
 async function run(fn: () => Promise<Backlog>) {
@@ -61,6 +89,19 @@ const creatable = computed(() => {
   return u?.active && !u.candidates.includes(u.active) ? u.active : null;
 });
 
+/** The tasks the search matches, in the chosen sort; best matches first while searching. */
+const shown = computed<BacklogTask[]>(() => {
+  const d = data.value;
+  if (!d) return [];
+  const sorted = sortTasks(d.tasks, sort.key, sort.reversed);
+  if (!searching.value) return sorted;
+  const scored = sorted
+    .map((t) => ({ t, score: matchScore(t, epicTitle(d.epics, t.epicId), query.value) }))
+    .filter((x): x is { t: BacklogTask; score: number } => x.score !== null);
+  // Stable, so equal matches keep the chosen sort.
+  return scored.sort((a, b) => b.score - a.score).map(({ t }) => t);
+});
+
 interface Group {
   key: string;
   label: string;
@@ -72,20 +113,23 @@ interface Group {
 const groups = computed<Group[]>(() => {
   const d = data.value;
   if (!d) return [];
+  const tasks = shown.value;
   if (grouping.value === "epic") {
-    return groupByEpic(d.tasks, d.epics).map((g) => ({
+    return groupByEpic(tasks, d.epics).map((g) => ({
       key: `epic:${g.epicId ?? "none"}`,
       label: g.label,
       tasks: g.tasks,
       progress: { done: g.done, total: g.total },
     }));
   }
-  return groupByStatus(d.tasks).map((g) => ({ key: `status:${g.status}`, label: g.label, tasks: g.tasks }));
+  return groupByStatus(tasks)
+    .filter((g) => !searching.value || g.tasks.length)
+    .map((g) => ({ key: `status:${g.status}`, label: g.label, tasks: g.tasks }));
 });
 
 const todoCount = computed(() => data.value?.tasks.filter((t) => t.status === "TODO").length ?? 0);
 /** The tasks showing, top to bottom, for moving the selection with the arrow keys. */
-const visible = computed(() => groups.value.flatMap((g) => (folded.has(g.key) ? [] : g.tasks)));
+const visible = computed(() => groups.value.flatMap((g) => (isFolded(g.key) ? [] : g.tasks)));
 const selected = computed(() => data.value?.tasks.find((t) => t.id === selectedId.value) ?? null);
 
 // A task that's gone after a refresh closes the panel.
@@ -94,11 +138,33 @@ watch(data, () => {
 });
 
 function toggleFold(key: string) {
-  if (folded.has(key)) folded.delete(key);
-  else folded.add(key);
+  const set = searching.value ? searchFolded : folded;
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
 }
 
 const list = ref<HTMLElement | null>(null);
+const searchBox = ref<HTMLInputElement | null>(null);
+
+function clearSearch() {
+  query.value = "";
+  searchBox.value?.focus();
+}
+
+/** Esc clears the search, then returns to the list; Down or Enter moves into the
+ *  results, selecting the first. */
+function onSearchKey(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    if (query.value) query.value = "";
+    else list.value?.focus();
+  } else if (e.key === "ArrowDown" || e.key === "Enter") {
+    e.preventDefault();
+    list.value?.focus();
+    const first = visible.value[0];
+    if (first && !visible.value.some((t) => t.id === selectedId.value)) select(first.id);
+  }
+}
 
 async function select(id: number | null) {
   selectedId.value = id;
@@ -108,6 +174,11 @@ async function select(id: number | null) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (e.key === "/" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    searchBox.value?.focus();
+    return;
+  }
   if (e.key === "Escape") {
     select(null);
     return;
@@ -151,9 +222,55 @@ onMounted(load);
     <div class="flex min-w-0 flex-1 flex-col">
       <div class="flex items-center gap-3 border-b border-ink-200 px-6 py-2 text-xs dark:border-ink-800">
         <span v-if="data" class="min-w-0 truncate text-ink-500" :title="data.file">{{ rel(data.file) }}</span>
-        <span v-if="data" class="shrink-0 tabular-nums text-ink-500">{{ todoCount }} to do</span>
+        <span v-if="data && searching" class="shrink-0 tabular-nums text-ink-500">
+          {{ shown.length }} of {{ data.tasks.length }} match
+        </span>
+        <span v-else-if="data" class="shrink-0 tabular-nums text-ink-500">{{ todoCount }} to do</span>
         <span v-else-if="busy" class="text-ink-500">Reading the backlog…</span>
         <div class="ml-auto flex shrink-0 items-center gap-2">
+          <label
+            v-if="data"
+            class="flex w-56 items-center gap-1.5 rounded-md border border-ink-200 px-2 py-0.5 focus-within:border-ink-400 dark:border-ink-800 dark:focus-within:border-ink-600"
+          >
+            <Search class="h-3.5 w-3.5 shrink-0 text-ink-400" />
+            <input
+              ref="searchBox"
+              v-model="query"
+              type="text"
+              class="min-w-0 flex-1 bg-transparent py-0.5 outline-none placeholder:text-ink-400"
+              placeholder="Search tasks ( / )"
+              aria-label="Search tasks"
+              spellcheck="false"
+              @keydown="onSearchKey"
+            />
+            <button
+              v-if="query"
+              class="shrink-0 rounded text-ink-400 hover:text-ink-900 dark:hover:text-ink-100"
+              title="Clear the search (Esc)"
+              @click="clearSearch"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </label>
+          <div v-if="data" class="flex items-center">
+            <select
+              v-model="sort.key"
+              class="rounded-l-md border border-ink-200 bg-transparent px-1.5 py-1 dark:border-ink-800 dark:bg-ink-950"
+              aria-label="Sort tasks by"
+              title="Sort tasks within each group"
+            >
+              <option v-for="key in SORT_KEYS" :key="key" :value="key">{{ SORT_LABELS[key] }}</option>
+            </select>
+            <button
+              class="rounded-r-md border border-l-0 border-ink-200 px-1.5 py-1 text-ink-500 hover:text-ink-900 dark:border-ink-800 dark:hover:text-ink-100"
+              :title="sort.reversed ? 'Reversed; click for the usual order' : 'Reverse the order'"
+              :aria-pressed="sort.reversed"
+              @click="sort.reversed = !sort.reversed"
+            >
+              <ArrowUpNarrowWide v-if="sort.reversed" class="h-3.5 w-3.5" />
+              <ArrowDownNarrowWide v-else class="h-3.5 w-3.5" />
+            </button>
+          </div>
           <div
             v-if="data"
             class="flex rounded-md border border-ink-200 p-0.5 dark:border-ink-800"
@@ -226,14 +343,17 @@ onMounted(load);
         <p v-if="data && data.tasks.length === 0" class="py-10 text-center text-sm text-ink-500">
           The backlog has no tasks yet.
         </p>
+        <p v-else-if="data && searching && shown.length === 0" class="py-10 text-center text-sm text-ink-500">
+          No tasks match “{{ query.trim() }}”.
+        </p>
 
         <section v-for="g in groups" :key="g.key" class="mb-5">
           <button
             class="mb-1 flex w-full items-center gap-2 py-1 text-left text-sm"
-            :aria-expanded="!folded.has(g.key)"
+            :aria-expanded="!isFolded(g.key)"
             @click="toggleFold(g.key)"
           >
-            <ChevronRight v-if="folded.has(g.key)" class="h-3.5 w-3.5 text-ink-400" />
+            <ChevronRight v-if="isFolded(g.key)" class="h-3.5 w-3.5 text-ink-400" />
             <ChevronDown v-else class="h-3.5 w-3.5 text-ink-400" />
             <span class="font-semibold">{{ g.label }}</span>
             <span class="tabular-nums text-ink-400">{{ g.tasks.length }}</span>
@@ -250,7 +370,7 @@ onMounted(load);
             </template>
           </button>
 
-          <ul v-if="!folded.has(g.key)">
+          <ul v-if="!isFolded(g.key)">
             <li v-for="t in g.tasks" :key="t.id">
               <button
                 class="relative flex w-full items-start gap-3 rounded-md py-2 pr-3 pl-4 text-left focus-visible:outline-2 focus-visible:outline-ink-500"
