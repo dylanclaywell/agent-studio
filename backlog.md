@@ -23,6 +23,7 @@
 - [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
 - [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
+- [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 
 ## DONE
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
@@ -243,6 +244,21 @@ Decided:
 - Error items get a **Dismiss** action.
 To verify first: which status the flagged sessions had. At a plain prompt a session should already be IDLE or NEEDS_REVIEW, which `recover` leaves alone, so either they were AWAITING_USER (a pending permission, question or plan approval) or a turn's end wasn't recorded.
 Open: a session that was waiting on a permission, question or plan approval loses that request when its process ends (`recover` resolves those items). Nothing should block silently, so it may need a softer, non-error item saying what it was waiting on, rather than none.
+
+<a id="task-26"></a>
+### #26: Mark files as reviewed, and show only what changed since
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #2
+* **Description:** A per-file **Reviewed** checkbox in the review screen's file list, like GitHub's "Viewed". Between review rounds, the user can then look at only what they haven't reviewed yet instead of re-reading the whole change set.
+Proposed:
+- A checked file records the content it was reviewed at (its blob hash in the worktree). It stays checked while the file is unchanged and unchecks itself when the agent changes it again, as GitHub does.
+- A new option in the range dropdown (`ReviewView.vue`), beside All changes and Uncommitted changes: **Not yet reviewed**, the change set narrowed to files that aren't checked. The existing ranges show every file, with its checkbox state.
+- Reviewed state lives in the app's SQLite per session, never in the repository.
+Open:
+- Whether "Not yet reviewed" shows a changed file's full diff against the base, or only the change since the reviewed version (the reviewed blob against now). The second is closer to "what's new since my last review" but needs comments anchored on a side that isn't a commit (§5.5).
+- Whether submitting a review, or approving (#3), marks every file it covered as reviewed.
+- Whether the view opens on "Not yet reviewed" by default once any file is checked, instead of on the uncommitted changes.
 
 <a id="task-25"></a>
 ### #25: Don't close a dialog when a text selection drag ends outside it
