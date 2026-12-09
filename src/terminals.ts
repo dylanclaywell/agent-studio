@@ -8,6 +8,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
+import { isPasteKey } from "./terminalKeys";
 
 export interface SessionTerminal {
   term: Terminal;
@@ -54,6 +55,10 @@ export function sessionTerminal(sessionId: string): SessionTerminal {
   const element = document.createElement("div");
   element.style.width = "100%";
   element.style.height = "100%";
+  // Ctrl+V pastes (the browser's paste reaches xterm), and right-click doesn't open the
+  // webview's context menu over the terminal.
+  term.attachCustomKeyEventHandler((e) => !isPasteKey(e));
+  element.addEventListener("contextmenu", (e) => e.preventDefault());
   term.onData((data) => {
     if (running.has(sessionId)) api.writeTerminal(sessionId, data).catch(() => {});
   });
