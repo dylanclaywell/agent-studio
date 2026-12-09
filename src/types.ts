@@ -250,3 +250,14 @@ export interface FontFamily {
   /** Whether Windows marks the family as monospaced. Some coding fonts aren't marked. */
   monospace: boolean;
 }
+
+/** One of a repository's dev commands, started by the Run button in its own Windows
+ *  Terminal tab. */
+export interface RunCommand {
+  /** The tab's title, e.g. "API". */
+  name: string;
+  /** Relative to the worktree root, e.g. "src/Server"; empty for the root. */
+  folder: string;
+  /** Run in PowerShell, e.g. "dotnet watch run". */
+  command: string;
+}

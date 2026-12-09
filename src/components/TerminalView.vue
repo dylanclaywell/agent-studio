@@ -9,9 +9,11 @@ import ResizeHandle from "./ResizeHandle.vue";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
-import { ArrowLeft, FileText, FolderOpen, Info, NotebookPen, Play, Square, SquareTerminal } from "@lucide/vue";
+import { ArrowLeft, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, Square, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
 import OpenMenu, { type OpenItem } from "./OpenMenu.vue";
+import { runButtonTitle } from "../runCommands";
+import type { RunCommand } from "../types";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; review: [] }>();
@@ -76,6 +78,23 @@ async function report(action: Promise<void>) {
   } catch (e) {
     error.value = errorMessage(e);
   }
+}
+
+// The repository's dev commands (backlog #22), edited on the repository's page.
+const runCommands = ref<RunCommand[]>([]);
+watch(
+  () => props.session.repoId,
+  (repoId) => {
+    api.listRunCommands(repoId).then(
+      (list) => (runCommands.value = list),
+      (e) => (error.value = errorMessage(e)),
+    );
+  },
+  { immediate: true },
+);
+function runDev() {
+  if (!runCommands.value.length) error.value = runButtonTitle([], folderName.value);
+  else report(api.runDevCommands(props.session.id));
 }
 
 const folderName = computed(() => (props.session.kind === "pm" ? "checkout" : "worktree"));
@@ -177,6 +196,13 @@ onUnmounted(() => {
         @click="start"
       >
         <Play class="size-3.5" /> Start agent
+      </button>
+      <button
+        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
+        :title="runButtonTitle(runCommands, folderName)"
+        @click="runDev"
+      >
+        <Rocket class="size-3.5" /> Run
       </button>
       <OpenMenu :items="openItems" />
       <button

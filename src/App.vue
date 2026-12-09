@@ -12,6 +12,8 @@ import TerminalView from "./components/TerminalView.vue";
 import BacklogView from "./components/BacklogView.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
+import RunCommandsDialog from "./components/RunCommandsDialog.vue";
+import { Rocket } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -27,6 +29,7 @@ const loadError = ref<string | null>(null);
 
 const showNewFeature = ref(false);
 const showSettings = ref(false);
+const editingRunCommands = ref(false);
 /** The backlog task the New feature form starts, when opened from the backlog. */
 const intake = ref<{ task: BacklogTask; epic: string | null } | null>(null);
 function startTask(task: BacklogTask, epic: string | null) {
@@ -202,6 +205,13 @@ onMounted(async () => {
           >
             {{ v === "sessions" ? "Sessions" : "Backlog" }}
           </button>
+          <button
+            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
+            title="The repository's dev commands, which a session's Run button starts in its worktree"
+            @click="editingRunCommands = true"
+          >
+            <Rocket class="size-3.5" /> Run commands
+          </button>
         </nav>
         <span
           v-if="attention.items.length"
@@ -246,6 +256,12 @@ onMounted(async () => {
     <UpdateBanner />
 
     <SettingsDialog v-if="showSettings" @close="showSettings = false" />
+    <RunCommandsDialog
+      v-if="editingRunCommands && selectedRepo"
+      :repo="selectedRepo"
+      @close="editingRunCommands = false"
+      @saved="editingRunCommands = false"
+    />
 
     <NewFeatureDialog
       v-if="showNewFeature"

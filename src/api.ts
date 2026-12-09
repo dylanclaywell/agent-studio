@@ -12,6 +12,7 @@ import type {
   PermissionMode,
   Repository,
   ReviewComment,
+  RunCommand,
   SubmittedReview,
   ThreadReplySent,
   Session,
@@ -105,6 +106,13 @@ export const api = {
 
   /** Opens Windows Terminal in the session's worktree. */
   openShell: (sessionId: string) => invoke<void>("open_shell", { sessionId }),
+  /** The repository's dev commands, for the Run button. */
+  listRunCommands: (repoId: string) => invoke<RunCommand[]>("list_run_commands", { repoId }),
+  /** Replaces the repository's dev commands; returns them as stored (trimmed). */
+  setRunCommands: (repoId: string, commands: RunCommand[]) =>
+    invoke<RunCommand[]>("set_run_commands", { repoId, commands }),
+  /** Starts the dev commands in the session's worktree, one Windows Terminal tab each. */
+  runDevCommands: (sessionId: string) => invoke<void>("run_dev_commands", { sessionId }),
   /** Opens the session's worktree (the main checkout for the PM session) in Explorer. */
   openSessionFolder: (sessionId: string) => invoke<void>("open_session_folder", { sessionId }),
   /** Opens the session's scratchpad (`.claude/scratchpad/` in its worktree) in Explorer. */
