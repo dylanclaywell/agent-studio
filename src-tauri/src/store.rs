@@ -119,6 +119,9 @@ const MIGRATIONS: &[&str] = &[
     // (in the main checkout); at most one project manager per repository
     "ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'feature';
     CREATE UNIQUE INDEX sessions_one_pm ON sessions(repo_id) WHERE kind = 'pm';",
+    // 12: the backlog task a feature session was started from, and its first message
+    "ALTER TABLE sessions ADD COLUMN task_id INTEGER;
+    ALTER TABLE sessions ADD COLUMN first_message TEXT;",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -129,7 +132,7 @@ const LIVE_STATUSES: &[&str] = &["PLANNING", "RUNNING", "AWAITING_USER"];
 
 const SESSION_COLUMNS: &str = "id, repo_id, title, branch_name, base_branch, worktree_path,
     claude_session_id, status, working_mode, current_mode, copied_files, assigned_port,
-    created_at, updated_at, cost_usd, conversation_started, kind";
+    created_at, updated_at, cost_usd, conversation_started, kind, task_id, first_message";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,6 +171,10 @@ pub struct Session {
     /// `feature`, in its own worktree, or `pm`, the repository's project manager in its
     /// main checkout (design doc §5.9).
     pub kind: String,
+    /// The backlog task the session was started from.
+    pub task_id: Option<i64>,
+    /// What the agent was started with: the CLI's startup prompt on its first launch.
+    pub first_message: Option<String>,
 }
 
 /// The fields a caller supplies when recording a new session.
@@ -313,6 +320,15 @@ impl Store {
             ],
         )?;
         self.get_session(&id)
+    }
+
+    /// Records the backlog task a session was started from and its first message.
+    pub fn set_session_origin(&self, id: &str, task_id: Option<i64>, first_message: Option<&str>) -> AppResult<Session> {
+        self.conn.execute(
+            "UPDATE sessions SET task_id = ?2, first_message = ?3 WHERE id = ?1",
+            params![id, task_id, first_message],
+        )?;
+        self.get_session(id)
     }
 
     pub fn get_session(&self, id: &str) -> AppResult<Session> {
@@ -822,6 +838,8 @@ fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<Session> {
         cost_usd: row.get(14)?,
         conversation_started: row.get(15)?,
         kind: row.get(16)?,
+        task_id: row.get(17)?,
+        first_message: row.get(18)?,
     })
 }
 
@@ -968,6 +986,19 @@ mod tests {
 
         store.delete_session(&s.id).unwrap();
         assert!(store.list_sessions(Some(&a.id)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_session_records_the_task_and_first_message_it_started_with() {
+        let store = Store::open_in_memory().unwrap();
+        let r = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let s = store.insert_session(&new_session(&r.id, "C:\\a\\wt1", &[])).unwrap();
+        assert_eq!((s.task_id, s.first_message.as_deref()), (None, None));
+
+        let s = store.set_session_origin(&s.id, Some(12), Some("Backlog task #12")).unwrap();
+        assert_eq!(s.task_id, Some(12));
+        assert_eq!(s.first_message.as_deref(), Some("Backlog task #12"));
+        assert_eq!(store.get_session(&s.id).unwrap(), s);
     }
 
     #[test]

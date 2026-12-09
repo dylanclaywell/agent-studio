@@ -58,6 +58,10 @@ export interface Session {
   /** A feature in its own worktree, or the repository's project manager in its main
    *  checkout (design doc §5.9), which is never removed, renamed or reviewed. */
   kind: "feature" | "pm";
+  /** The backlog task the session was started from. */
+  taskId: number | null;
+  /** What the agent was started with: the CLI's startup prompt on its first launch. */
+  firstMessage: string | null;
 }
 
 /** What a session is called: its branch, or "Project manager". */

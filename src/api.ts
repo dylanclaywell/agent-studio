@@ -33,7 +33,17 @@ export const api = {
     branchName: string,
     baseBranch?: string,
     workingMode?: PermissionMode,
-  ) => invoke<Session>("create_session", { repoId, branchName, baseBranch, workingMode }),
+    taskId?: number,
+    firstMessage?: string,
+  ) =>
+    invoke<Session>("create_session", {
+      repoId,
+      branchName,
+      baseBranch,
+      workingMode,
+      taskId,
+      firstMessage,
+    }),
 
   listSessions: (repoId?: string) => invoke<Session[]>("list_sessions", { repoId }),
 

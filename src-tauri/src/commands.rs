@@ -56,14 +56,27 @@ pub fn preview_worktree_impl(
     )
 }
 
-/// Creates the worktree and records the session. The agent is not started here.
+/// The longest first message: it goes on the CLI's command line, which Windows caps at
+/// 32,767 characters in all.
+const MAX_FIRST_MESSAGE: usize = 16_000;
+
+/// Creates the worktree and records the session, with the backlog task it's for and the
+/// first message its agent starts with. The agent is not started here.
 pub fn create_session_impl(
     store: &Store,
     repo_id: &str,
     branch_name: &str,
     base_branch: Option<&str>,
     working_mode: Option<&str>,
+    task_id: Option<i64>,
+    first_message: Option<&str>,
 ) -> AppResult<Session> {
+    let first_message = first_message.map(str::trim).filter(|m| !m.is_empty());
+    if first_message.is_some_and(|m| m.chars().count() > MAX_FIRST_MESSAGE) {
+        return Err(AppError::Invalid(format!(
+            "the first message is too long: at most {MAX_FIRST_MESSAGE} characters"
+        )));
+    }
     let repo = store.get_repository(repo_id)?;
     let mode = modes::resolve(working_mode, repo.default_permission_mode.as_deref())?;
     let plan = preview_worktree_impl(store, repo_id, branch_name, base_branch)?;
@@ -79,7 +92,8 @@ pub fn create_session_impl(
         status: "IDLE",
         working_mode: &mode,
         copied_files: &plan.copy_files,
-    });
+    })
+    .and_then(|s| store.set_session_origin(&s.id, task_id, first_message));
     if recorded.is_err() {
         let _ = worktree::remove(
             repo_path,
@@ -190,6 +204,8 @@ pub fn create_session(
     branch_name: String,
     base_branch: Option<String>,
     working_mode: Option<String>,
+    task_id: Option<i64>,
+    first_message: Option<String>,
 ) -> AppResult<Session> {
     let store = lock(&store)?;
     create_session_impl(
@@ -198,6 +214,8 @@ pub fn create_session(
         &branch_name,
         base_branch.as_deref(),
         working_mode.as_deref(),
+        task_id,
+        first_message.as_deref(),
     )
 }
 
@@ -444,6 +462,7 @@ pub fn open_terminal(
         permission_mode: &session.working_mode,
         resume: session.conversation_started || has_conversation(&session.claude_session_id),
         system_prompt: if pm::is_pm(&session) { pm::SYSTEM_PROMPT } else { reviews::SYSTEM_PROMPT },
+        first_message: session.first_message.as_deref(),
     };
     let program = launch::find_claude_from_env()?;
     let settings = hooks.settings_file(&session_id)?;
@@ -682,7 +701,7 @@ mod tests {
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
 
-        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto")).unwrap();
+        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto"), None, None).unwrap();
         assert_eq!(s.base_branch, "main");
         assert_eq!(s.status, "IDLE");
         assert_eq!(s.working_mode, "auto");
@@ -718,7 +737,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
-        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto")).unwrap();
+        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto"), None, None).unwrap();
 
         store.set_session_state(&s.id, status::RUNNING, None).unwrap();
         assert!(rename_branch_impl(&store, &s.id, "feat/y").is_err(), "mid-turn");
@@ -743,9 +762,29 @@ mod tests {
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
 
-        assert!(create_session_impl(&store, &r.id, "feat/x", None, Some("plan")).is_err());
+        assert!(create_session_impl(&store, &r.id, "feat/x", None, Some("plan"), None, None).is_err());
         assert!(!repo.path().join(".claude").exists());
         assert!(store.list_sessions(None).unwrap().iter().all(pm::is_pm));
+    }
+
+    #[test]
+    fn a_session_from_a_task_keeps_its_task_and_first_message() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+
+        let s = create_session_impl(&store, &r.id, "feat/12-x", None, None, Some(12), Some("  Do x.\n")).unwrap();
+        assert_eq!(s.task_id, Some(12));
+        assert_eq!(s.first_message.as_deref(), Some("Do x."));
+        let blank = create_session_impl(&store, &r.id, "feat/y", None, None, None, Some(" ")).unwrap();
+        assert_eq!(blank.first_message, None);
+
+        let long = "x".repeat(MAX_FIRST_MESSAGE + 1);
+        let err = create_session_impl(&store, &r.id, "feat/z", None, None, None, Some(&long)).unwrap_err();
+        assert!(err.to_string().contains("too long"), "{err}");
+        assert!(!repo.path().parent().unwrap().read_dir().unwrap().flatten().any(|e| {
+            e.file_name().to_string_lossy().contains("feat-z")
+        }));
     }
 }
 

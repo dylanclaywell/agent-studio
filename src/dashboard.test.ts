@@ -28,6 +28,8 @@ function session(
     costUsd: 0,
     conversationStarted: true,
     kind,
+    taskId: null,
+    firstMessage: null,
   };
 }
 

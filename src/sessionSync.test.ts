@@ -21,6 +21,8 @@ function session(id: string): Session {
     costUsd: 0.5,
     conversationStarted: false,
     kind: "feature",
+    taskId: null,
+    firstMessage: null,
   };
 }
 

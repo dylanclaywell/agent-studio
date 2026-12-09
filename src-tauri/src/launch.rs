@@ -72,6 +72,9 @@ pub struct LaunchSpec<'a> {
     pub resume: bool,
     /// Appended to the agent's system prompt: one line, with no quotes or percent signs.
     pub system_prompt: &'a str,
+    /// The first message, sent as the CLI's startup prompt when the conversation starts
+    /// (never on a resume).
+    pub first_message: Option<&'a str>,
 }
 
 /// The `--permission-mode` value for a working mode or `plan`.
@@ -118,11 +121,13 @@ pub fn interactive_command(
     let mut cmd = match program {
         Program::Exe(path) => {
             args.extend(["--append-system-prompt".to_string(), spec.system_prompt.to_string()]);
+            args.extend(startup_prompt(spec));
             portable_pty::CommandBuilder::new(path)
         }
         Program::CmdShim(path) => {
             // As in `command`: only flags, mode names, UUIDs and paths without cmd's
-            // special characters go through cmd.
+            // special characters go through cmd. So no first message either: the user
+            // pastes it from the session's info.
             let mut c = portable_pty::CommandBuilder::new("cmd");
             c.args(["/D", "/C"]);
             c.arg(path);
@@ -139,6 +144,13 @@ pub fn interactive_command(
         cmd.env(key, value);
     }
     Ok(cmd)
+}
+
+/// The first message as the CLI's positional prompt, for a conversation's first launch.
+/// A leading space keeps one that starts with `-` from being read as a flag.
+fn startup_prompt(spec: &LaunchSpec) -> Option<String> {
+    let message = spec.first_message.map(str::trim).filter(|m| !m.is_empty() && !spec.resume)?;
+    Some(if message.starts_with('-') { format!(" {message}") } else { message.to_string() })
 }
 
 /// Characters cmd treats specially even inside quotes.
@@ -180,6 +192,7 @@ mod tests {
             permission_mode: mode,
             resume,
             system_prompt: reviews::SYSTEM_PROMPT,
+            first_message: None,
         }
     }
 
@@ -312,6 +325,36 @@ mod tests {
         assert_eq!(argv[5..7], ["--settings", settings.as_str()]);
         assert_eq!(argv[7..], ["--append-system-prompt", reviews::SYSTEM_PROMPT]);
         assert_eq!(cmd.get_cwd().map(Path::new), Some(dir.path()));
+    }
+
+    #[test]
+    fn the_first_message_is_the_startup_prompt_of_a_new_conversation_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = Program::Exe(dir.path().join(exe_name()));
+        let settings = dir.path().join("hooks.json");
+        let argv = |program: &Program, spec: &LaunchSpec| -> Vec<String> {
+            interactive_command(program, spec, dir.path(), &settings)
+                .unwrap()
+                .get_argv()
+                .iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect()
+        };
+        let message = "Backlog task #12: \"Export\"\n\nDo it.";
+        let new = LaunchSpec { first_message: Some(message), ..spec("auto", false) };
+        let a = argv(&exe, &new);
+        assert_eq!(a.last().unwrap(), message);
+        assert_eq!(a[a.len() - 3], "--append-system-prompt");
+
+        let resumed = LaunchSpec { first_message: Some(message), ..spec("auto", true) };
+        assert!(!argv(&exe, &resumed).contains(&message.to_string()));
+        let blank = LaunchSpec { first_message: Some("  "), ..spec("auto", false) };
+        assert_eq!(argv(&exe, &blank).last().unwrap(), reviews::SYSTEM_PROMPT);
+        let dash = LaunchSpec { first_message: Some("-x"), ..spec("auto", false) };
+        assert_eq!(argv(&exe, &dash).last().unwrap(), " -x");
+
+        let shim = Program::CmdShim(dir.path().join("claude.cmd"));
+        assert!(!argv(&shim, &new).contains(&message.to_string()));
     }
 
     #[test]
