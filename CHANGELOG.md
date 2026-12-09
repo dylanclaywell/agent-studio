@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.3.0...agent-studio-v0.4.0) (2026-12-09)
+
+
+### Features
+
+* add a Run button to sessions and edit a repository's dev commands, with a folder picker, from its page ([69cd0e8](https://github.com/dylanclaywell/agent-studio/commit/69cd0e8e116cad67b5e27e7987ae363ec39cce4a))
+* comment in any review range, pinned to the commit it was written on ([9009781](https://github.com/dylanclaywell/agent-studio/commit/9009781a612f2d5d9e8d98ff4f3e712da99f57f6))
+* drag to resize the backlog detail pane, review file list and sidebar ([1eeb49e](https://github.com/dylanclaywell/agent-studio/commit/1eeb49e8cf7084e31667f16ffffca4bad957012e))
+* drag to resize the Plan and Info panels ([6917c27](https://github.com/dylanclaywell/agent-studio/commit/6917c27b268fd781c0fe52fb0dd8f90fc9edf2e6))
+* mark repositories with a session waiting on the user in the sidebar ([e2be243](https://github.com/dylanclaywell/agent-studio/commit/e2be24341b03ae82484b0cb121a34c90c7913b9e))
+* pick which changes to review: all, uncommitted, or one commit ([27c10eb](https://github.com/dylanclaywell/agent-studio/commit/27c10ebaf4d3fe3f2bda5802da97732d2003b0f7))
+* point to the Run tabs when a worktree's folder can't be deleted ([02a7bd2](https://github.com/dylanclaywell/agent-studio/commit/02a7bd2a1a3a3141e613479ddc357d98e8005979))
+* read a session's changes by range: uncommitted, or one commit on the branch ([02b72a1](https://github.com/dylanclaywell/agent-studio/commit/02b72a16e2c3d0d0c4af241f90bc7e77ad56411f))
+* show sessions as clickable cards and give the project manager its own block ([0df0791](https://github.com/dylanclaywell/agent-studio/commit/0df079152d6843307802e5bfddf82e662fb6e1df))
+* show the Plan panel full size over the terminal ([694c7da](https://github.com/dylanclaywell/agent-studio/commit/694c7da3e2d8a81b275b9ec9291bd47681a11e2f))
+* store a repository's dev commands and start them in Windows Terminal tabs ([c4ccf50](https://github.com/dylanclaywell/agent-studio/commit/c4ccf505847cf162a0676ec1d957eed80c30f45e))
+
 ## [0.3.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.2.1...agent-studio-v0.3.0) (2026-12-09)
 
 
