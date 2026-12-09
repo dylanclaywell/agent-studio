@@ -55,7 +55,12 @@ The Rust code is formatted by hand, not with rustfmt: don't run `cargo fmt`, whi
   a temp file and use `git commit -F <file>`. Verify with `git log -1 --format=%s`.
 - **Never push.** Leave the branch ahead of origin and say so — the user pushes when
   they're ready. Don't ask for permission to push either. If a push is ever rejected, stop and report it rather than resolving the divergence.
-- **Branching:** Commit directly to `main`. Don't create branches or open PRs unless asked. This is a solo project with a linear history.
+- **Branching:** Changes are made on a branch in its own worktree (an Agent Studio session, normally), and committed there, not on `main`. No PRs unless asked. This is a solo project and the history stays linear, with no merge commits, so a branch reaches `main` in this order:
+  1. Update `main`: fast-forward it to `origin/main`, or rebase it onto `origin/main` when `main` has local commits of its own.
+  2. Rebase the branch onto the updated `main`, in its worktree, and rerun the tests there.
+  3. Bring `main` up to the branch: fast-forward (`git merge --ff-only`), or rebase if `main` moved in the meantime.
+
+  `main` is checked out in the main checkout, so steps 1 and 3 run there; a worktree can't check `main` out. The main checkout must be clean for them, so uncommitted edits there (the PM agent's, for instance) block the merge. Do these steps only when the user asks (the app's Merge action does steps 2 and 3 itself, see §5.7 of the design doc). When a rebase conflicts, stop and report it rather than resolving it unasked.
 - **Never publish or release** an app build, installer or package. The user does all releases. Stay out of CI configuration unless the task is about CI.
   Releases come from release-please (`.github/workflows/release.yml`): it keeps a release PR open from the Conventional Commits on `main`, and merging that PR tags the release and builds the Windows installer onto it. Never merge, edit or close the release PR. The app's version lives only in `package.json` (`tauri.conf.json` points at it; `Cargo.toml`'s version is the crate's and stays put).
 - **Tests:** New behavior ships with a test (Rust unit tests in the backend, Vitest on the frontend once configured). Bug fixes get a regression test that fails before the fix. UI changes are also checked in the running app. Type-checking alone isn't verification.
