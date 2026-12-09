@@ -52,6 +52,17 @@ function sidePanelStyle(width: number) {
   return { width: `${width}px`, maxWidth: "calc(100% - 20rem)" };
 }
 
+// Full size shows the plan over the terminal's area, for reading long plans. Leaving it
+// gives the keyboard back to the terminal; closing or switching panels leaves it too.
+const planFull = ref(false);
+function setPlanFull(full: boolean) {
+  planFull.value = full;
+  if (!full) sessionTerminal(props.session.id).term.focus();
+}
+watch(panel, (p) => {
+  if (p !== "plan" && planFull.value) setPlanFull(false);
+});
+
 function panelButton(which: "plan" | "info") {
   return panel.value === which
     ? "border-ink-400 bg-ink-100 dark:border-ink-600 dark:bg-ink-800"
@@ -187,12 +198,14 @@ onUnmounted(() => {
     </header>
     <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <OutboxBanner :session-id="session.id" />
-    <div class="flex min-h-0 flex-1">
+    <div class="relative flex min-h-0 flex-1">
       <div class="min-h-0 min-w-0 flex-1 bg-[#15202c] p-2">
         <div ref="container" class="h-full w-full" />
       </div>
+      <!-- Full size lays the plan over the terminal; this keeps the terminal's size, so the agent isn't resized. -->
+      <div v-if="panel === 'plan' && planFull" class="shrink-0" :style="sidePanelStyle(planWidth.width.value)" />
       <ResizeHandle
-        v-if="panel === 'plan'"
+        v-else-if="panel === 'plan'"
         v-model="planWidth.width.value"
         :spec="PANEL_WIDTHS.plan"
         panel="right"
@@ -207,8 +220,9 @@ onUnmounted(() => {
       />
       <PlanPanel
         v-if="panel === 'plan'"
-        class="shrink-0"
-        :style="sidePanelStyle(planWidth.width.value)"
+        :class="planFull ? 'absolute inset-0 z-20' : 'shrink-0'"
+        :style="planFull ? undefined : sidePanelStyle(planWidth.width.value)"
+        :full="planFull"
         :specs="spec.specs.value"
         :selected="spec.selected.value"
         :text="spec.text.value"
@@ -216,6 +230,7 @@ onUnmounted(() => {
         @select="spec.select"
         @refresh="spec.reload"
         @close="togglePanel('plan')"
+        @toggle-full="setPlanFull(!planFull)"
       />
       <InfoPanel
         v-else-if="panel === 'info'"
