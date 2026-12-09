@@ -22,6 +22,8 @@
 - [ ] [#19: Run tests and type-checks in CI](#task-19)
 - [ ] [#20: Confirm auto-update from 0.2.1](#task-20)
 - [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
+- [ ] [#22: Run a repository's dev commands from a session](#task-22)
+- [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
 
 ## DONE
 
@@ -191,6 +193,39 @@ For other users: read the login shell's environment at startup (as VS Code does)
 * **Created:** 2026-12-09
 * **Epic:** #6
 * **Description:** Claude Code sessions can create worktrees under `.claude/worktrees/`, and `pnpm vitest run` then runs their copies of the tests too (seen 2026-12-09: 92 tests instead of 46). Exclude `.claude/**` in the Vitest config.
+
+<a id="task-22"></a>
+### #22: Run a repository's dev commands from a session
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #4
+* **Description:** Each repository gets a short list of named run commands, each with a working folder relative to the worktree root (for example `API`: `dotnet watch run` in `src/Server`; `Client`: `pnpm dev` in `src/Client`). A **Run** button on a session and on the main checkout starts them all in that worktree, so the user doesn't have to open a terminal for each one or remember the commands.
+Decided:
+- v1 opens Windows Terminal with one tab per command (`wt -d <dir> <cmd> ; new-tab -d <dir2> <cmd2>`), next to the Shell button. No process management in the app.
+- Commands are stored in the app's database, not in the repository.
+- Ports are out of scope (#15, not planned soon): run one worktree's servers at a time, as the user already does while reviewing.
+Known gaps:
+- On Windows a running server locks files in `bin/` and `obj/`, so teardown fails while it runs. v1 shows a clear error ("close the run terminals first"); the app can't see processes it started through `wt`.
+- Depends on `wt`, like the Shell button: whatever fallback #16 picks applies here too.
+Later, if needed: suggest commands from `package.json` scripts, `launchSettings.json` or `.vscode/tasks.json`; run tabs inside the app with stop and restart, stopped automatically before teardown.
+
+<a id="task-23"></a>
+### #23: Tell feature sessions how to plan, with an editable default plan prompt
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** The Plan panel shows specs from `.claude/specs/`, but nothing the app sends tells the agent to write one: a feature session's appended system prompt is only the review protocol (`reviews::SYSTEM_PROMPT`). Only repositories whose own CLAUDE.md or commands say so (ResearchFunding's `/start-task`) produce a plan the panel can show. Ship a default plan prompt, appended to every feature session's system prompt, and let the user edit it from the Settings dialog.
+Default prompt, modeled on ResearchFunding's `current-feature.md` flow:
+- Before writing code, write the plan to `.claude/specs/current-feature.md` in the worktree: objective and acceptance criteria, then small slices that each build, test and commit on their own, each with its verification steps, as `- [ ]` checkboxes.
+- Present the plan and wait for the user's approval before the first slice.
+- Work one slice at a time, mark it `[x]` when committed, and stop for approval before the next.
+- Where the repository's CLAUDE.md or commands define their own planning flow, follow those instead.
+Decided:
+- Settings has a "Plan prompt" entry that opens an editor (in-app text area, or the file in the user's editor) with a "Reset to default" action. The edited text is stored in the app's data, not in any repository.
+- Pass it, together with the review protocol, through `--append-system-prompt-file` rather than `--append-system-prompt`: user-written text can hold quotes, percent signs and newlines, which today's one-line rule forbids, and a file path also goes through an npm `.cmd` shim, where the inline prompt is currently dropped (#18).
+- Not for the project manager session: it plans in the backlog, not in specs.
+To verify first: CLI 2.1.341's `--help` names `--append-system-prompt[-file]` only inside the `--bare` description, not as its own flag; confirm with a real launch that the file variant works in an interactive session.
+Open: a per-repository override (relates to #14); whether resumed sessions get the edited prompt or keep the one they started with.
 
 ## Epics
 
