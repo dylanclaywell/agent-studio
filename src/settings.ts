@@ -22,12 +22,35 @@ export const ACCENTS = {
 } as const;
 export type Accent = keyof typeof ACCENTS;
 
+/** The terminal font sizes allowed, in pixels. */
+export const TERMINAL_FONT_SIZES = { min: 9, max: 24 } as const;
+
 export interface Settings {
   theme: ThemeMode;
   accent: Accent;
+  /** One font family, as Windows names it; terminalFontStack adds the fallbacks. */
+  terminalFont: string;
+  terminalFontSize: number;
 }
 
-export const DEFAULT_SETTINGS: Readonly<Settings> = { theme: "system", accent: "orange" };
+export const DEFAULT_SETTINGS: Readonly<Settings> = {
+  theme: "system",
+  accent: "orange",
+  terminalFont: "Cascadia Mono",
+  terminalFontSize: 13,
+};
+
+/** The CSS font stack for a terminal font, falling back to Windows' monospace fonts. */
+export function terminalFontStack(font: string): string {
+  const name = font.replace(/["\\]/g, "").trim();
+  return name ? `"${name}", Consolas, monospace` : "Consolas, monospace";
+}
+
+/** A terminal font size the terminal can use: a whole number in the allowed range. */
+export function clampTerminalFontSize(size: number): number {
+  if (!Number.isFinite(size)) return DEFAULT_SETTINGS.terminalFontSize;
+  return Math.min(TERMINAL_FONT_SIZES.max, Math.max(TERMINAL_FONT_SIZES.min, Math.round(size)));
+}
 
 const KEY = "agent-studio.settings";
 
@@ -48,6 +71,14 @@ export function loadSettings(
     accent: Object.prototype.hasOwnProperty.call(ACCENTS, saved.accent as string)
       ? (saved.accent as Accent)
       : DEFAULT_SETTINGS.accent,
+    terminalFont:
+      typeof saved.terminalFont === "string" && saved.terminalFont.trim()
+        ? saved.terminalFont.trim().slice(0, 100)
+        : DEFAULT_SETTINGS.terminalFont,
+    terminalFontSize:
+      typeof saved.terminalFontSize === "number"
+        ? clampTerminalFontSize(saved.terminalFontSize)
+        : DEFAULT_SETTINGS.terminalFontSize,
   };
 }
 

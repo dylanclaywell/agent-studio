@@ -9,7 +9,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
 import { isPasteKey } from "./terminalKeys";
-import { accentColors } from "./settings";
+import { accentColors, settings, terminalFontStack } from "./settings";
 
 export interface SessionTerminal {
   term: Terminal;
@@ -35,6 +35,18 @@ function terminalTheme() {
 watch(accentColors, () => {
   for (const t of terminals.values()) t.term.options.theme = terminalTheme();
 });
+// A new font or size changes how many columns and rows fit, so the terminal showing is
+// refitted (which tells its agent the new size); the others refit when next shown.
+watch(
+  () => [settings.terminalFont, settings.terminalFontSize] as const,
+  ([font, size]) => {
+    for (const t of terminals.values()) {
+      t.term.options.fontFamily = terminalFontStack(font);
+      t.term.options.fontSize = size;
+      if (t.opened && t.element.isConnected) t.fit.fit();
+    }
+  },
+);
 
 /** Sessions whose agent is running in a terminal. */
 export const running = reactive(new Set<string>());
@@ -61,8 +73,8 @@ export function sessionTerminal(sessionId: string): SessionTerminal {
   let t = terminals.get(sessionId);
   if (t) return t;
   const term = new Terminal({
-    fontFamily: '"Cascadia Mono", Consolas, monospace',
-    fontSize: 13,
+    fontFamily: terminalFontStack(settings.terminalFont),
+    fontSize: settings.terminalFontSize,
     cursorBlink: true,
     theme: terminalTheme(),
   });

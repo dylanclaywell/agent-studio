@@ -7,6 +7,7 @@ import type {
   ChangeSet,
   FeatureDraft,
   FileDiff,
+  FontFamily,
   NewComment,
   PermissionMode,
   Repository,
@@ -26,6 +27,8 @@ export const api = {
   addRepository: (path: string) => invoke<Repository>("add_repository", { path }),
 
   listRepositories: () => invoke<Repository[]>("list_repositories"),
+
+  listFonts: () => invoke<FontFamily[]>("list_fonts"),
 
   previewWorktree: (repoId: string, branchName: string, baseBranch?: string) =>
     invoke<WorktreePlan>("preview_worktree", { repoId, branchName, baseBranch }),

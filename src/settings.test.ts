@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { ACCENTS, DEFAULT_SETTINGS, loadSettings, resolveDark, saveSettings } from "./settings";
+import {
+  ACCENTS,
+  DEFAULT_SETTINGS,
+  clampTerminalFontSize,
+  loadSettings,
+  resolveDark,
+  saveSettings,
+  terminalFontStack,
+} from "./settings";
 
 function memoryStorage(initial?: string) {
   const store = new Map<string, string>();
@@ -18,14 +26,30 @@ describe("settings", () => {
 
   it("are remembered", () => {
     const storage = memoryStorage();
-    saveSettings({ theme: "dark", accent: "teal" }, storage);
-    expect(loadSettings(storage)).toEqual({ theme: "dark", accent: "teal" });
+    const chosen = {
+      theme: "dark",
+      accent: "teal",
+      terminalFont: "JetBrains Mono",
+      terminalFontSize: 15,
+    } as const;
+    saveSettings(chosen, storage);
+    expect(loadSettings(storage)).toEqual(chosen);
+  });
+
+  it("fill in a setting saved before it existed", () => {
+    expect(loadSettings(memoryStorage('{"theme":"dark"}'))).toEqual({
+      ...DEFAULT_SETTINGS,
+      theme: "dark",
+    });
   });
 
   it("fall back to the default for a corrupt or unknown value", () => {
     expect(loadSettings(memoryStorage("not json"))).toEqual(DEFAULT_SETTINGS);
     expect(loadSettings(memoryStorage('"dark"'))).toEqual(DEFAULT_SETTINGS);
     expect(loadSettings(memoryStorage('{"theme":"sepia","accent":"plaid"}'))).toEqual(DEFAULT_SETTINGS);
+    expect(
+      loadSettings(memoryStorage('{"terminalFont":"  ","terminalFontSize":"big"}')),
+    ).toEqual(DEFAULT_SETTINGS);
     // Not an inherited property passed off as an accent.
     expect(loadSettings(memoryStorage('{"accent":"toString"}'))).toEqual(DEFAULT_SETTINGS);
     const blocked = {
@@ -59,5 +83,25 @@ describe("accents", () => {
   it.each(Object.entries(ACCENTS))("%s is dark enough for white text", (_, { base, strong }) => {
     expect(contrastWithWhite(base)).toBeGreaterThanOrEqual(3);
     expect(contrastWithWhite(strong)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("terminal font", () => {
+  it("falls back to Windows' monospace fonts", () => {
+    expect(terminalFontStack("Fira Code")).toBe('"Fira Code", Consolas, monospace');
+    expect(terminalFontStack('  "Fira Code"  ')).toBe('"Fira Code", Consolas, monospace');
+    expect(terminalFontStack("")).toBe("Consolas, monospace");
+  });
+
+  it("keeps its size whole and in range", () => {
+    expect(clampTerminalFontSize(14)).toBe(14);
+    expect(clampTerminalFontSize(14.6)).toBe(15);
+    expect(clampTerminalFontSize(2)).toBe(9);
+    expect(clampTerminalFontSize(99)).toBe(24);
+    expect(clampTerminalFontSize(NaN)).toBe(DEFAULT_SETTINGS.terminalFontSize);
+  });
+
+  it("size is clamped when loaded", () => {
+    expect(loadSettings(memoryStorage('{"terminalFontSize":99}')).terminalFontSize).toBe(24);
   });
 });

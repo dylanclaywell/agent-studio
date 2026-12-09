@@ -243,3 +243,10 @@ export type Backlog =
       /** Backlog files found that have tasks. */
       candidates: string[];
     };
+
+/** An installed font family (fonts.rs). */
+export interface FontFamily {
+  name: string;
+  /** Whether Windows marks the family as monospaced. Some coding fonts aren't marked. */
+  monospace: boolean;
+}

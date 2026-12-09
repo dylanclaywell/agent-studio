@@ -3,6 +3,7 @@ mod backlog;
 mod commands;
 mod comments;
 mod error;
+mod fonts;
 mod git;
 mod launch;
 mod modes;
@@ -117,6 +118,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            fonts::list_fonts,
             commands::add_repository,
             commands::list_repositories,
             commands::preview_worktree,

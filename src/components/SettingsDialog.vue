@@ -1,10 +1,21 @@
 <script setup lang="ts">
-// App-wide settings: appearance, the installed version and checking for a newer one.
-import { onMounted, ref } from "vue";
+// App-wide settings: appearance, the terminal's font, the installed version and checking
+// for a newer one.
+import { computed, onMounted, ref } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { Monitor, Moon, Sun } from "@lucide/vue";
-import { ACCENTS, settings, type Accent, type ThemeMode } from "../settings";
+import {
+  ACCENTS,
+  TERMINAL_FONT_SIZES,
+  clampTerminalFontSize,
+  settings,
+  type Accent,
+  type ThemeMode,
+} from "../settings";
 import { updater } from "../updater";
+import { api, errorMessage } from "../api";
+import { fontStatus, groupFonts } from "../fonts";
+import type { FontFamily } from "../types";
 import ModalShell from "./ModalShell.vue";
 
 const emit = defineEmits<{ close: [] }>();
@@ -16,10 +27,26 @@ const modes: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
 ];
 const accents = Object.entries(ACCENTS) as [Accent, (typeof ACCENTS)[Accent]][];
 
+// The fonts installed on this machine. Some coding fonts aren't marked monospaced, so
+// every font is offered, the monospaced ones in their own group first.
+const fonts = ref<FontFamily[] | null>(null);
+const fontsError = ref<string | null>(null);
+const fontGroups = computed(() => groupFonts(fonts.value ?? []));
+const chosenFont = computed(() => fontStatus(settings.terminalFont, fonts.value));
+
+function setFontSize(e: Event) {
+  settings.terminalFontSize = clampTerminalFontSize((e.target as HTMLInputElement).valueAsNumber);
+  (e.target as HTMLInputElement).value = String(settings.terminalFontSize);
+}
+
 const { state } = updater;
 const version = ref<string | null>(null);
 
 onMounted(async () => {
+  api.listFonts().then(
+    (list) => (fonts.value = list),
+    (e) => (fontsError.value = errorMessage(e)),
+  );
   version.value = await getVersion();
 });
 </script>
@@ -59,6 +86,56 @@ onMounted(async () => {
           @click="settings.accent = key"
         />
       </div>
+    </section>
+
+    <section class="mt-6">
+      <h3 class="text-sm font-medium">Terminal</h3>
+      <div class="mt-2 flex items-end gap-3">
+        <label class="flex-1 text-xs text-ink-500">
+          Font
+          <select
+            v-model="settings.terminalFont"
+            :disabled="!fonts"
+            class="mt-1 block w-full rounded border border-ink-300 bg-white px-2 py-1 text-sm text-ink-900 dark:border-ink-700 dark:bg-ink-950 dark:text-ink-100"
+          >
+            <!-- The saved font, while the list loads or when it isn't installed any more. -->
+            <option
+              v-if="chosenFont === 'unknown' || chosenFont === 'missing'"
+              :value="settings.terminalFont"
+            >
+              {{ settings.terminalFont }}{{ chosenFont === "missing" ? " (not installed)" : "" }}
+            </option>
+            <optgroup v-if="fontGroups.monospace.length" label="Monospace">
+              <option v-for="name in fontGroups.monospace" :key="name" :value="name">{{ name }}</option>
+            </optgroup>
+            <optgroup v-if="fontGroups.other.length" label="Other fonts">
+              <option v-for="name in fontGroups.other" :key="name" :value="name">{{ name }}</option>
+            </optgroup>
+          </select>
+        </label>
+        <label class="w-20 text-xs text-ink-500">
+          Size
+          <input
+            :value="settings.terminalFontSize"
+            type="number"
+            :min="TERMINAL_FONT_SIZES.min"
+            :max="TERMINAL_FONT_SIZES.max"
+            class="mt-1 block w-full rounded border border-ink-300 bg-white px-2 py-1 text-sm text-ink-900 tabular-nums dark:border-ink-700 dark:bg-ink-950 dark:text-ink-100"
+            @change="setFontSize"
+          />
+        </label>
+      </div>
+      <p v-if="chosenFont === 'missing'" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+        {{ settings.terminalFont }} isn't installed, so the terminal uses Consolas.
+      </p>
+      <p v-else-if="chosenFont === 'proportional'" class="mt-1 text-xs text-ink-500">
+        Windows doesn't mark {{ settings.terminalFont }} as monospaced. Many coding fonts work
+        anyway; if the columns look uneven, pick another.
+      </p>
+      <p v-else-if="fontsError" class="mt-1 text-xs text-red-600 dark:text-red-400">
+        Couldn't list the installed fonts: {{ fontsError }}
+      </p>
+      <p class="mt-1 text-xs text-ink-500">Open terminals change straight away.</p>
     </section>
 
     <section class="mt-6">
