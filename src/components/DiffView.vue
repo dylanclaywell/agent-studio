@@ -3,7 +3,7 @@ import { createApp, h, onBeforeUnmount, onMounted, reactive, ref, shallowRef, wa
 import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
-import { isDark } from "../settings";
+import { accentColors, isDark } from "../settings";
 import {
   commentActions,
   commentRange,
@@ -81,7 +81,12 @@ interface SideState {
 let sides: SideState[] = [];
 
 const theme = () => (isDark.value ? "studio-dark" : "studio-light");
-watch(isDark, () => monaco.value?.editor.setTheme(theme()));
+// Set once the editor module has loaded.
+let defineThemes: ((accent: string) => void) | null = null;
+watch([isDark, accentColors], () => {
+  defineThemes?.(accentColors.value.base);
+  monaco.value?.editor.setTheme(theme());
+});
 
 function startComment(s: SideState, line: number) {
   const model = s.editor.getModel();
@@ -159,8 +164,11 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
 
 async function ensureEditor() {
   if (editor.value || !host.value) return;
-  const m = (await import("../monaco")).monaco;
+  const loaded = await import("../monaco");
   if (!host.value || editor.value) return;
+  const m = loaded.monaco;
+  defineThemes = loaded.defineStudioThemes;
+  defineThemes(accentColors.value.base);
   monaco.value = m;
   const ed = m.editor.createDiffEditor(host.value, {
     readOnly: true,

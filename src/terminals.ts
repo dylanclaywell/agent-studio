@@ -2,13 +2,14 @@
 // the terminal view and coming back keeps what it shows. Output from the backend arrives
 // as events for any session, whichever view is open.
 
-import { reactive } from "vue";
+import { reactive, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
 import { isPasteKey } from "./terminalKeys";
+import { accentColors } from "./settings";
 
 export interface SessionTerminal {
   term: Terminal;
@@ -19,6 +20,21 @@ export interface SessionTerminal {
 }
 
 const terminals = new Map<string, SessionTerminal>();
+
+// The dark end of the app's palette (style.css), with the accent as the cursor. Terminals
+// already open take a new accent too.
+function terminalTheme() {
+  return {
+    background: "#15202c",
+    foreground: "#e9edf2",
+    cursor: accentColors.value.base,
+    cursorAccent: "#15202c",
+    selectionBackground: "#364457",
+  };
+}
+watch(accentColors, () => {
+  for (const t of terminals.values()) t.term.options.theme = terminalTheme();
+});
 
 /** Sessions whose agent is running in a terminal. */
 export const running = reactive(new Set<string>());
@@ -48,14 +64,7 @@ export function sessionTerminal(sessionId: string): SessionTerminal {
     fontFamily: '"Cascadia Mono", Consolas, monospace',
     fontSize: 13,
     cursorBlink: true,
-    // The dark end of the app's palette (style.css), with the icon's orange cursor.
-    theme: {
-      background: "#15202c",
-      foreground: "#e9edf2",
-      cursor: "#e2581f",
-      cursorAccent: "#15202c",
-      selectionBackground: "#364457",
-    },
+    theme: terminalTheme(),
   });
   const fit = new FitAddon();
   term.loadAddon(fit);

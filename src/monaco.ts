@@ -20,31 +20,33 @@ self.MonacoEnvironment = {
 };
 
 // The app's palette (see style.css) over Monaco's built-in themes, so a diff sits on the
-// same navy as the rest of the app instead of VS Code's grey.
-monaco.editor.defineTheme("studio-dark", {
-  base: "vs-dark",
-  inherit: true,
-  rules: [],
-  colors: {
-    "editor.background": "#15202c",
-    "editorGutter.background": "#15202c",
-    "editorWidget.background": "#1c2938",
-    "editorWidget.border": "#364457",
-    "editor.lineHighlightBackground": "#1c2938",
-    "editorLineNumber.foreground": "#4c5a6c",
-    "focusBorder": "#e2581f",
-  },
-});
-monaco.editor.defineTheme("studio-light", {
-  base: "vs",
-  inherit: true,
-  rules: [],
-  colors: {
-    "editorWidget.background": "#f5f7f9",
-    "editorWidget.border": "#d8dfe7",
-    "editorLineNumber.foreground": "#8e9cad",
-    "focusBorder": "#e2581f",
-  },
-});
+// same navy as the rest of the app instead of VS Code's grey, with the chosen accent.
+export function defineStudioThemes(accent: string) {
+  monaco.editor.defineTheme("studio-dark", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#15202c",
+      "editorGutter.background": "#15202c",
+      "editorWidget.background": "#1c2938",
+      "editorWidget.border": "#364457",
+      "editor.lineHighlightBackground": "#1c2938",
+      "editorLineNumber.foreground": "#4c5a6c",
+      "focusBorder": accent,
+    },
+  });
+  monaco.editor.defineTheme("studio-light", {
+    base: "vs",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editorWidget.background": "#f5f7f9",
+      "editorWidget.border": "#d8dfe7",
+      "editorLineNumber.foreground": "#8e9cad",
+      "focusBorder": accent,
+    },
+  });
+}
 
 export { monaco };

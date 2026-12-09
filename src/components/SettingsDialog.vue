@@ -3,7 +3,7 @@
 import { onMounted, ref } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { Monitor, Moon, Sun } from "@lucide/vue";
-import { settings, type ThemeMode } from "../settings";
+import { ACCENTS, settings, type Accent, type ThemeMode } from "../settings";
 import { updater } from "../updater";
 import ModalShell from "./ModalShell.vue";
 
@@ -14,6 +14,7 @@ const modes: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
   { value: "light", label: "Light", icon: Sun },
   { value: "dark", label: "Dark", icon: Moon },
 ];
+const accents = Object.entries(ACCENTS) as [Accent, (typeof ACCENTS)[Accent]][];
 
 const { state } = updater;
 const version = ref<string | null>(null);
@@ -43,6 +44,20 @@ onMounted(async () => {
         >
           <component :is="m.icon" class="size-3.5" /> {{ m.label }}
         </button>
+      </div>
+      <p class="mt-4 text-xs text-ink-500">Accent, for buttons and the selected item.</p>
+      <div class="mt-2 flex gap-2">
+        <button
+          v-for="[key, a] in accents"
+          :key="key"
+          class="size-7 rounded-full ring-offset-2 ring-offset-white dark:ring-offset-ink-900"
+          :class="settings.accent === key ? 'ring-2 ring-ink-500' : 'hover:ring-2 hover:ring-ink-300 dark:hover:ring-ink-600'"
+          :style="{ background: a.base }"
+          :title="a.label"
+          :aria-label="a.label"
+          :aria-pressed="settings.accent === key"
+          @click="settings.accent = key"
+        />
       </div>
     </section>
 
