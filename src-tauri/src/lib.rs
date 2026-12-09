@@ -19,6 +19,7 @@ mod store;
 mod terminal;
 mod worktree;
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
@@ -26,7 +27,15 @@ use tauri_plugin_notification::NotificationExt;
 
 use sessions::AppEvent;
 
-const APP_TITLE: &str = "Agent Studio";
+/// Dev builds say so: they run beside the installed app.
+const APP_TITLE: &str = if cfg!(debug_assertions) { "Agent Studio (dev)" } else { "Agent Studio" };
+
+/// Where the app keeps its database and hook files. Dev builds (`pnpm tauri dev`) use a
+/// folder of their own, so they never share sessions or hook files with the installed
+/// app: two copies opening the same session would both write to its conversation.
+fn data_dir(app_data: &Path, dev: bool) -> PathBuf {
+    if dev { app_data.join("dev") } else { app_data.to_path_buf() }
+}
 
 /// Shows the number of open attention items in the window title.
 pub(crate) fn refresh_window_title(app: &AppHandle) {
@@ -80,7 +89,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
-            let app_data = app.path().app_data_dir()?;
+            let app_data = data_dir(&app.path().app_data_dir()?, cfg!(debug_assertions));
             let db_path = app_data.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
             attention::recover(&store)?;
@@ -149,4 +158,16 @@ pub fn run() {
             app.state::<terminal::TerminalManager>().close_all();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dev_builds_keep_their_data_apart_from_the_installed_app() {
+        let base = Path::new("C:/Users/u/AppData/Roaming/com.agentstudio.desktop");
+        assert_eq!(data_dir(base, false), base);
+        assert_eq!(data_dir(base, true), base.join("dev"));
+    }
 }

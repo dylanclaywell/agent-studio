@@ -31,7 +31,7 @@ pnpm build                   # frontend type-check (vue-tsc) + Vite build; must 
 cd src-tauri && cargo test   # Rust unit tests; must pass
 ```
 
-The Rust code is formatted by hand, not with rustfmt: don't run `cargo fmt`, which would reformat every file. Rust tests that touch git create their own throwaway repositories in a temp directory (`git::test_support::temp_repo`). The app's database is `agent-studio.db` in the Tauri app data directory (`%APPDATA%\com.agentstudio.desktop` on Windows). Delete it to start fresh. There is no frontend test runner yet; add Vitest when the frontend has logic worth testing.
+The Rust code is formatted by hand, not with rustfmt: don't run `cargo fmt`, which would reformat every file. Rust tests that touch git create their own throwaway repositories in a temp directory (`git::test_support::temp_repo`). The app's database is `agent-studio.db` in the Tauri app data directory (`%APPDATA%\com.agentstudio.desktop` on Windows); dev builds (`pnpm tauri dev`) use its `dev` subfolder, so they never share sessions or hook files with the installed app the user works in. Delete the dev one to start fresh. Frontend tests run with Vitest (`pnpm vitest run`).
 
 ## Working agreement
 
