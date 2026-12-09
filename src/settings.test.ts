@@ -31,6 +31,7 @@ describe("settings", () => {
       accent: "teal",
       terminalFont: "JetBrains Mono",
       terminalFontSize: 15,
+      uiScale: 1.25,
     } as const;
     saveSettings(chosen, storage);
     expect(loadSettings(storage)).toEqual(chosen);
@@ -47,6 +48,9 @@ describe("settings", () => {
     expect(loadSettings(memoryStorage("not json"))).toEqual(DEFAULT_SETTINGS);
     expect(loadSettings(memoryStorage('"dark"'))).toEqual(DEFAULT_SETTINGS);
     expect(loadSettings(memoryStorage('{"theme":"sepia","accent":"plaid"}'))).toEqual(DEFAULT_SETTINGS);
+    // Only the offered scales: an arbitrary zoom could make the app unusable.
+    expect(loadSettings(memoryStorage('{"uiScale":7}'))).toEqual(DEFAULT_SETTINGS);
+    expect(loadSettings(memoryStorage('{"uiScale":"1.1"}'))).toEqual(DEFAULT_SETTINGS);
     expect(
       loadSettings(memoryStorage('{"terminalFont":"  ","terminalFontSize":"big"}')),
     ).toEqual(DEFAULT_SETTINGS);

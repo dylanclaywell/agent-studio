@@ -3,6 +3,7 @@
 // value falls back to its default instead of breaking the app.
 
 import { computed, reactive, ref, watch } from "vue";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 export type ThemeMode = "system" | "light" | "dark";
 export const THEME_MODES: readonly ThemeMode[] = ["system", "light", "dark"];
@@ -22,6 +23,17 @@ export const ACCENTS = {
 } as const;
 export type Accent = keyof typeof ACCENTS;
 
+/**
+ * How large the whole app shows, as a zoom of the webview: like a browser's zoom, it scales
+ * everything together, the diff editor and the terminal included.
+ */
+export const UI_SCALES = [
+  { value: 0.9, label: "Compact" },
+  { value: 1, label: "Normal" },
+  { value: 1.1, label: "Large" },
+  { value: 1.25, label: "Larger" },
+] as const;
+
 /** The terminal font sizes allowed, in pixels. */
 export const TERMINAL_FONT_SIZES = { min: 9, max: 24 } as const;
 
@@ -31,6 +43,8 @@ export interface Settings {
   /** One font family, as Windows names it; terminalFontStack adds the fallbacks. */
   terminalFont: string;
   terminalFontSize: number;
+  /** One of UI_SCALES' values. */
+  uiScale: number;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
@@ -38,6 +52,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   accent: "orange",
   terminalFont: "Cascadia Mono",
   terminalFontSize: 13,
+  uiScale: 1,
 };
 
 /** The CSS font stack for a terminal font, falling back to Windows' monospace fonts. */
@@ -79,6 +94,9 @@ export function loadSettings(
       typeof saved.terminalFontSize === "number"
         ? clampTerminalFontSize(saved.terminalFontSize)
         : DEFAULT_SETTINGS.terminalFontSize,
+    uiScale: UI_SCALES.some((s) => s.value === saved.uiScale)
+      ? (saved.uiScale as number)
+      : DEFAULT_SETTINGS.uiScale,
   };
 }
 
@@ -113,7 +131,8 @@ export const accentColors = computed(() => ACCENTS[settings.accent]);
 /**
  * Applies the settings to the page and keeps them applied: the `dark` class Tailwind's
  * dark variant keys on (see style.css), the native color scheme for scrollbars and form
- * controls, and the accent, which overrides style.css's accent variables. Called once, before the app mounts, so it doesn't flash the wrong mode.
+ * controls, the accent, which overrides style.css's accent variables, and the zoom.
+ * Called once, before the app mounts, so it doesn't flash the wrong mode.
  */
 export function startSettings() {
   systemQuery?.addEventListener("change", (e) => (systemDark.value = e.matches));
@@ -130,6 +149,15 @@ export function startSettings() {
     ({ base, strong }) => {
       document.documentElement.style.setProperty("--color-accent", base);
       document.documentElement.style.setProperty("--color-accent-strong", strong);
+    },
+    { immediate: true },
+  );
+  watch(
+    () => settings.uiScale,
+    (scale) => {
+      getCurrentWebview()
+        .setZoom(scale)
+        .catch((e) => console.warn("couldn't set the zoom", e));
     },
     { immediate: true },
   );

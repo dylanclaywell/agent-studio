@@ -7,6 +7,7 @@ import { Monitor, Moon, Sun } from "@lucide/vue";
 import {
   ACCENTS,
   TERMINAL_FONT_SIZES,
+  UI_SCALES,
   clampTerminalFontSize,
   settings,
   type Accent,
@@ -85,6 +86,24 @@ onMounted(async () => {
           :aria-pressed="settings.accent === key"
           @click="settings.accent = key"
         />
+      </div>
+      <p class="mt-4 text-xs text-ink-500">Size of everything, the terminal and diffs included.</p>
+      <div class="mt-2 inline-flex rounded-md border border-ink-200 p-0.5 text-sm dark:border-ink-700">
+        <button
+          v-for="s in UI_SCALES"
+          :key="s.value"
+          class="rounded px-3 py-1"
+          :class="
+            settings.uiScale === s.value
+              ? 'bg-accent font-medium text-accent-ink'
+              : 'text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800'
+          "
+          :title="`${Math.round(s.value * 100)}%`"
+          :aria-pressed="settings.uiScale === s.value"
+          @click="settings.uiScale = s.value"
+        >
+          {{ s.label }}
+        </button>
       </div>
     </section>
 
