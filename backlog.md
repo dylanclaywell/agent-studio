@@ -1,0 +1,219 @@
+# DrBacklog
+
+## TODO
+- [ ] [#1: Let the project manager start feature sessions](#task-1)
+- [ ] [#2: Edit the backlog in the app](#task-2)
+- [ ] [#3: Approve a change set from the review screen](#task-3)
+- [ ] [#4: Resize the plan panel and give it a full-size view](#task-4)
+- [ ] [#5: Fall back when the agent doesn't follow the C<n>: reply convention](#task-5)
+- [ ] [#6: Don't count Backspace as unsent input](#task-6)
+- [ ] [#7: Keep the outbox across restarts](#task-7)
+- [ ] [#8: Capture real StopFailure, PostToolUseFailure and PermissionDenied hook inputs](#task-8)
+- [ ] [#9: Light theme for the terminal](#task-9)
+- [ ] [#10: Gate git push behind a permission prompt](#task-10)
+- [ ] [#11: Revisit the CLI's background agents and --worktree flag](#task-11)
+- [ ] [#12: Merge strategy setting per repository](#task-12)
+- [ ] [#13: Sync .claude changes from a worktree back to the main checkout](#task-13)
+- [ ] [#14: Specs folder setting per repository](#task-14)
+- [ ] [#15: Dev-server ports for worktrees](#task-15)
+- [ ] [#16: Let the Shell button use PowerShell or cmd](#task-16)
+- [ ] [#17: Give agents the user's shell PATH when the app starts from the Start menu](#task-17)
+- [ ] [#18: Start with the first message when Claude Code is an npm .cmd install](#task-18)
+- [ ] [#19: Run tests and type-checks in CI](#task-19)
+- [ ] [#20: Confirm auto-update from 0.2.1](#task-20)
+- [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
+
+## DONE
+
+## CLOSED
+
+---
+
+## Task Details
+
+<a id="task-1"></a>
+### #1: Let the project manager start feature sessions
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #1
+* **Description:** Roadmap item 6 of the Backlog phase, next after the intake form.
+Proposed shape:
+- The PM asks the app to start a task through a small endpoint on the app's local hook server; its role prompt (`pm::SYSTEM_PROMPT`) says how (a `curl` command), so no MCP server is needed.
+- The app opens the same **Start task #N** form, prefilled with the PM's branch name and notes when it gives them, otherwise drafted as now. The user confirms with **Create and start**; the PM never starts a session by itself.
+- A request the user isn't there for becomes an attention item, so it isn't lost.
+- The PM is told the outcome (started, or dismissed) through the outbox.
+Open: one request at a time, or a queue of them.
+
+<a id="task-2"></a>
+### #2: Edit the backlog in the app
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #1
+* **Description:** Roadmap item 3 of the Backlog phase, now a nice-to-have: drbacklog has its own editor and the project manager can edit the backlog directly.
+Add a task; edit title and description; move between To do, Done and Closed; set priority and epic. Through drbacklog's tools (`add_task`, `update_task`, `move_task`, `set_task_priority`, `set_task_epic`). Edits change the main checkout's file and stay uncommitted.
+
+<a id="task-3"></a>
+### #3: Approve a change set from the review screen
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #2
+* **Description:** An **Approve** action with an optional general comment, like approving a GitHub PR. Today a review can only be submitted with line comments.
+Decided:
+- Approving tells the agent: a message through the outbox says the change set was approved and carries the comment; the agent decides what's next (commit and so on).
+- After submitting, the app switches to the session's terminal.
+- Not tied to merge or teardown for now.
+Open: whether approving resolves the session's Ready for review item (probably yes).
+
+<a id="task-4"></a>
+### #4: Resize the plan panel and give it a full-size view
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #2
+* **Description:** From design doc §10: drag to resize the Plan panel beside the terminal, and a full-size view for long plans.
+
+<a id="task-5"></a>
+### #5: Fall back when the agent doesn't follow the C<n>: reply convention
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #2
+* **Description:** From design doc §10: comment replies rely on the agent answering each comment as `C<n>:`. If that proves unreliable, consider a structured-output turn to collect the replies.
+
+<a id="task-6"></a>
+### #6: Don't count Backspace as unsent input
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** From design doc §10 (terminal-path gaps): the outbox only types when the user's input is clean, but Backspace still marks it as having unsent text, so a queued review waits until Enter or Ctrl+C. Track the input well enough that deleting what was typed makes it clean again.
+
+<a id="task-7"></a>
+### #7: Keep the outbox across restarts
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** From design doc §10: the outbox is in memory only, so a review or note waiting to be typed is lost when the app restarts. Store it in SQLite and resume sending on start.
+
+<a id="task-8"></a>
+### #8: Capture real StopFailure, PostToolUseFailure and PermissionDenied hook inputs
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** From design doc §10: these hooks' input shapes come from the docs, not from captured output. Capture each from the installed CLI, add them to `src-tauri/tests/fixtures/hooks/`, and check the parsing against them.
+
+<a id="task-9"></a>
+### #9: Light theme for the terminal
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** From design doc §10: the terminal is always dark, while the rest of the app follows the system's light or dark setting.
+
+<a id="task-10"></a>
+### #10: Gate git push behind a permission prompt
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** Idea from design doc §10: an `ask` permission rule on `git push` would turn each push into a permission prompt (and an attention item), answered after reviewing the diff.
+To verify first: that `ask` rules still prompt in `auto` mode, and whether a `pre-push` hook is needed to make the gate hard.
+
+<a id="task-11"></a>
+### #11: Revisit the CLI's background agents and --worktree flag
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** From design doc §10: the CLI has `claude agents`, background sessions and a `--worktree` flag. The app manages worktrees itself for control over `.worktreeinclude` copying and future port handling. Check whether any of it would now simplify the app. Research only.
+
+<a id="task-12"></a>
+### #12: Merge strategy setting per repository
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #4
+* **Description:** From design doc §10: choose squash or a merge commit per repository when merging a session.
+
+<a id="task-13"></a>
+### #13: Sync .claude changes from a worktree back to the main checkout
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #4
+* **Description:** From design doc §10: `.worktreeinclude` files are copied, so copies diverge by design. When an agent changes skills or rules in its worktree, offer a diff and an apply action to bring them back.
+
+<a id="task-14"></a>
+### #14: Specs folder setting per repository
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #4
+* **Description:** From design doc §10: the specs folder is fixed at `.claude/specs`; allow a per-repository override if another layout is needed.
+
+<a id="task-15"></a>
+### #15: Dev-server ports for worktrees
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #4
+* **Description:** Deferred (design doc §10): depends heavily on the project (env var, framework config, Docker Compose). `assignedPort` is reserved in the model. Options: per-repo port strategies, or one active-worktree switch that points a single dev server at the chosen worktree.
+
+<a id="task-16"></a>
+### #16: Let the Shell button use PowerShell or cmd
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #5
+* **Description:** The Shell button always runs Windows Terminal (`wt -d <worktree>`). Teammates mostly use PowerShell or cmd outside Windows Terminal. Add a fallback when `wt` is missing (PowerShell in a new console in the worktree), or a setting: Windows Terminal, PowerShell or cmd. Raise before any team demo.
+
+<a id="task-17"></a>
+### #17: Give agents the user's shell PATH when the app starts from the Start menu
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #5
+* **Description:** An app started from the Start menu gets PATH from Explorer, so a per-shell Node (fnm, nvm and the like) is missing and hooks that run `node` fail in the installed app. Found on 2026-12-09 and fixed on the author's machine by installing Node normally.
+For other users: read the login shell's environment at startup (as VS Code does) and give the agents' terminals, drbacklog and the draft that PATH.
+
+<a id="task-18"></a>
+### #18: Start with the first message when Claude Code is an npm .cmd install
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #5
+* **Description:** The intake form's first message goes on the CLI's command line, which `cmd` can't carry, so with an npm `.cmd` install the session starts without it (the user pastes it from the Info panel) and the draft falls back to the template. Find a way through, for example sending it through the outbox on the first idle prompt, labelled as the user's.
+
+<a id="task-19"></a>
+### #19: Run tests and type-checks in CI
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #6
+* **Description:** A workflow on pushes and pull requests, on Windows: `cargo test`, `pnpm build` (vue-tsc and Vite) and `pnpm vitest run`. Catches problems before a release PR is merged.
+
+<a id="task-20"></a>
+### #20: Confirm auto-update from 0.2.1
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #6
+* **Description:** The first real test of the updater: after the 0.2.2 release is built, the installed 0.2.1 should show the update card at startup, and installing should restart into 0.2.2.
+
+<a id="task-21"></a>
+### #21: Keep Vitest out of worktrees inside the repository
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #6
+* **Description:** Claude Code sessions can create worktrees under `.claude/worktrees/`, and `pnpm vitest run` then runs their copies of the tests too (seen 2026-12-09: 92 tests instead of 46). Exclude `.claude/**` in the Vitest config.
+
+## Epics
+
+<a id="epic-1"></a>
+### Epic #1: Backlog and project manager
+* **Description:** Work driven from the repository's drbacklog backlog and its project manager agent (design doc §5.8, §5.9 and the Backlog phase of the roadmap).
+
+<a id="epic-2"></a>
+### Epic #2: Review
+* **Description:** Reviewing a session's change set and sending feedback to its agent (design doc §5.5, §7).
+
+<a id="epic-3"></a>
+### Epic #3: Sessions and terminal
+* **Description:** The agent's terminal, hooks, status and the outbox that types into it (design doc §5.3, §5.6). Mostly the known gaps listed in §10.
+
+<a id="epic-4"></a>
+### Epic #4: Worktrees and merging
+* **Description:** Creating, syncing, merging and tearing down worktrees (design doc §5.2, §5.7). Mostly deferred ideas from §10.
+
+<a id="epic-5"></a>
+### Epic #5: Other users
+* **Description:** Assumptions that hold for the author's machine but not for teammates: their shells, their Node setup, their CLI install. Raise before any team demo.
+
+<a id="epic-6"></a>
+### Epic #6: Releases and quality
+* **Description:** Builds, releases, auto-update and checks (design doc §11).
