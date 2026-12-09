@@ -77,12 +77,13 @@ export const api = {
   fileDiff: (sessionId: string, path: string, range?: ReviewRange) =>
     invoke<FileDiff>("file_diff", { sessionId, path, range: range ?? null }),
 
-  /** A session's review comments, by file and line. */
-  listComments: (sessionId: string) => invoke<ReviewComment[]>("list_comments", { sessionId }),
+  /** A session's review comments, by file and line, placed on the diff of `range` too. */
+  listComments: (sessionId: string, range?: ReviewRange) =>
+    invoke<ReviewComment[]>("list_comments", { sessionId, range: range ?? null }),
 
-  /** Saves a draft comment; the backend records the lines and context it's on. */
-  addComment: (sessionId: string, comment: NewComment) =>
-    invoke<ReviewComment>("add_comment", { sessionId, comment }),
+  /** Saves a draft comment on the diff of `range`; the backend records the lines and context it's on. */
+  addComment: (sessionId: string, comment: NewComment, range?: ReviewRange) =>
+    invoke<ReviewComment>("add_comment", { sessionId, comment, range: range ?? null }),
 
   editComment: (id: string, body: string) => invoke<ReviewComment>("edit_comment", { id, body }),
 

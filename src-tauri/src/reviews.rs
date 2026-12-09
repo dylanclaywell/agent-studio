@@ -3,14 +3,13 @@
 //! ...) so the agent's reply can be matched back to it. An approval is a review too, with
 //! or without comments (which then don't block it).
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Serialize;
 
 use crate::comments::{self, Anchor, ReviewComment, Side};
 use crate::error::{AppError, AppResult};
-use crate::{git, review};
+use crate::git;
 use crate::store::Store;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -64,7 +63,7 @@ pub fn prepare(
 ) -> AppResult<Prepared> {
     let (branch, base_branch) = reviewed;
     let summary = summary.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    let mut drafts: Vec<ReviewComment> = comments::list(store, session_id, worktree, base_branch)?
+    let mut drafts: Vec<ReviewComment> = comments::list(store, session_id, worktree, base_branch, None)?
         .into_iter()
         .filter(|c| c.status == "draft" && !c.outdated)
         .collect();
@@ -78,25 +77,16 @@ pub fn prepare(
     });
     // IDs carry on from the session's earlier reviews, so each names one comment.
     let first = store.last_label_number(session_id)? + 1;
-    let mut diffs: HashMap<String, review::FileDiff> = HashMap::new();
     let mut submitted = Vec::with_capacity(drafts.len());
     for (i, c) in drafts.iter().enumerate() {
-        if !diffs.contains_key(&c.file_path) {
-            let diff = review::file_diff(worktree, base_branch, &c.file_path, &review::Range::All)?;
-            diffs.insert(c.file_path.clone(), diff);
-        }
-        let diff = &diffs[&c.file_path];
-        let text = match c.side {
-            Side::Original => diff.original.as_deref(),
-            Side::Modified => diff.modified.as_deref(),
-        }
-        .unwrap_or_default();
+        // Placed on this text by `list`, so it's readable (it isn't outdated).
+        let text = comments::own_text(worktree, base_branch, c).unwrap_or_default();
         submitted.push(SubmittedComment {
             id: c.id.clone(),
             label: format!("C{}", first + i as u32),
             start_line: c.start_line,
             end_line: c.end_line,
-            anchor: comments::anchor(text, c.start_line, c.end_line)?,
+            anchor: comments::anchor(&text, c.start_line, c.end_line)?,
         });
     }
     let items: Vec<(&ReviewComment, &SubmittedComment)> = drafts.iter().zip(&submitted).collect();
@@ -177,19 +167,20 @@ pub fn prompt(
         } else {
             format!("lines {}–{}", s.start_line, s.end_line)
         };
-        out.push_str(&format!("\n[{}] {}, {lines} ({})\n", s.label, c.file_path, c.side.as_str()));
+        out.push_str(&format!("\n[{}] {}, {lines} ({})\n", s.label, c.file_path, c.side_label()));
         for line in s.anchor.code_snippet.split('\n') {
             out.push_str(format!("    {line}").trim_end());
             out.push('\n');
         }
         out.push_str(&format!("Comment: {}\n", c.body));
     }
-    if comments.iter().any(|(c, _)| c.side == Side::Original) {
+    if comments.iter().any(|(c, _)| c.side == Side::Original && c.text_ref.is_none()) {
         out.push_str(
             "\n(original) means the lines are in the base branch's version of the file, \
              before your changes; (modified) means the file as it is now.\n",
         );
     }
+    out.push_str(&pinned_note(comments.iter().map(|(c, _)| *c)));
     out.push_str(match (approve, comments.is_empty()) {
         (true, true) => return out + APPROVED,
         (true, false) => APPROVED_WITH_COMMENTS,
@@ -204,6 +195,17 @@ pub fn prompt(
     out.push_str(REPLY_END);
     out.push_str("\nWrite anything else before the block.\n");
     out
+}
+
+/// Explains "as of commit" (`ReviewComment::side_label`), if any comment has it.
+fn pinned_note<'a>(comments: impl IntoIterator<Item = &'a ReviewComment>) -> String {
+    if comments.into_iter().any(|c| c.text_ref.is_some()) {
+        "\n\"as of commit X\" means the line numbers are in that commit's version of the \
+         file (git show X:<path>); the code may have changed since.\n"
+            .to_string()
+    } else {
+        String::new()
+    }
 }
 
 /// Notes which message carries the review's comments, before it's sent: its turn may
@@ -240,7 +242,7 @@ pub fn prepare_thread_reply(
     if body.is_empty() {
         return Err(AppError::Invalid("a reply needs some text".into()));
     }
-    let comment = comments::list(store, session_id, worktree, base_branch)?
+    let comment = comments::list(store, session_id, worktree, base_branch, None)?
         .into_iter()
         .find(|c| c.id == comment_id)
         .ok_or_else(|| AppError::Invalid(format!("no comment with id {comment_id} in this session")))?;
@@ -269,13 +271,14 @@ pub fn thread_prompt(c: &ReviewComment, body: &str) -> String {
         "[REVIEW THREAD from Agent Studio]\n\
          More on review comment {label}: {}, {lines} ({}{changed})\n",
         c.file_path,
-        c.side.as_str()
+        c.side_label()
     );
     for line in c.code_snippet.split('\n') {
         out.push_str(format!("    {line}").trim_end());
         out.push('\n');
     }
     out.push_str(&format!("Comment: {}\n", c.body));
+    out.push_str(pinned_note([c]).trim_start());
     for m in &c.thread {
         let who = if m.author == "agent" { "You" } else { "Reviewer" };
         out.push_str(&format!("{who}: {}\n", m.body));
@@ -466,6 +469,7 @@ C1: y"));
                 p,
                 "main",
                 &NewComment { file_path: file.into(), side, start_line: start, end_line: end, body: body.into() },
+                &crate::review::Range::All,
             )
             .unwrap()
         };
@@ -585,6 +589,7 @@ C1: y"));
                     end_line: line,
                     body: body.into(),
                 },
+                &crate::review::Range::All,
             )
             .unwrap()
         };
@@ -719,6 +724,8 @@ C1: y"));
             thread: Vec::new(),
             missed_reply: false,
             outdated: false,
+            text_ref: None,
+            view_lines: None,
         };
         let s = SubmittedComment {
             id: "c".into(),
@@ -757,6 +764,8 @@ C1: y"));
             thread: Vec::new(),
             missed_reply: false,
             outdated: false,
+            text_ref: None,
+            view_lines: None,
         };
         let s = SubmittedComment {
             id: "c".into(),
@@ -774,5 +783,48 @@ C1: y"));
         ));
         assert!(text.ends_with("[REVIEW REPLY]\nC1: ...\n[/REVIEW REPLY]\nWrite anything else before the block.\n"));
         assert!(!text.contains("Overall") && !text.contains("(original) means"));
+    }
+
+    #[test]
+    fn a_comment_written_on_a_commit_names_it() {
+        let c = ReviewComment {
+            id: "c".into(),
+            session_id: "s".into(),
+            review_id: None,
+            file_path: "f.rs".into(),
+            side: Side::Original,
+            start_line: 2,
+            end_line: 2,
+            code_snippet: "old()".into(),
+            context_before: String::new(),
+            context_after: String::new(),
+            anchor_ref: String::new(),
+            body: "why remove this?".into(),
+            status: "submitted".into(),
+            created_at: String::new(),
+            label: Some("C3".into()),
+            thread: Vec::new(),
+            missed_reply: false,
+            outdated: false,
+            text_ref: Some(comments::TextRef { commit: "1234567890abcdef".into(), path: "f.rs".into() }),
+            view_lines: None,
+        };
+        let s = SubmittedComment {
+            id: "c".into(),
+            label: "C3".into(),
+            start_line: 2,
+            end_line: 2,
+            anchor: comments::anchor("a\nold()\n", 2, 2).unwrap(),
+        };
+        let reviewed = Reviewed { branch: "b", base_branch: "main", merge_base: "abc" };
+        let text = prompt(&reviewed, None, &[(&c, &s)], false);
+        assert!(text.contains("[C3] f.rs, line 2 (original, as of commit 12345678)\n    old()\n"));
+        assert!(text.contains("\"as of commit X\" means the line numbers are in that commit's version"));
+        // Its lines aren't the base branch's, so that explanation is left out.
+        assert!(!text.contains("(original) means"));
+
+        let thread = thread_prompt(&c, "still curious");
+        assert!(thread.contains("More on review comment C3: f.rs, line 2 (original, as of commit 12345678)\n"));
+        assert!(thread.contains("Comment: why remove this?\n\"as of commit X\" means"));
     }
 }

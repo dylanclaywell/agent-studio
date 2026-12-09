@@ -275,9 +275,14 @@ pub fn file_diff(
     review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path, &range)
 }
 
-/// A session's review comments, placed on their lines in the files as they are now.
+/// A session's review comments, placed on their lines in the files as they are now, and
+/// on the diff of the range being viewed (all the changes by default).
 #[tauri::command(async)]
-pub fn list_comments(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<ReviewComment>> {
+pub fn list_comments(
+    store: State<'_, StoreState>,
+    session_id: String,
+    range: Option<Range>,
+) -> AppResult<Vec<ReviewComment>> {
     let store = lock(&store)?;
     let session = store.get_session(&session_id)?;
     comments::list(
@@ -285,15 +290,18 @@ pub fn list_comments(store: State<'_, StoreState>, session_id: String) -> AppRes
         &session_id,
         Path::new(&session.worktree_path),
         &session.base_branch,
+        Some(&range.unwrap_or_default()),
     )
 }
 
-/// Saves a draft comment on a line range of a changed file.
+/// Saves a draft comment on a line range of a changed file, in the diff of the range
+/// being viewed (all the changes by default).
 #[tauri::command(async)]
 pub fn add_comment(
     store: State<'_, StoreState>,
     session_id: String,
     comment: NewComment,
+    range: Option<Range>,
 ) -> AppResult<ReviewComment> {
     let store = lock(&store)?;
     let session = store.get_session(&session_id)?;
@@ -303,6 +311,7 @@ pub fn add_comment(
         Path::new(&session.worktree_path),
         &session.base_branch,
         &comment,
+        &range.unwrap_or_default(),
     )
 }
 

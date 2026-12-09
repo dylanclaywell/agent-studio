@@ -9,6 +9,7 @@ import {
   commentRange,
   languageFor,
   linesLabel,
+  pinnedLabel,
   menuPosition,
   statusLook,
   timeAgo,
@@ -24,8 +25,6 @@ const props = defineProps<{
   layout: DiffLayout;
   /** The part of the changes shown. */
   range: ReviewRange;
-  /** The sides comments can be started on here. */
-  commentSides: CommentSide[];
   /** Changes when the change set reloads, so the open file is read again. */
   version: number;
   /** This file's comments. */
@@ -94,7 +93,7 @@ watch([isDark, accentColors], () => {
 
 function startComment(s: SideState, line: number) {
   const model = s.editor.getModel();
-  if (!model || !props.commentSides.includes(s.side)) return;
+  if (!model) return;
   const range = commentRange(line, s.editor.getSelection());
   const snippet = model.getValueInRange({
     startLineNumber: range.startLine,
@@ -137,7 +136,7 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
     t === m.editor.MouseTargetType.GUTTER_LINE_NUMBERS;
   ed.onMouseMove((e) => {
     const line = e.target.position?.lineNumber;
-    if (!line || !gutter(e.target.type) || !props.commentSides.includes(s.side)) {
+    if (!line || !gutter(e.target.type)) {
       s.hover.clear();
       return;
     }
@@ -484,7 +483,14 @@ function commentCard(c: ReviewComment): HTMLElement {
 
   const time = el("span", "thread-time", timeAgo(c.createdAt));
   time.title = new Date(c.createdAt).toLocaleString();
-  const mine = entry("you", "You", [el("span", "thread-pill", look.label), time], c.body);
+  const meta = [el("span", "thread-pill", look.label), time];
+  const pinned = pinnedLabel(c);
+  if (pinned) {
+    const tag = el("span", "thread-time", pinned);
+    tag.title = `Written on commit ${c.textRef?.commit}; the agent gets its line numbers there`;
+    meta.push(tag);
+  }
+  const mine = entry("you", "You", meta, c.body);
   if (commentActions(c.status).length) {
     const more = el("button", "thread-more", "⋯");
     more.title = c.status === "draft" ? "Edit or delete" : "Resolve";

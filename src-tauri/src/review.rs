@@ -84,6 +84,12 @@ pub struct FileDiff {
     /// Not shown as text (binary or too large); `original` and `modified` are None.
     pub binary: bool,
     pub too_large: bool,
+    /// The commit `original` was read from.
+    #[serde(skip)]
+    pub from: String,
+    /// The commit `modified` was read from; None for the worktree.
+    #[serde(skip)]
+    pub to: Option<String>,
 }
 
 /// The commits on the branch since the merge base with `base_branch`, newest first.
@@ -225,7 +231,18 @@ pub fn file_diff(worktree: &Path, base_branch: &str, path: &str, range: &Range) 
         modified: as_text(modified),
         binary,
         too_large,
+        from: set.from,
+        to: set.to,
     })
+}
+
+/// A file's text at a commit, as `file_diff` gives it: None if it's binary or too large.
+pub fn text_at(worktree: &Path, commit: &str, path: &str) -> AppResult<Option<String>> {
+    let bytes = git::run_raw(worktree, &["show", &format!("{commit}:{path}")])?;
+    if bytes.len() > MAX_FILE_BYTES || is_binary(&bytes) {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).replace("\r\n", "\n")))
 }
 
 fn split_z(out: &[u8]) -> Vec<String> {

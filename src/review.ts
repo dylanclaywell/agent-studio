@@ -1,6 +1,6 @@
 // The Review view (design doc §5.5): pure helpers, tested without the app.
 
-import type { BranchCommit, ChangedFile, CommentSide, ReviewRange } from "./types";
+import type { BranchCommit, ChangedFile, ReviewRange } from "./types";
 
 export interface FolderGroup {
   /** Repo-relative folder, "" for the top level. */
@@ -240,17 +240,21 @@ export function keepRange(picked: ReviewRange | null, commits: BranchCommit[]): 
 }
 
 /**
- * The sides a comment can be written on in a range. Comments are placed against all the
- * changes: the uncommitted view's right side is the same worktree text, but its left side
- * (HEAD) and a commit's sides aren't.
+ * A file's comments that are on the diff being viewed, each moved to its lines there.
+ * Their own lines (`startLine`, `endLine`) are in the text they were written on, which
+ * a range's diff may not show.
  */
-export function commentSides(r: ReviewRange): CommentSide[] {
-  if (r.kind === "all") return ["original", "modified"];
-  return r.kind === "uncommitted" ? ["modified"] : [];
+export function onViewedLines<
+  T extends { filePath: string; startLine: number; endLine: number; viewLines: [number, number] | null },
+>(comments: T[], path: string | null): T[] {
+  return comments.flatMap((c) =>
+    c.filePath === path && c.viewLines
+      ? [{ ...c, startLine: c.viewLines[0], endLine: c.viewLines[1] }]
+      : [],
+  );
 }
 
-/** The comments that have lines in a range's diff (see `commentSides`). */
-export function commentsInRange<T extends { side: CommentSide }>(r: ReviewRange, comments: T[]): T[] {
-  const sides = commentSides(r);
-  return comments.filter((c) => sides.includes(c.side));
+/** Short for the commit a comment was written on, if any: "as of abc1234". */
+export function pinnedLabel(c: { textRef: { commit: string } | null }): string | null {
+  return c.textRef ? `as of ${c.textRef.commit.slice(0, 7)}` : null;
 }

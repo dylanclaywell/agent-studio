@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::attention::{self, AttentionItem, NewItem};
-use crate::comments::{Anchor, NewComment, ReviewComment, Side, ThreadMessage};
+use crate::comments::{Anchor, NewComment, ReviewComment, Side, TextRef, ThreadMessage};
 use crate::error::{AppError, AppResult};
 use crate::reviews::{Review, SubmittedComment};
 use crate::run::RunCommand;
@@ -132,6 +132,10 @@ const MIGRATIONS: &[&str] = &[
         command  TEXT NOT NULL,
         PRIMARY KEY (repo_id, position)
     );",
+    // 14: the commit (and path there) whose text a comment was written on, when it was
+    // written while viewing part of the changes; NULL for the default text
+    "ALTER TABLE review_comments ADD COLUMN text_ref TEXT;
+    ALTER TABLE review_comments ADD COLUMN text_path TEXT;",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -489,13 +493,14 @@ impl Store {
         session_id: &str,
         new: &NewComment,
         anchor: &Anchor,
+        text_ref: Option<&TextRef>,
         body: &str,
     ) -> AppResult<ReviewComment> {
         let id = uuid::Uuid::new_v4().to_string();
         self.conn.execute(
             "INSERT INTO review_comments (id, session_id, file_path, side, start_line, end_line,
-                code_snippet, context_before, context_after, anchor_ref, body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                code_snippet, context_before, context_after, anchor_ref, body, text_ref, text_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 id,
                 session_id,
@@ -507,7 +512,9 @@ impl Store {
                 anchor.context_before,
                 anchor.context_after,
                 anchor.anchor_ref,
-                body
+                body,
+                text_ref.map(|r| &r.commit),
+                text_ref.map(|r| &r.path)
             ],
         )?;
         self.get_comment(&id)
@@ -810,7 +817,8 @@ impl Store {
 }
 
 const COMMENT_COLUMNS: &str = "id, session_id, review_id, file_path, side, start_line, end_line,
-    code_snippet, context_before, context_after, anchor_ref, body, status, created_at, label, missed_reply";
+    code_snippet, context_before, context_after, anchor_ref, body, status, created_at, label, missed_reply,
+    text_ref, text_path";
 
 fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
     let side: String = row.get(4)?;
@@ -833,6 +841,11 @@ fn row_to_comment(row: &rusqlite::Row) -> rusqlite::Result<ReviewComment> {
         label: row.get(14)?,
         missed_reply: row.get(15)?,
         thread: Vec::new(),
+        text_ref: match (row.get::<_, Option<String>>(16)?, row.get::<_, Option<String>>(17)?) {
+            (Some(commit), Some(path)) => Some(TextRef { commit, path }),
+            _ => None,
+        },
+        view_lines: None,
     })
 }
 

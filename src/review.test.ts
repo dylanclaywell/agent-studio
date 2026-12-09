@@ -21,8 +21,8 @@ import {
   rangeKey,
   rangeFromKey,
   keepRange,
-  commentSides,
-  commentsInRange,
+  onViewedLines,
+  pinnedLabel,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -243,15 +243,20 @@ describe("review ranges", () => {
     expect(keepRange(null, [commit("aaa")])).toBeNull();
   });
 
-  it("allows comments only where they're placed against the same text", () => {
-    expect(commentSides({ kind: "all" })).toEqual(["original", "modified"]);
-    expect(commentSides({ kind: "uncommitted" })).toEqual(["modified"]);
-    expect(commentSides({ kind: "commit", sha: "a" })).toEqual([]);
+  it("shows a file's comments on their lines in the viewed diff", () => {
+    const at = (id: string, filePath: string, viewLines: [number, number] | null) =>
+      ({ id, filePath, startLine: 10, endLine: 11, viewLines });
+    const comments = [at("here", "a.ts", [3, 4]), at("elsewhere", "a.ts", null), at("other", "b.ts", [1, 1])];
+    expect(onViewedLines(comments, "a.ts")).toEqual([
+      { id: "here", filePath: "a.ts", startLine: 3, endLine: 4, viewLines: [3, 4] },
+    ]);
+    expect(onViewedLines(comments, null)).toEqual([]);
+    // The comments themselves keep their own lines.
+    expect(comments[0].startLine).toBe(10);
+  });
 
-    const left = { id: "l", side: "original" as const };
-    const right = { id: "r", side: "modified" as const };
-    expect(commentsInRange({ kind: "all" }, [left, right])).toEqual([left, right]);
-    expect(commentsInRange({ kind: "uncommitted" }, [left, right])).toEqual([right]);
-    expect(commentsInRange({ kind: "commit", sha: "a" }, [left, right])).toEqual([]);
+  it("labels a comment written on a commit", () => {
+    expect(pinnedLabel({ textRef: { commit: "1234567890" } })).toBe("as of 1234567");
+    expect(pinnedLabel({ textRef: null })).toBeNull();
   });
 });

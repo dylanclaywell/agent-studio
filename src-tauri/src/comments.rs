@@ -3,18 +3,19 @@
 //! the text it was written against, so it can be found again after the file changes.
 //! The text comes from `review::file_diff`, the same text the diff view shows.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
-use crate::review;
+use crate::review::{self, Range};
 use crate::store::Store;
 
 /// Lines of context kept on each side of a comment's lines.
 const CONTEXT_LINES: usize = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Side {
     /// The merge base.
@@ -69,6 +70,33 @@ pub struct ReviewComment {
     pub missed_reply: bool,
     /// Its lines can't be found in the file as it is now (not stored; see `list`).
     pub outdated: bool,
+    /// The commit whose text it was written on, when that isn't the default: the worktree
+    /// for the modified side, the merge base for the original side. Set by a comment
+    /// written while viewing a range (design doc §5.5); its text never changes.
+    pub text_ref: Option<TextRef>,
+    /// Where its lines are in the diff of the range being viewed, or None if they aren't
+    /// in it (not stored; see `list`).
+    pub view_lines: Option<(u32, u32)>,
+}
+
+/// A file at a commit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextRef {
+    pub commit: String,
+    /// The file's path at that commit (its old path, for a rename's original side).
+    pub path: String,
+}
+
+impl ReviewComment {
+    /// Where its lines are, for the agent: the side, and the commit when it isn't the
+    /// default (see `text_ref`).
+    pub fn side_label(&self) -> String {
+        match &self.text_ref {
+            Some(r) => format!("{}, as of commit {}", self.side.as_str(), &r.commit[..r.commit.len().min(8)]),
+            None => self.side.as_str().to_string(),
+        }
+    }
 }
 
 /// One message in a comment's thread.
@@ -141,16 +169,26 @@ fn check_body(body: &str) -> AppResult<String> {
     Ok(body.to_string())
 }
 
-/// Saves a draft comment on a changed file of the session's worktree.
+/// Saves a draft comment on a changed file, on the lines the diff of `range` shows.
 pub fn add(
     store: &Store,
     session_id: &str,
     worktree: &Path,
     base_branch: &str,
     new: &NewComment,
+    range: &Range,
 ) -> AppResult<ReviewComment> {
     let body = check_body(&new.body)?;
-    let diff = review::file_diff(worktree, base_branch, &new.file_path, &review::Range::All)?;
+    let diff = review::file_diff(worktree, base_branch, &new.file_path, range)?;
+    // Pinned to a commit unless the side shows the same text as all the changes do.
+    let text_ref = match (range, new.side) {
+        (Range::All, _) | (Range::Uncommitted, Side::Modified) => None,
+        (_, Side::Original) => Some(TextRef {
+            commit: diff.from.clone(),
+            path: diff.old_path.clone().unwrap_or_else(|| diff.path.clone()),
+        }),
+        (_, Side::Modified) => diff.to.clone().map(|commit| TextRef { commit, path: diff.path.clone() }),
+    };
     let text = match new.side {
         Side::Original => diff.original,
         Side::Modified => diff.modified,
@@ -163,7 +201,21 @@ pub fn add(
         ))
     })?;
     let anchor = anchor(&text, new.start_line, new.end_line)?;
-    store.insert_comment(session_id, new, &anchor, &body)
+    store.insert_comment(session_id, new, &anchor, text_ref.as_ref(), &body)
+}
+
+/// The text a comment is placed on to tell whether it's outdated, and whose line numbers
+/// the agent is given: its commit's, or the side's in all the changes. None if that
+/// can't be read (the file left the changes, or the commit is gone).
+pub fn own_text(worktree: &Path, base_branch: &str, c: &ReviewComment) -> Option<String> {
+    if let Some(r) = &c.text_ref {
+        return review::text_at(worktree, &r.commit, &r.path).ok().flatten();
+    }
+    let diff = review::file_diff(worktree, base_branch, &c.file_path, &Range::All).ok()?;
+    match c.side {
+        Side::Original => diff.original,
+        Side::Modified => diff.modified,
+    }
 }
 
 /// Splits stored context: empty means no lines (the comment was at the file's edge).
@@ -225,27 +277,35 @@ pub fn relocate(text: &str, c: &ReviewComment) -> Option<(u32, u32)> {
     Some((i as u32 + 1, (i + n) as u32))
 }
 
-/// A session's comments, each placed on its lines in the files as they are now, or marked
-/// outdated. Each commented file is read once. A file that can't be read (it's no longer
-/// in the change set, say) leaves its comments outdated.
+/// A session's comments, each placed on its lines in its own text (see `own_text`), or
+/// marked outdated. With a `view`, each is also placed on the diff of that range
+/// (`view_lines`), if its code is there. Each text is read once. A file that can't be
+/// read (it's no longer in the change set, say) leaves its comments outdated.
 pub fn list(
     store: &Store,
     session_id: &str,
     worktree: &Path,
     base_branch: &str,
+    view: Option<&Range>,
 ) -> AppResult<Vec<ReviewComment>> {
     let mut comments = store.list_comments(session_id)?;
-    let mut diffs: std::collections::HashMap<String, Option<review::FileDiff>> =
-        std::collections::HashMap::new();
+    let mut own: HashMap<(Option<String>, String, Side), Option<String>> = HashMap::new();
+    let mut viewed: HashMap<String, Option<review::FileDiff>> = HashMap::new();
     for c in &mut comments {
-        let diff = diffs.entry(c.file_path.clone()).or_insert_with(|| {
-            review::file_diff(worktree, base_branch, &c.file_path, &review::Range::All).ok()
-        });
-        let text = diff.as_ref().and_then(|d| match c.side {
-            Side::Original => d.original.as_deref(),
-            Side::Modified => d.modified.as_deref(),
-        });
-        match text.and_then(|t| relocate(t, c)) {
+        let stored = c.clone();
+        if let Some(range) = view {
+            let diff = viewed
+                .entry(c.file_path.clone())
+                .or_insert_with(|| review::file_diff(worktree, base_branch, &c.file_path, range).ok());
+            let text = diff.as_ref().and_then(|d| match c.side {
+                Side::Original => d.original.as_deref(),
+                Side::Modified => d.modified.as_deref(),
+            });
+            c.view_lines = text.and_then(|t| relocate(t, &stored));
+        }
+        let key = (stored.text_ref.as_ref().map(|r| r.commit.clone()), c.file_path.clone(), c.side);
+        let text = own.entry(key).or_insert_with(|| own_text(worktree, base_branch, &stored));
+        match text.as_deref().and_then(|t| relocate(t, &stored)) {
             Some((start, end)) => (c.start_line, c.end_line) = (start, end),
             None => c.outdated = true,
         }
@@ -312,6 +372,8 @@ mod tests {
             thread: Vec::new(),
             missed_reply: false,
             outdated: false,
+            text_ref: None,
+            view_lines: None,
         }
     }
 
@@ -385,18 +447,18 @@ mod tests {
             end_line: line,
             body: body.into(),
         };
-        let c = add(&store, &sid, p, "main", &new(Side::Modified, 2, "  why caps?  ")).unwrap();
+        let c = add(&store, &sid, p, "main", &new(Side::Modified, 2, "  why caps?  "), &Range::All).unwrap();
         assert_eq!((c.code_snippet.as_str(), c.body.as_str()), ("TWO", "why caps?"));
         assert_eq!((c.context_before.as_str(), c.context_after.as_str()), ("one", "three\n"));
         assert_eq!(c.status, "draft");
-        let old = add(&store, &sid, p, "main", &new(Side::Original, 2, "was fine")).unwrap();
+        let old = add(&store, &sid, p, "main", &new(Side::Original, 2, "was fine"), &Range::All).unwrap();
         assert_eq!(old.code_snippet, "two");
         assert_eq!(store.list_comments(&sid).unwrap(), [c.clone(), old.clone()]);
 
-        assert!(add(&store, &sid, p, "main", &new(Side::Modified, 2, "  ")).is_err());
-        assert!(add(&store, &sid, p, "main", &new(Side::Modified, 9, "x")).is_err());
+        assert!(add(&store, &sid, p, "main", &new(Side::Modified, 2, "  "), &Range::All).is_err());
+        assert!(add(&store, &sid, p, "main", &new(Side::Modified, 9, "x"), &Range::All).is_err());
         let unchanged = NewComment { file_path: "README.md".into(), ..new(Side::Modified, 1, "x") };
-        assert!(add(&store, &sid, p, "main", &unchanged).is_err());
+        assert!(add(&store, &sid, p, "main", &unchanged, &Range::All).is_err());
 
         let edited = edit(&store, &c.id, "why uppercase?").unwrap();
         assert_eq!(edited.body, "why uppercase?");
@@ -404,23 +466,97 @@ mod tests {
 
         // Listing places them on the files as they are now.
         std::fs::write(p.join("a.txt"), "zero\none\nTWO\nthree\n").unwrap();
-        let listed = list(&store, &sid, p, "main").unwrap();
+        let listed = list(&store, &sid, p, "main", None).unwrap();
         let lines = |l: &[ReviewComment]| {
             l.iter().map(|c| (c.side, c.start_line, c.outdated)).collect::<Vec<_>>()
         };
         assert_eq!(lines(&listed), [(Side::Modified, 3, false), (Side::Original, 2, false)]);
         std::fs::write(p.join("a.txt"), "one\nTOO\nthree\n").unwrap();
         assert_eq!(
-            lines(&list(&store, &sid, p, "main").unwrap()),
+            lines(&list(&store, &sid, p, "main", None).unwrap()),
             [(Side::Modified, 2, true), (Side::Original, 2, false)]
         );
         // Back as it was at the merge base, the file isn't in the change set at all.
         std::fs::write(p.join("a.txt"), "one\ntwo\nthree\n").unwrap();
-        assert!(list(&store, &sid, p, "main").unwrap().iter().all(|c| c.outdated));
+        assert!(list(&store, &sid, p, "main", None).unwrap().iter().all(|c| c.outdated));
         assert_eq!(store.list_comments(&sid).unwrap()[0].start_line, 2, "nothing is written back");
 
         store.delete_draft_comment(&c.id).unwrap();
         assert_eq!(store.list_comments(&sid).unwrap(), [old]);
         assert!(store.delete_draft_comment(&c.id).is_err(), "already gone");
+    }
+
+    /// A branch with two commits and uncommitted work, for comments written while viewing
+    /// part of the changes. Returns the commits, oldest first, and the merge base.
+    fn ranged_repo() -> (tempfile::TempDir, String, String, String) {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        std::fs::write(p.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(p.join("r.txt"), "r1\nr2\nr3\nr4\n").unwrap();
+        crate::git::test_support::commit_all(p, "base");
+        let merge_base = git::run(p, &["rev-parse", "HEAD"]).unwrap();
+        git::run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
+        std::fs::write(p.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+        git::run(p, &["mv", "r.txt", "s.txt"]).unwrap();
+        crate::git::test_support::commit_all(p, "first");
+        let first = git::run(p, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(p.join("a.txt"), "one\nTWO\nthree\nfour\n").unwrap();
+        crate::git::test_support::commit_all(p, "second");
+        let second = git::run(p, &["rev-parse", "HEAD"]).unwrap();
+        // Uncommitted: TWO is gone from the file.
+        std::fs::write(p.join("a.txt"), "zero\none\nTOO\nthree\nfour\n").unwrap();
+        (repo, first, second, merge_base)
+    }
+
+    #[test]
+    fn comments_in_a_range_keep_the_text_they_were_written_on() {
+        let (repo, first, second, merge_base) = ranged_repo();
+        let p = repo.path();
+        let store = Store::open_in_memory().unwrap();
+        let sid = session(&store, p);
+        let add = |file: &str, side, line, range: &Range| {
+            let new = NewComment { file_path: file.into(), side, start_line: line, end_line: line, body: "b".into() };
+            add(&store, &sid, p, "main", &new, range).unwrap()
+        };
+        let pin = |commit: &str, path: &str| Some(TextRef { commit: commit.into(), path: path.into() });
+        let in_first = Range::Commit { sha: first.clone() };
+
+        // A commit's sides are its parent and itself; a rename's original side is its old path.
+        let right = add("a.txt", Side::Modified, 2, &in_first);
+        assert_eq!((right.code_snippet.as_str(), &right.text_ref), ("TWO", &pin(&first, "a.txt")));
+        let left = add("a.txt", Side::Original, 2, &Range::Commit { sha: second.clone() });
+        assert_eq!((left.code_snippet.as_str(), &left.text_ref), ("TWO", &pin(&first, "a.txt")));
+        let renamed = add("s.txt", Side::Original, 1, &in_first);
+        assert_eq!((renamed.code_snippet.as_str(), &renamed.text_ref), ("r1", &pin(&merge_base, "r.txt")));
+        // The uncommitted view's right side is the worktree, as in all the changes; its left is HEAD.
+        let now = add("a.txt", Side::Modified, 3, &Range::Uncommitted);
+        assert_eq!((now.code_snippet.as_str(), &now.text_ref), ("TOO", &None));
+        let head = add("a.txt", Side::Original, 2, &Range::Uncommitted);
+        assert_eq!((head.code_snippet.as_str(), &head.text_ref), ("TWO", &pin(&second, "a.txt")));
+
+        let short = &first[..8];
+        assert_eq!(right.side_label(), format!("modified, as of commit {short}"));
+        assert_eq!(now.side_label(), "modified");
+
+        // Pinned comments aren't outdated by later changes: TWO is gone from the worktree.
+        let listed = list(&store, &sid, p, "main", None).unwrap();
+        let by_id = |id: &str| listed.iter().find(|c| c.id == id).unwrap().clone();
+        for c in [&right, &left, &renamed, &head] {
+            let l = by_id(&c.id);
+            assert_eq!((l.start_line, l.outdated, l.view_lines), (c.start_line, false, None), "{}", c.code_snippet);
+        }
+        assert!(!by_id(&now.id).outdated);
+
+        // Each is placed on the diff being viewed, where its code is.
+        let view = |range: &Range| {
+            let listed = list(&store, &sid, p, "main", Some(range)).unwrap();
+            let at = |id: &str| listed.iter().find(|c| c.id == id).unwrap().view_lines;
+            (at(&right.id), at(&left.id), at(&renamed.id), at(&now.id), at(&head.id))
+        };
+        assert_eq!(view(&in_first), (Some((2, 2)), None, Some((1, 1)), None, None));
+        let in_second = Range::Commit { sha: second.clone() };
+        assert_eq!(view(&in_second), (Some((2, 2)), Some((2, 2)), None, None, Some((2, 2))));
+        assert_eq!(view(&Range::Uncommitted), (None, Some((2, 2)), None, Some((3, 3)), Some((2, 2))));
+        assert_eq!(view(&Range::All), (None, None, Some((1, 1)), Some((3, 3)), None));
     }
 }

@@ -171,6 +171,13 @@ export interface ReviewComment {
   missedReply: boolean;
   /** Its code isn't in the file any more, so it isn't shown on a line. */
   outdated: boolean;
+  /**
+   * The commit (and path there) whose text it was written on, when it was written while
+   * viewing part of the changes; null for the default text.
+   */
+  textRef: { commit: string; path: string } | null;
+  /** Where its lines are in the diff of the range being viewed; null if they aren't in it. */
+  viewLines: [number, number] | null;
 }
 
 /** One message in a review comment's thread (comments.rs). */

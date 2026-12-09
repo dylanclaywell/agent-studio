@@ -3,9 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
 import type { BranchCommit, ChangeSet, CommentSide, ReviewComment, ReviewRange, Session } from "../types";
 import {
-  commentSides,
-  commentsInRange,
   draftCounts,
+  onViewedLines,
   keepRange,
   rangeFromKey,
   rangeKey,
@@ -66,7 +65,6 @@ function pickRange(key: string) {
 async function reload() {
   const run = ++latest;
   loading.value = true;
-  loadComments();
   try {
     const list = await api.listCommits(props.session.id);
     if (run !== latest) return;
@@ -85,6 +83,8 @@ async function reload() {
     selected.value = keepSelection(set.files, selected.value);
     version.value += 1;
     error.value = null;
+    // Comments are placed on the range's diff, so they're loaded once it's known.
+    loadComments();
   } catch (e) {
     if (run === latest) error.value = errorMessage(e);
   } finally {
@@ -94,24 +94,22 @@ async function reload() {
 
 // Review comments: drafts until the review is submitted.
 const comments = ref<ReviewComment[]>([]);
+// As with the changes, only the latest load is kept: an earlier one may be for another range.
+let latestComments = 0;
 async function loadComments() {
+  const run = ++latestComments;
   try {
-    comments.value = await api.listComments(props.session.id);
+    const list = await api.listComments(props.session.id, range.value);
+    if (run === latestComments) comments.value = list;
   } catch (e) {
-    error.value = errorMessage(e);
+    if (run === latestComments) error.value = errorMessage(e);
   }
 }
-// Outdated comments aren't on a line; they're listed under the files instead. A range
-// shows only the comments whose lines are in its diff.
+// Outdated comments aren't on a line; they're listed under the files instead. The others
+// show where their code is in the range's diff, if it's there.
 const fileComments = computed(() =>
-  commentsInRange(range.value, comments.value).filter((c) => c.filePath === selected.value && !c.outdated),
+  onViewedLines(comments.value.filter((c) => !c.outdated), selected.value),
 );
-const sides = computed(() => commentSides(range.value));
-/** Open comments with lines elsewhere than this range's diff. */
-const hiddenComments = computed(() => {
-  const open = comments.value.filter((c) => !c.outdated && c.status !== "resolved");
-  return open.length - commentsInRange(range.value, open).length;
-});
 // Resolved ones are done with, so they aren't listed.
 const outdated = computed(() => comments.value.filter((c) => c.outdated && c.status !== "resolved"));
 const drafts = computed(() => draftCounts(comments.value));
@@ -231,7 +229,7 @@ function saveComment(body: string) {
   composerAction(() =>
     c.comment
       ? api.editComment(c.comment.id, body)
-      : api.addComment(props.session.id, { filePath: c.filePath, side: c.side, ...c.range, body }),
+      : api.addComment(props.session.id, { filePath: c.filePath, side: c.side, ...c.range, body }, range.value),
   );
 }
 
@@ -330,9 +328,6 @@ const STATUS_COLORS: Record<string, string> = {
               · {{ draftTotal }} draft comment{{ draftTotal === 1 ? "" : "s" }}
             </template>
             <template v-if="outdated.length"> ({{ outdated.length }} outdated)</template>
-            <template v-if="hiddenComments">
-              · {{ hiddenComments }} comment{{ hiddenComments === 1 ? "" : "s" }} not shown here (see All changes)
-            </template>
           </template>
         </p>
       </div>
@@ -505,7 +500,6 @@ const STATUS_COLORS: Record<string, string> = {
             :session-id="session.id"
             :file="current"
             :range="range"
-            :comment-sides="sides"
             :layout="layout"
             :version="version"
             :comments="fileComments"
