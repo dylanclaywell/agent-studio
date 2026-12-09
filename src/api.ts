@@ -3,7 +3,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Backlog,
+  BacklogTask,
   ChangeSet,
+  FeatureDraft,
   FileDiff,
   NewComment,
   PermissionMode,
@@ -89,6 +91,10 @@ export const api = {
   /** Makes `file` the repository's backlog (creating it with `create`) and reads it. */
   chooseBacklogFile: (repoId: string, file: string, create: boolean) =>
     invoke<Backlog>("choose_backlog_file", { repoId, file, create }),
+
+  /** Drafts a feature session's branch name and first message from a backlog task. */
+  draftFeature: (repoId: string, task: BacklogTask, epic: string | null) =>
+    invoke<FeatureDraft>("draft_feature", { repoId, task, epic }),
 
   /** Renames the session's branch (not its folder); with tellAgent, the agent gets a note. */
   renameBranch: (sessionId: string, newName: string, tellAgent: boolean) =>

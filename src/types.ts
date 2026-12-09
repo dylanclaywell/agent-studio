@@ -204,6 +204,14 @@ export interface BacklogData {
 export type TaskStatus = "TODO" | "DONE" | "CLOSED";
 export type TaskPriority = "HIGH" | "MEDIUM" | "LOW";
 
+/** A proposed branch name and first message for a feature session from a backlog task. */
+export interface FeatureDraft {
+  branchName: string;
+  firstMessage: string;
+  /** Why Claude's draft isn't used, when this was filled from the task instead. */
+  fallbackReason: string | null;
+}
+
 export interface BacklogTask {
   id: number;
   title: string;

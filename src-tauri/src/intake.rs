@@ -1,6 +1,7 @@
 //! Drafting a feature session from a backlog task: a one-shot `claude -p` proposes the
-//! branch name and the agent's first message, and a template stands in when it can't.
-//! The user edits both before the session is created.
+//! branch name and a few notes for the agent, and a template stands in when it can't.
+//! The first message is "Start backlog task #N." and the notes; the agent reads the task
+//! from the backlog itself. The user edits both before the session is created.
 
 use std::io::Read;
 use std::path::Path;
@@ -22,7 +23,7 @@ const MODEL: &str = "haiku";
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The structured output asked of the CLI.
-const SCHEMA: &str = r#"{"type":"object","properties":{"branchName":{"type":"string"},"firstMessage":{"type":"string"}},"required":["branchName","firstMessage"],"additionalProperties":false}"#;
+const SCHEMA: &str = r#"{"type":"object","properties":{"branchName":{"type":"string"},"notes":{"type":"string"}},"required":["branchName","notes"],"additionalProperties":false}"#;
 
 /// A proposed branch name and first message for a feature session.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -34,8 +35,8 @@ pub struct Draft {
     pub fallback_reason: Option<String>,
 }
 
-/// The task as the agent and the drafting model see it: number and title, then epic and
-/// priority when set, then the description.
+/// The task as the drafting model sees it: number and title, then epic and priority when
+/// set, then the description.
 pub fn task_text(task: &Task, epic: Option<&str>) -> String {
     let mut text = format!("Backlog task #{}: {}", task.id, task.title.trim());
     let mut facts = Vec::new();
@@ -77,8 +78,22 @@ fn slug(title: &str, max: usize) -> String {
     out
 }
 
-/// The draft used when Claude's isn't available: `feat/<number>-<slug>` and the task text.
-pub fn template(task: &Task, epic: Option<&str>, reason: Option<String>) -> Draft {
+/// The first message's opening line; the agent looks the task up in the backlog.
+fn start_line(task: &Task) -> String {
+    format!("Start backlog task #{}.", task.id)
+}
+
+/// The first message: the opening line, then Claude's notes when there are any.
+fn first_message(task: &Task, notes: &str) -> String {
+    match notes.trim() {
+        "" => start_line(task),
+        notes => format!("{}\n\n{notes}", start_line(task)),
+    }
+}
+
+/// The draft used when Claude's isn't available: `feat/<number>-<slug>` and the opening
+/// line alone.
+pub fn template(task: &Task, reason: Option<String>) -> Draft {
     let slug = slug(&task.title, 40);
     let branch_name = if slug.is_empty() {
         format!("feat/{}", task.id)
@@ -87,7 +102,7 @@ pub fn template(task: &Task, epic: Option<&str>, reason: Option<String>) -> Draf
     };
     Draft {
         branch_name,
-        first_message: format!("{}\n\nImplement this task.", task_text(task, epic)),
+        first_message: start_line(task),
         fallback_reason: reason,
     }
 }
@@ -100,11 +115,13 @@ fn prompt(task: &Task, epic: Option<&str>) -> String {
          branchName: the git branch for the work, in lowercase kebab-case, prefixed feat/ for \
          new behavior or fix/ for a bug, then the task number, at most 50 characters. \
          Example: feat/12-export-reviews.\n\n\
-         firstMessage: the first message the agent receives. Start with the task exactly as \
-         given below, unchanged. Then add at most a few sentences: where to begin, or what is \
-         ambiguous and should be settled with the user first. Don't invent requirements, and \
-         don't restate the repository's conventions: the agent already has its CLAUDE.md.\n\n\
+         notes: the agent's first message will be \"{}\" and it reads the task from the \
+         backlog itself. Add at most a few sentences after that line: where to begin, or what \
+         is ambiguous and should be settled with the user first. Don't restate the task, \
+         don't invent requirements, and don't restate the repository's conventions: the agent \
+         already has its CLAUDE.md. Leave it empty when there's nothing useful to add.\n\n\
          The task:\n\n{}",
+        start_line(task),
         task_text(task, epic)
     )
 }
@@ -130,8 +147,8 @@ pub fn args(prompt: &str) -> Vec<String> {
     .to_vec()
 }
 
-/// Reads the branch name and first message from the CLI's JSON result: the
-/// `structured_output` object, or the `result` text when it holds the same JSON.
+/// Reads the branch name and notes from the CLI's JSON result: the `structured_output`
+/// object, or the `result` text when it holds the same JSON. The notes may be empty.
 pub fn parse(stdout: &str) -> AppResult<(String, String)> {
     let invalid = |m: &str| AppError::Invalid(m.to_string());
     let json: Value = serde_json::from_str(stdout.trim()).map_err(|_| invalid("Claude's reply wasn't JSON"))?;
@@ -147,17 +164,10 @@ pub fn parse(stdout: &str) -> AppResult<(String, String)> {
             .and_then(|r| serde_json::from_str::<Value>(r).ok())
             .ok_or_else(|| invalid("Claude's reply had no draft"))?,
     };
-    let field = |name: &str| {
-        output
-            .get(name)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-    };
-    match (field("branchName"), field("firstMessage")) {
-        (Some(branch), Some(message)) => Ok((branch, message)),
-        _ => Err(invalid("Claude's draft was missing the branch name or the message")),
+    let field = |name: &str| output.get(name).and_then(Value::as_str).map(str::trim).map(String::from);
+    match (field("branchName").filter(|b| !b.is_empty()), field("notes")) {
+        (Some(branch), Some(notes)) => Ok((branch, notes)),
+        _ => Err(invalid("Claude's draft was missing the branch name or the notes")),
     }
 }
 
@@ -202,8 +212,12 @@ fn run(program: &Program, repo: &Path, prompt: &str, timeout: Duration) -> AppRe
 pub fn draft(program: AppResult<Program>, repo: &Path, task: &Task, epic: Option<&str>) -> Draft {
     let result = program.and_then(|p| run(&p, repo, &prompt(task, epic), TIMEOUT)).and_then(|out| parse(&out));
     match result {
-        Ok((branch_name, first_message)) => Draft { branch_name, first_message, fallback_reason: None },
-        Err(e) => template(task, epic, Some(e.to_string())),
+        Ok((branch_name, notes)) => Draft {
+            branch_name,
+            first_message: first_message(task, &notes),
+            fallback_reason: None,
+        },
+        Err(e) => template(task, Some(e.to_string())),
     }
 }
 
@@ -237,16 +251,15 @@ mod tests {
 
     #[test]
     fn the_template_names_the_branch_after_the_task() {
-        let d = template(&task(), None, Some("why".into()));
+        let d = template(&task(), Some("why".into()));
         assert_eq!(d.branch_name, "feat/12-export-reviews-as-markdown");
-        assert!(d.first_message.starts_with("Backlog task #12: Export reviews as markdown"));
-        assert!(d.first_message.ends_with("Implement this task."));
+        assert_eq!(d.first_message, "Start backlog task #12.");
         assert_eq!(d.fallback_reason.as_deref(), Some("why"));
 
         let odd = Task { title: "Ünïcode — only?!".into(), ..task() };
-        assert_eq!(template(&odd, None, None).branch_name, "feat/12-n-code-only");
+        assert_eq!(template(&odd, None).branch_name, "feat/12-n-code-only");
         let none = Task { title: "???".into(), ..task() };
-        assert_eq!(template(&none, None, None).branch_name, "feat/12");
+        assert_eq!(template(&none, None).branch_name, "feat/12");
     }
 
     #[test]
@@ -262,20 +275,40 @@ mod tests {
         assert_eq!(a[..3], ["-p", "--model", "haiku"]);
         let tools = a.iter().position(|x| x == "--tools").unwrap();
         assert_eq!(a[tools + 1], "");
-        assert!(prompt(&task(), None).contains("Backlog task #12: Export reviews as markdown"));
+        let p = prompt(&task(), Some("Review studio"));
+        assert!(p.contains("Start backlog task #12."), "{p}");
+        assert!(p.contains("Backlog task #12: Export reviews as markdown\n\nEpic: Review studio"), "{p}");
     }
 
     #[test]
     fn a_recorded_draft_parses() {
         let out = include_str!("../tests/fixtures/intake/draft.json");
-        let (branch, message) = parse(out).unwrap();
-        assert_eq!(branch, "feature/task-12-export-reviews-markdown");
-        assert!(message.starts_with("Implement backlog task #12"));
+        let (branch, notes) = parse(out).unwrap();
+        assert!(branch.starts_with("feat/12-"), "{branch}");
+        assert!(!notes.contains("Start backlog task"), "{notes}");
+    }
+
+    #[test]
+    fn the_first_message_is_the_opening_line_and_the_notes() {
+        assert_eq!(first_message(&task(), " Check the review screen first.\n"), "Start backlog task #12.\n\nCheck the review screen first.");
+        assert_eq!(first_message(&task(), "  "), "Start backlog task #12.");
+    }
+
+    /// Records the fixture: runs the real CLI (it costs a little), so it's ignored.
+    /// `cargo test live_draft -- --ignored --nocapture` prints the CLI's reply.
+    #[test]
+    #[ignore]
+    fn live_draft() {
+        let program = crate::launch::find_claude_from_env().unwrap();
+        let dir = crate::git::test_support::temp_repo("main");
+        let out = run(&program, dir.path(), &prompt(&task(), Some("Review studio")), TIMEOUT).unwrap();
+        println!("{out}");
+        parse(&out).unwrap();
     }
 
     #[test]
     fn the_result_text_is_used_without_structured_output() {
-        let out = r#"{"is_error":false,"result":"{\"branchName\":\"feat/1-x\",\"firstMessage\":\"Do x\"}"}"#;
+        let out = r#"{"is_error":false,"result":"{\"branchName\":\"feat/1-x\",\"notes\":\"Do x\"}"}"#;
         assert_eq!(parse(out).unwrap(), ("feat/1-x".into(), "Do x".into()));
     }
 
@@ -284,7 +317,9 @@ mod tests {
         let err = parse(r#"{"is_error":true,"result":"Not logged in"}"#).unwrap_err().to_string();
         assert!(err.contains("Not logged in"), "{err}");
         assert!(parse("not json").is_err());
-        assert!(parse(r#"{"structured_output":{"branchName":" ","firstMessage":"x"}}"#).is_err());
+        assert!(parse(r#"{"structured_output":{"branchName":" ","notes":"x"}}"#).is_err());
+        assert!(parse(r#"{"structured_output":{"branchName":"feat/1"}}"#).is_err());
+        assert_eq!(parse(r#"{"structured_output":{"branchName":"feat/1","notes":""}}"#).unwrap().1, "");
         assert!(parse(r#"{"result":"plain text"}"#).is_err());
     }
 

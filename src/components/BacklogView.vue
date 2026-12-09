@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // A repository's backlog, read through drbacklog (design doc §5.8): a list grouped by
-// status or epic, and the selected task in a panel beside it. Read-only for now.
+// status or epic, and the selected task in a panel beside it, where a to-do task can be
+// started as a feature session.
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleSlash, RefreshCw, X } from "@lucide/vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -21,6 +22,7 @@ import {
 import { externalLink, renderMarkdown } from "../plan";
 
 const props = defineProps<{ repo: Repository }>();
+const emit = defineEmits<{ start: [task: BacklogTask, epic: string | null] }>();
 
 const backlog = ref<Backlog | null>(null);
 const error = ref<string | null>(null);
@@ -314,7 +316,16 @@ onMounted(load);
             {{ STATUS_LABELS[selected.status] }}
           </span>
           <button
-            class="ml-auto rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            v-if="selected.status === 'TODO'"
+            class="ml-auto rounded bg-zinc-900 px-2.5 py-1 text-xs text-white dark:bg-zinc-100 dark:text-zinc-900"
+            title="Start a feature session for this task"
+            @click="emit('start', selected, epicTitle(data.epics, selected.epicId))"
+          >
+            Start feature
+          </button>
+          <button
+            class="rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            :class="{ 'ml-auto': selected.status !== 'TODO' }"
             title="Close (Esc)"
             @click="select(null)"
           >

@@ -112,6 +112,10 @@ async function rename() {
           </dd>
           <dt class="text-zinc-500">{{ session.kind === "pm" ? "Folder" : "Worktree" }}</dt>
           <dd class="break-all">{{ session.worktreePath }}</dd>
+          <template v-if="session.taskId !== null">
+            <dt class="text-zinc-500">Task</dt>
+            <dd>#{{ session.taskId }} in the backlog</dd>
+          </template>
           <dt class="text-zinc-500">Mode</dt>
           <dd>{{ modeLabel(mode) }}</dd>
           <dt class="text-zinc-500">Session id</dt>
@@ -146,6 +150,14 @@ async function rename() {
             </button>
           </div>
         </form>
+      </section>
+
+      <section v-if="session.firstMessage">
+        <h2 class="mb-1 text-xs font-semibold uppercase text-zinc-500">First message</h2>
+        <details class="text-xs">
+          <summary class="cursor-pointer text-zinc-500">What the agent was started with</summary>
+          <pre class="mt-1 whitespace-pre-wrap break-words font-sans">{{ session.firstMessage }}</pre>
+        </details>
       </section>
 
       <section>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ title: string }>();
+defineProps<{ title: string; wide?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 </script>
 
@@ -10,7 +10,8 @@ const emit = defineEmits<{ close: [] }>();
     @keydown.esc="emit('close')"
   >
     <div
-      class="w-full max-w-lg rounded-lg border border-zinc-200 bg-white p-5 shadow-xl dark:border-zinc-700 dark:bg-zinc-900"
+      :class="wide ? 'max-w-2xl' : 'max-w-lg'"
+      class="max-h-full w-full overflow-y-auto rounded-lg border border-zinc-200 bg-white p-5 shadow-xl dark:border-zinc-700 dark:bg-zinc-900"
       role="dialog"
       aria-modal="true"
     >

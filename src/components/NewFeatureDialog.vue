@@ -1,16 +1,52 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import { WORKING_MODES, type PermissionMode, type Repository, type WorktreePlan } from "../types";
+import {
+  WORKING_MODES,
+  type BacklogTask,
+  type PermissionMode,
+  type Repository,
+  type Session,
+  type WorktreePlan,
+} from "../types";
+import { draftNote, startsOnCreate } from "../intake";
 import ModalShell from "./ModalShell.vue";
 
-const props = defineProps<{ repos: Repository[]; initialRepoId: string | null }>();
-const emit = defineEmits<{ close: []; created: [] }>();
+// With a backlog task, the form is the intake (design doc §5.8): Claude drafts the branch
+// name and the agent's first message, which are locked until the draft is in, and then
+// the user edits both.
+const props = defineProps<{
+  repos: Repository[];
+  initialRepoId: string | null;
+  task?: BacklogTask | null;
+  epic?: string | null;
+}>();
+const emit = defineEmits<{ close: []; created: [session: Session] }>();
 
 const repoId = ref(props.initialRepoId ?? props.repos[0]?.id ?? "");
 const branchName = ref("");
 const baseBranch = ref("");
 const mode = ref<PermissionMode>("default");
+const firstMessage = ref("");
+
+const drafting = ref(false);
+const note = ref<string | null>(null);
+
+async function draft(task: BacklogTask) {
+  drafting.value = true;
+  try {
+    const d = await api.draftFeature(repoId.value, task, props.epic ?? null);
+    branchName.value = d.branchName;
+    firstMessage.value = d.firstMessage;
+    note.value = draftNote(d);
+  } catch (e) {
+    note.value = `Claude couldn't draft it: ${errorMessage(e)}`;
+  } finally {
+    drafting.value = false;
+    await nextTick();
+    branchInput.value?.focus();
+  }
+}
 
 const plan = ref<WorktreePlan | null>(null);
 const previewError = ref<string | null>(null);
@@ -54,8 +90,15 @@ async function create() {
   creating.value = true;
   createError.value = null;
   try {
-    await api.createSession(repoId.value, branchName.value, baseBranch.value, mode.value);
-    emit("created");
+    const session = await api.createSession(
+      repoId.value,
+      branchName.value,
+      baseBranch.value,
+      mode.value,
+      props.task?.id,
+      firstMessage.value.trim() || undefined,
+    );
+    emit("created", session);
   } catch (e) {
     createError.value = errorMessage(e);
   } finally {
@@ -64,15 +107,24 @@ async function create() {
 }
 
 const branchInput = ref<HTMLInputElement>();
-onMounted(() => branchInput.value?.focus());
+onMounted(() => {
+  branchInput.value?.focus();
+  if (props.task) draft(props.task);
+});
 
-const field = "mt-1 w-full rounded border border-zinc-300 bg-transparent px-2 py-1.5 text-sm dark:border-zinc-700";
+const title = computed(() => (props.task ? `Start task #${props.task.id}: ${props.task.title}` : "New feature"));
+const starts = computed(() => startsOnCreate(firstMessage.value));
+
+const field = "mt-1 w-full rounded border border-zinc-300 bg-transparent px-2 py-1.5 text-sm disabled:opacity-50 dark:border-zinc-700";
 </script>
 
 <template>
-  <ModalShell title="New feature" @close="emit('close')">
+  <ModalShell :title="title" :wide="!!task" @close="emit('close')">
     <form class="space-y-3" @submit.prevent="create">
-      <label v-if="repos.length > 1" class="block text-sm">
+      <p v-if="drafting" class="text-xs text-zinc-500">Claude is drafting the branch name and first message…</p>
+      <p v-else-if="note" class="text-xs text-amber-700 dark:text-amber-400">{{ note }}</p>
+
+      <label v-if="repos.length > 1 && !task" class="block text-sm">
         Repository
         <select v-model="repoId" :class="field">
           <option v-for="r in repos" :key="r.id" :value="r.id" class="dark:bg-zinc-900">
@@ -87,8 +139,9 @@ const field = "mt-1 w-full rounded border border-zinc-300 bg-transparent px-2 py
           ref="branchInput"
           v-model="branchName"
           :class="field"
-          placeholder="feat/user-auth"
+          :placeholder="drafting ? 'Drafting…' : 'feat/user-auth'"
           spellcheck="false"
+          :disabled="drafting"
         />
       </label>
 
@@ -106,6 +159,20 @@ const field = "mt-1 w-full rounded border border-zinc-300 bg-transparent px-2 py
           </select>
         </label>
       </div>
+
+      <label class="block text-sm">
+        First message <span class="text-zinc-500">(optional)</span>
+        <textarea
+          v-model="firstMessage"
+          :class="field"
+          :rows="task ? 10 : 4"
+          :placeholder="drafting ? 'Drafting…' : 'What the agent should do. Sent when it starts.'"
+          :disabled="drafting"
+        />
+        <span class="text-xs text-zinc-500">
+          The agent starts with this as your first message when you create the session.
+        </span>
+      </label>
 
       <div class="rounded border border-zinc-200 p-3 text-sm dark:border-zinc-800">
         <p v-if="previewError" class="text-red-600 dark:text-red-400">{{ previewError }}</p>
@@ -140,7 +207,7 @@ const field = "mt-1 w-full rounded border border-zinc-300 bg-transparent px-2 py
           :disabled="!plan || creating"
           class="rounded bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
         >
-          {{ creating ? "Creating…" : "Create" }}
+          {{ creating ? "Creating…" : starts ? "Create and start" : "Create" }}
         </button>
       </div>
     </form>

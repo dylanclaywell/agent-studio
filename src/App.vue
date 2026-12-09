@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "./api";
-import type { Repository, Session } from "./types";
+import type { BacklogTask, Repository, Session } from "./types";
 import RepoSidebar from "./components/RepoSidebar.vue";
 import Dashboard from "./components/Dashboard.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
@@ -24,6 +24,16 @@ const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 
 const showNewFeature = ref(false);
+/** The backlog task the New feature form starts, when opened from the backlog. */
+const intake = ref<{ task: BacklogTask; epic: string | null } | null>(null);
+function startTask(task: BacklogTask, epic: string | null) {
+  intake.value = { task, epic };
+  showNewFeature.value = true;
+}
+function closeNewFeature() {
+  showNewFeature.value = false;
+  intake.value = null;
+}
 
 // Collapsing the sidebar gives the open view (e.g. a diff) the whole window.
 const sidebarCollapsed = ref(savedSidebarCollapsed());
@@ -93,9 +103,11 @@ async function addRepository() {
   }
 }
 
-function onCreated() {
-  showNewFeature.value = false;
-  loadSessions();
+// A session with a first message opens on its agent, which starts it with the message.
+async function onCreated(session: Session) {
+  closeNewFeature();
+  await loadSessions();
+  if (session.firstMessage) openTerminal(session);
 }
 
 function onRemoved() {
@@ -207,7 +219,7 @@ onMounted(async () => {
       </header>
 
       <section v-if="showBacklog && selectedRepo" class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <BacklogView :key="selectedRepo.id" :repo="selectedRepo" />
+        <BacklogView :key="selectedRepo.id" :repo="selectedRepo" @start="startTask" />
       </section>
       <section v-else class="flex-1 overflow-y-auto px-6 py-2">
         <p v-if="loadError" class="py-4 text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
@@ -236,7 +248,9 @@ onMounted(async () => {
       v-if="showNewFeature"
       :repos="repos"
       :initial-repo-id="selectedRepoId"
-      @close="showNewFeature = false"
+      :task="intake?.task"
+      :epic="intake?.epic"
+      @close="closeNewFeature"
       @created="onCreated"
     />
     <RemoveSessionDialog

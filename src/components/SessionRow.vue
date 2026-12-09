@@ -15,6 +15,9 @@ const emit = defineEmits<{ remove: []; open: []; review: [] }>();
           <button class="truncate font-medium hover:underline" title="Open the agent" @click="emit('open')">
             {{ sessionName(session) }}
           </button>
+          <span v-if="session.taskId !== null" class="text-xs text-zinc-500" title="The backlog task it was started from">
+            #{{ session.taskId }}
+          </span>
           <span
             class="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
           >

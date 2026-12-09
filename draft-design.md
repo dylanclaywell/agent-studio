@@ -173,6 +173,7 @@ Each repository's backlog is the drbacklog file the user already keeps, read and
 * **When drbacklog won't pick a file:** several backlogs and none configured, or the resolved file is missing. `get_backlog_data` then fails, and the app asks `list_backlog_files` for the active path (none when ambiguous) and the candidates. Candidates only include files with tasks, so an empty backlog may be active without being listed. Choosing one is `set_backlog_file`, which drbacklog records in `.drbacklog.json`.
 * **The view:** a selected repository has **Sessions | Backlog** tabs. The backlog is a list beside a details panel. The list groups tasks **by status** (To do open; Done and Closed folded) or **by epic** (in the epics' order, To do first, with how many are done; Closed tasks don't count), remembered across restarts. A row shows the task's number, title, the first line of its description and, by status, its epic; priority is a bar on its left edge (none when untriaged). Selecting a task (click, or the arrow keys; Esc closes) opens it in the panel: number and title, priority, epic and created date, then the description and resolution rendered as markdown (raw HTML off, links open in the browser). **Refresh** reads the file again. When drbacklog won't pick a file, the view lists the candidates (**Use this**) and, for a missing file, offers **Start a new backlog at …**; drbacklog's own message is kept under a fold, since it's written for an agent.
 * **Edits** change the backlog file in the main checkout and leave it uncommitted; committing is the user's (or later the PM agent's).
+* **Starting a task (the intake):** a To do task's panel has **Start feature**, which opens the New feature form for that task. In the background a one-shot `claude -p` (Haiku, structured output, no tools, no MCP servers, no saved session, at most 60 s) in the main checkout is given the task (number and title, epic, priority, description) and drafts the branch name (`feat/` or `fix/`, then the task number) and a few sentences of notes: where to begin, or what to settle with the user first. The first message is "Start backlog task #N." and then the notes; the agent reads the task from the backlog itself rather than getting it pasted in. When Claude can't draft (no native `claude`, an error, too slow), a template fills the branch name (`feat/<number>-<slug>`) and the opening line alone, and the form says why. The branch name and message are locked until the draft is in. The first message is optional on any New feature form; with one, the button reads **Create and start**, and the new session opens on its agent, which gets the message as the CLI's startup prompt (`claude [prompt]`) on its conversation's first launch, never on a resume. The session records the task number and the message (its row shows `#12`; the Info panel shows both). An npm `.cmd` install can't take the message through `cmd`, so there it starts without it and the user pastes it from the Info panel. The message is capped at 16,000 characters, since it goes on the command line.
 * Recorded exchanges with drbacklog 0.9.0 are in `src-tauri/tests/fixtures/drbacklog/`.
 
 
@@ -338,7 +339,7 @@ The thread so far is included, since the agent may have moved on since.
 | --- | --- | --- | --- |
 | Command | `add_repository` | `{ path }` | Register a repo. |
 | Command | `preview_worktree` | `{ repoId, branchName }` | Returns the copy list and the session preview. |
-| Command | `create_session` | `{ repoId, branchName, baseBranch, … }` | Provision the worktree; the agent starts when its terminal is opened. |
+| Command | `create_session` | `{ repoId, branchName, baseBranch, workingMode, taskId?, firstMessage? }` | Provision the worktree; the agent starts when its terminal is opened, with the first message as its startup prompt. |
 | Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
 | Command | `submit_review` | `{ sessionId, summary?, approve }` | Batch the drafts into one message (§7) for the outbox; with `approve`, an approval, which needs no drafts. Returns the review and the message text. |
@@ -352,6 +353,7 @@ The thread so far is included, since the agent may have moved on since.
 | Event | `session-branch` | `{ sessionId, branchName, title }` | A session's branch was renamed. |
 | Command | `load_backlog` | `{ repoId }` | Read the repository's backlog through drbacklog (§5.8): the tasks and epics, or the active path and candidates when drbacklog won't pick a file. |
 | Command | `choose_backlog_file` | `{ repoId, file, create }` | Make `file` the repository's backlog (`set_backlog_file`; with `create`, start it empty) and read it. |
+| Command | `draft_feature` | `{ repoId, task, epic }` | Draft a feature session's branch name and first message from a backlog task with a one-shot `claude -p`; the template from the task, with the reason, when that fails (§5.8). |
 | Command | `open_shell` | `{ sessionId }` | Open Windows Terminal (`wt -d`) in the worktree, for the user's own commands. |
 | Command | `remove_session` | `{ sessionId, force, deleteBranch }` | Close the terminal and wait for the agent to end, then remove the worktree (and branch). |
 | Event | `terminal-output` / `terminal-exited` | `{ sessionId, data }` / `{ sessionId, code }` | Terminal output / the agent's process ended. |
@@ -435,7 +437,7 @@ The road to starting feature sessions from the backlog (§5.8).
 1. Done. drbacklog client in the backend: start, handshake, tool calls; `load_backlog`. Tests replay recorded exchanges.
 2. Read-only Backlog view per repository: tasks by status with priority and epic, task details, and the file picker when drbacklog won't pick one.
 3. Editing: add a task; edit title and description; move between TODO, DONE and CLOSED; priority and epic.
-4. Intake form: from a task, a headless one-shot `claude -p` proposes the branch name, options and the first message; the session starts with that message as the CLI's startup prompt.
+4. Done. Intake form: from a task, a headless one-shot `claude -p` proposes the branch name and the first message; the session starts with that message as the CLI's startup prompt.
 5. Done: a PM terminal agent per repository in the main checkout (§5.9).
 6. The PM agent starting feature sessions.
 
