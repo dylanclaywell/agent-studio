@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.2.1...agent-studio-v0.3.0) (2026-12-09)
+
+
+### Features
+
+* check for updates from a new Settings dialog ([3b3ebe2](https://github.com/dylanclaywell/agent-studio/commit/3b3ebe29b75915085b1fcd936db9d042e5f2c16e))
+* choose light, dark or system appearance in a settings dialog ([08c5811](https://github.com/dylanclaywell/agent-studio/commit/08c58117512fffea5be5d9e49c540f4836ccb320))
+* choose the accent colour in settings ([4643ad2](https://github.com/dylanclaywell/agent-studio/commit/4643ad24c425e85360133b048cd02ff738e437d4))
+* choose the app's size in settings ([3c812ce](https://github.com/dylanclaywell/agent-studio/commit/3c812ce804d1f51834e9cc49295d010ce4961398))
+* choose the terminal font and size from the installed fonts ([6a58640](https://github.com/dylanclaywell/agent-studio/commit/6a5864066c9cd40229fc13a2fa0a190b618f581c))
+* draft a feature session's branch and first message from a backlog task ([93aa34d](https://github.com/dylanclaywell/agent-studio/commit/93aa34d9306013d6a9740a4c74d0bca1d9a0e994))
+* navy and orange theme from the app icon ([b6c4cf5](https://github.com/dylanclaywell/agent-studio/commit/b6c4cf53d1edb805a6d9b03f62f8dee7dfcad1f2))
+* open a session's shell, folder and scratchpad from an Open menu ([b9ef1de](https://github.com/dylanclaywell/agent-studio/commit/b9ef1de63dfef80bd8b9689edb650266f450a9aa))
+* paste into the terminal with Ctrl+V and drop its context menu ([312b93d](https://github.com/dylanclaywell/agent-studio/commit/312b93de1b4306abca794efe3aeecd7a16f13340))
+* start a feature session from a backlog task ([ab752ee](https://github.com/dylanclaywell/agent-studio/commit/ab752ee69b6e3881d84d58c6e8340267e8420933))
+* start a feature session with a first message from its backlog task ([c9040f5](https://github.com/dylanclaywell/agent-studio/commit/c9040f564d7736329269f4e70a29426f09ce75bb))
+
+
+### Bug Fixes
+
+* keep dev builds' data apart from the installed app ([4708f42](https://github.com/dylanclaywell/agent-studio/commit/4708f42e8edf032f597d26c6960deb8b138e517c))
+
 ## [0.2.1](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.2.0...agent-studio-v0.2.1) (2026-12-08)
 
 
