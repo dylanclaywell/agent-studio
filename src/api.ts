@@ -105,6 +105,10 @@ export const api = {
 
   /** Opens Windows Terminal in the session's worktree. */
   openShell: (sessionId: string) => invoke<void>("open_shell", { sessionId }),
+  /** Opens the session's worktree (the main checkout for the PM session) in Explorer. */
+  openSessionFolder: (sessionId: string) => invoke<void>("open_session_folder", { sessionId }),
+  /** Opens the session's scratchpad (`.claude/scratchpad/` in its worktree) in Explorer. */
+  openScratchpad: (sessionId: string) => invoke<void>("open_scratchpad", { sessionId }),
 
   /** The Claude settings files that apply to the session, and whether each exists. */
   listSettingsFiles: (sessionId: string) =>

@@ -17,6 +17,7 @@ use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, ChangeSet, FileDiff};
 use crate::reviews::{self, Submitted, ThreadReplySent};
+use crate::scratchpad;
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
@@ -317,6 +318,39 @@ pub fn open_shell(store: State<'_, StoreState>, session_id: String) -> AppResult
         .map_err(|e| AppError::Invalid(format!("could not open Windows Terminal (wt): {e}")))
 }
 
+/// Opens the session's folder (its worktree, or the main checkout for the PM session) in
+/// the file manager.
+#[tauri::command]
+pub fn open_session_folder(app: tauri::AppHandle, store: State<'_, StoreState>, session_id: String) -> AppResult<()> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    open_dir(&app, existing_dir(Path::new(&worktree))?)
+}
+
+/// Opens the session's scratchpad (`.claude/scratchpad/` in its worktree) in the file
+/// manager, creating it if the agent hasn't been started since it was added.
+#[tauri::command]
+pub fn open_scratchpad(app: tauri::AppHandle, store: State<'_, StoreState>, session_id: String) -> AppResult<()> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    open_dir(&app, &scratchpad::ensure(existing_dir(Path::new(&worktree))?)?)
+}
+
+/// Opens `dir` in the file manager.
+fn open_dir(app: &tauri::AppHandle, dir: &Path) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::Invalid(format!("could not open {}: {e}", dir.display())))
+}
+
+/// `dir`, if it is a folder that exists.
+fn existing_dir(dir: &Path) -> AppResult<&Path> {
+    if dir.is_dir() {
+        Ok(dir)
+    } else {
+        Err(AppError::Invalid(format!("{} doesn't exist", dir.display())))
+    }
+}
+
 /// Reads the repository's backlog through drbacklog, run in the main checkout. drbacklog
 /// takes a moment to start, so this runs off the main thread.
 #[tauri::command]
@@ -457,11 +491,14 @@ pub fn open_terminal(
             .as_deref()
             .is_some_and(|d| launch::conversation_exists(d, id))
     };
+    let base_prompt = if pm::is_pm(&session) { pm::SYSTEM_PROMPT } else { reviews::SYSTEM_PROMPT };
+    let scratch = scratchpad::ensure(Path::new(&session.worktree_path))?;
+    let system_prompt = format!("{base_prompt} {}", scratchpad::prompt(&scratch)?);
     let spec = launch::LaunchSpec {
         claude_session_id: &session.claude_session_id,
         permission_mode: &session.working_mode,
         resume: session.conversation_started || has_conversation(&session.claude_session_id),
-        system_prompt: if pm::is_pm(&session) { pm::SYSTEM_PROMPT } else { reviews::SYSTEM_PROMPT },
+        system_prompt: &system_prompt,
         first_message: session.first_message.as_deref(),
     };
     let program = launch::find_claude_from_env()?;
@@ -654,6 +691,17 @@ mod tests {
         assert_eq!(cmd.get_program(), "wt");
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(args, ["-d", "C:/repo/.claude/worktrees/feat"]);
+    }
+
+    #[test]
+    fn only_a_folder_that_exists_is_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(existing_dir(dir.path()).unwrap(), dir.path());
+        let gone = dir.path().join("removed-worktree");
+        assert!(existing_dir(&gone).is_err());
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert!(existing_dir(&file).is_err());
     }
 
     #[test]

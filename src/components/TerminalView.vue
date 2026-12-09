@@ -7,8 +7,9 @@ import PlanPanel from "./PlanPanel.vue";
 import InfoPanel from "./InfoPanel.vue";
 import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
-import { ArrowLeft, FileText, Info, Play, Square, SquareTerminal } from "@lucide/vue";
+import { ArrowLeft, FileText, FolderOpen, Info, NotebookPen, Play, Square, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
+import OpenMenu, { type OpenItem } from "./OpenMenu.vue";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; review: [] }>();
@@ -48,15 +49,36 @@ function panelButton(which: "plan" | "info") {
     : "border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800";
 }
 
-/** A Windows Terminal window in the worktree, for the user's own commands. */
-async function openShell() {
+async function report(action: Promise<void>) {
   error.value = null;
   try {
-    await api.openShell(props.session.id);
+    await action;
   } catch (e) {
     error.value = errorMessage(e);
   }
 }
+
+const folderName = computed(() => (props.session.kind === "pm" ? "checkout" : "worktree"));
+const openItems = computed<OpenItem[]>(() => [
+  {
+    label: "Shell",
+    title: `Open Windows Terminal in the ${folderName.value}, for your own commands`,
+    icon: SquareTerminal,
+    run: () => report(api.openShell(props.session.id)),
+  },
+  {
+    label: props.session.kind === "pm" ? "Checkout folder" : "Worktree folder",
+    title: `Open the ${folderName.value} in File Explorer`,
+    icon: FolderOpen,
+    run: () => report(api.openSessionFolder(props.session.id)),
+  },
+  {
+    label: "Scratchpad",
+    title: `Open the agent's scratchpad (.claude/scratchpad/ in the ${folderName.value}, kept out of git)`,
+    icon: NotebookPen,
+    run: () => report(api.openScratchpad(props.session.id)),
+  },
+]);
 
 async function start() {
   error.value = null;
@@ -136,13 +158,7 @@ onUnmounted(() => {
       >
         <Play class="size-3.5" /> Start agent
       </button>
-      <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
-        title="Open Windows Terminal in the worktree, for your own commands"
-        @click="openShell"
-      >
-        <SquareTerminal class="size-3.5" /> Shell
-      </button>
+      <OpenMenu :items="openItems" />
       <button
         class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs"
         :class="panelButton('plan')"
