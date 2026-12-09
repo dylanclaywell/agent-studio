@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Dark mode is the `dark` class on <html>, set from the user's setting (settings.ts). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /*
  * The app's palette, taken from its icon: navy-slate neutrals ("ink") instead of Tailwind's
  * zinc, so dark mode is a soft navy rather than black, and the icon's orange as the accent.

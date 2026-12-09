@@ -3,6 +3,7 @@ import { createApp, h, onBeforeUnmount, onMounted, reactive, ref, shallowRef, wa
 import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
+import { isDark } from "../settings";
 import {
   commentActions,
   commentRange,
@@ -79,9 +80,8 @@ interface SideState {
 }
 let sides: SideState[] = [];
 
-const dark = window.matchMedia("(prefers-color-scheme: dark)");
-const theme = () => (dark.matches ? "studio-dark" : "studio-light");
-const onScheme = () => monaco.value?.editor.setTheme(theme());
+const theme = () => (isDark.value ? "studio-dark" : "studio-light");
+watch(isDark, () => monaco.value?.editor.setTheme(theme()));
 
 function startComment(s: SideState, line: number) {
   const model = s.editor.getModel();
@@ -551,10 +551,7 @@ async function load() {
   }
 }
 
-onMounted(() => {
-  dark.addEventListener("change", onScheme);
-  load();
-});
+onMounted(load);
 watch(() => [props.file.path, props.version], load);
 watch(() => props.comments, renderComments);
 // A different comment, side or lines opens a new composer; an error or busy state only
@@ -580,7 +577,6 @@ watch(
   (layout) => editor.value?.updateOptions({ renderSideBySide: layout === "split" }),
 );
 onBeforeUnmount(() => {
-  dark.removeEventListener("change", onScheme);
   closeMenu();
   closeComposer();
   editor.value?.dispose();
@@ -658,19 +654,17 @@ onBeforeUnmount(() => {
 .thread-done {
   --thread-tone: rgb(110 119 129);
 }
-@media (prefers-color-scheme: dark) {
-  .thread {
-    --thread-tone: rgb(210 153 34);
-  }
-  .thread-sent {
-    --thread-tone: rgb(68 147 248);
-  }
-  .thread-answered {
-    --thread-tone: rgb(63 185 80);
-  }
-  .thread-done {
-    --thread-tone: rgb(145 152 161);
-  }
+.dark .thread {
+  --thread-tone: rgb(210 153 34);
+}
+.dark .thread-sent {
+  --thread-tone: rgb(68 147 248);
+}
+.dark .thread-answered {
+  --thread-tone: rgb(63 185 80);
+}
+.dark .thread-done {
+  --thread-tone: rgb(145 152 161);
 }
 .thread-entry {
   position: relative;
@@ -905,10 +899,10 @@ onBeforeUnmount(() => {
   min-width: 120px;
   flex-direction: column;
   padding: 4px 0;
-  border: 1px solid rgb(212 212 216);
+  border: 1px solid var(--color-ink-300);
   border-radius: 6px;
   background: white;
-  color: rgb(24 24 27);
+  color: var(--color-ink-900);
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
   font-family: ui-sans-serif, system-ui, sans-serif;
   font-size: 12px;
@@ -919,22 +913,20 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .comment-menu-item:hover {
-  background: rgb(244 244 245);
+  background: var(--color-ink-100);
 }
 .comment-menu-danger {
   color: rgb(220 38 38);
 }
-@media (prefers-color-scheme: dark) {
-  .comment-menu {
-    border-color: rgb(63 63 70);
-    background: rgb(24 24 27);
-    color: rgb(244 244 245);
-  }
-  .comment-menu-item:hover {
-    background: rgb(39 39 42);
-  }
-  .comment-menu-danger {
-    color: rgb(248 113 113);
-  }
+.dark .comment-menu {
+  border-color: var(--color-ink-700);
+  background: var(--color-ink-900);
+  color: var(--color-ink-100);
+}
+.dark .comment-menu-item:hover {
+  background: var(--color-ink-800);
+}
+.dark .comment-menu-danger {
+  color: rgb(248 113 113);
 }
 </style>

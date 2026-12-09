@@ -1,11 +1,19 @@
 <script setup lang="ts">
-// App-wide settings. For now: the installed version and checking for a newer one.
+// App-wide settings: appearance, the installed version and checking for a newer one.
 import { onMounted, ref } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
+import { Monitor, Moon, Sun } from "@lucide/vue";
+import { settings, type ThemeMode } from "../settings";
 import { updater } from "../updater";
 import ModalShell from "./ModalShell.vue";
 
 const emit = defineEmits<{ close: [] }>();
+
+const modes: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+];
 
 const { state } = updater;
 const version = ref<string | null>(null);
@@ -18,6 +26,27 @@ onMounted(async () => {
 <template>
   <ModalShell title="Settings" @close="emit('close')">
     <section>
+      <h3 class="text-sm font-medium">Appearance</h3>
+      <p class="mt-0.5 text-xs text-ink-500">System follows Windows' light or dark setting.</p>
+      <div class="mt-2 inline-flex rounded-md border border-ink-200 p-0.5 text-sm dark:border-ink-700">
+        <button
+          v-for="m in modes"
+          :key="m.value"
+          class="inline-flex items-center gap-1.5 rounded px-3 py-1"
+          :class="
+            settings.theme === m.value
+              ? 'bg-accent font-medium text-accent-ink'
+              : 'text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800'
+          "
+          :aria-pressed="settings.theme === m.value"
+          @click="settings.theme = m.value"
+        >
+          <component :is="m.icon" class="size-3.5" /> {{ m.label }}
+        </button>
+      </div>
+    </section>
+
+    <section class="mt-6">
       <h3 class="text-sm font-medium">Updates</h3>
       <p class="mt-1 text-sm text-ink-500">
         Agent Studio <span class="tabular-nums">{{ version ?? "…" }}</span>

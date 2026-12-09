@@ -411,9 +411,7 @@ onMounted(load);
   letter-spacing: -0.01em;
   text-wrap: balance;
 }
-@media (prefers-color-scheme: dark) {
-  .ticket-number {
-    color: var(--color-ink-600);
-  }
+.dark .ticket-number {
+  color: var(--color-ink-600);
 }
 </style>
