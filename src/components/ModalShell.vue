@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import { backdropDismiss } from "../backdropDismiss";
+
 defineProps<{ title: string; wide?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
+
+const backdrop = backdropDismiss(() => emit("close"));
 </script>
 
 <template>
   <div
     class="fixed inset-0 z-10 flex items-center justify-center bg-black/40 p-4"
-    @click.self="emit('close')"
+    @mousedown="backdrop.mousedown"
+    @click="backdrop.click"
     @keydown.esc="emit('close')"
   >
     <div
