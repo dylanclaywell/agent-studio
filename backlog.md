@@ -24,6 +24,7 @@
 - [ ] [#22: Run a repository's dev commands from a session](#task-22)
 - [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
+- [ ] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
 
 ## DONE
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
@@ -241,6 +242,15 @@ Decided:
 - Error items get a **Dismiss** action.
 To verify first: which status the flagged sessions had. At a plain prompt a session should already be IDLE or NEEDS_REVIEW, which `recover` leaves alone, so either they were AWAITING_USER (a pending permission, question or plan approval) or a turn's end wasn't recorded.
 Open: a session that was waiting on a permission, question or plan approval loses that request when its process ends (`recover` resolves those items). Nothing should block silently, so it may need a softer, non-error item saying what it was waiting on, rather than none.
+
+<a id="task-25"></a>
+### #25: Don't close a dialog when a text selection drag ends outside it
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Description:** Found 2026-12-09. Selecting text in a dialog while reading and letting go outside it closes the dialog. All three dialogs (New feature, Remove session, Settings) use `ModalShell.vue`, which closes on `@click.self` on the backdrop. When the press is inside the dialog and the release is on the backdrop, the browser fires the click on their common ancestor, the backdrop, so `.self` matches.
+Fix: close only when the press also started on the backdrop (record the `mousedown` target and check it in the click handler). Esc still closes. Add a Vitest test for both cases: a drag from inside to outside keeps the dialog open, and a click on the backdrop closes it.
+Proposed, beyond the drag fix: a backdrop click closes a dialog only while it holds no work. The New feature form counts as holding work once anything is typed or Claude has drafted the branch name and first message (a draft costs tokens to redo); then only Esc and Cancel close it. Remove session and Settings keep closing on a backdrop click. The backdrop click isn't what makes a dialog accessible: Esc and a visible Cancel or Close button are, and those stay.
+Alternative: keep the New feature form's contents per task when it closes, and restore them when it reopens, so closing never loses a draft.
 
 ## Epics
 
