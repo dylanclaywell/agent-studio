@@ -21,12 +21,12 @@
 - [ ] [#19: Run tests and type-checks in CI](#task-19)
 - [ ] [#20: Confirm auto-update from 0.3.0](#task-20)
 - [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
-- [ ] [#22: Run a repository's dev commands from a session](#task-22)
 - [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
 
 ## DONE
+- [x] [#22: Run a repository's dev commands from a session](#task-22)
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
 
 ## CLOSED
@@ -199,7 +199,7 @@ For other users: read the login shell's environment at startup (as VS Code does)
 
 <a id="task-22"></a>
 ### #22: Run a repository's dev commands from a session
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-09
 * **Epic:** #4
 * **Description:** Each repository gets a short list of named run commands, each with a working folder relative to the worktree root (for example `API`: `dotnet watch run` in `src/Server`; `Client`: `pnpm dev` in `src/Client`). A **Run** button on a session and on the main checkout starts them all in that worktree, so the user doesn't have to open a terminal for each one or remember the commands.
@@ -210,6 +210,7 @@ Decided:
 Known gaps:
 - On Windows a running server locks files in `bin/` and `obj/`, so teardown fails while it runs. v1 shows a clear error ("close the run terminals first"); the app can't see processes it started through `wt`.
 - Depends on `wt`, like the Shell button: whatever fallback #16 picks applies here too.
+Built (2026-12-09): each tab runs its command in PowerShell (`-NoExit -EncodedCommand`, so `wt` never sees its `;` or quotes); the commands are edited from the repository's page (Run commands, with a folder picker), and Run is on each session; a missing `wt` gives the Shell button's error until #16.
 Later, if needed: suggest commands from `package.json` scripts, `launchSettings.json` or `.vscode/tasks.json`; run tabs inside the app with stop and restart, stopped automatically before teardown.
 
 <a id="task-23"></a>
