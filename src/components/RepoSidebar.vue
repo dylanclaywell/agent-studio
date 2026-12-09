@@ -1,9 +1,28 @@
 <script setup lang="ts">
 import { Settings } from "@lucide/vue";
 import type { Repository } from "../types";
+import type { AttentionKind } from "../events";
 
-defineProps<{ repos: Repository[]; selectedId: string | null; error: string | null }>();
+/** Each kind's dot and tooltip, in the colours of the session cards' labels. */
+const DOTS: Partial<Record<AttentionKind, { color: string; label: string }>> = {
+  PERMISSION: { color: "bg-amber-400 dark:bg-amber-500", label: "Waiting on a permission" },
+  QUESTION: { color: "bg-sky-400 dark:bg-sky-500", label: "Waiting on an answer" },
+  REVIEW_READY: { color: "bg-emerald-500", label: "Changes ready to review" },
+};
+
+const props = defineProps<{
+  repos: Repository[];
+  selectedId: string | null;
+  /** Repositories with a session waiting on the user, by the most urgent kind waiting. */
+  waiting: Map<string, AttentionKind>;
+  error: string | null;
+}>();
 const emit = defineEmits<{ select: [id: string | null]; add: []; collapse: []; settings: [] }>();
+
+function dot(repoId: string) {
+  const kind = props.waiting.get(repoId);
+  return kind ? DOTS[kind] : undefined;
+}
 
 function itemClass(active: boolean) {
   return [
@@ -18,9 +37,7 @@ function itemClass(active: boolean) {
 <template>
   <aside class="flex shrink-0 flex-col border-r border-ink-200 bg-ink-100 dark:border-ink-800 dark:bg-ink-900">
     <div class="flex items-center pb-2 pl-4 pr-2 pt-3">
-      <span class="flex flex-1 items-center gap-2 text-sm font-semibold tracking-wide">
-        <span class="size-2 rounded-full bg-accent"></span>Agent Studio
-      </span>
+      <span class="flex-1 text-sm font-semibold tracking-wide">Agent Studio</span>
       <button
         class="rounded px-1.5 py-0.5 text-sm text-ink-500 hover:bg-ink-200 dark:hover:bg-ink-800"
         title="Hide the sidebar"
@@ -37,11 +54,17 @@ function itemClass(active: boolean) {
       <button
         v-for="repo in repos"
         :key="repo.id"
-        :class="itemClass(selectedId === repo.id)"
-        :title="repo.path"
+        :class="[itemClass(selectedId === repo.id), 'flex items-center gap-2']"
+        :title="dot(repo.id) ? `${repo.path}\n${dot(repo.id)!.label}` : repo.path"
         @click="emit('select', repo.id)"
       >
-        {{ repo.name }}
+        <span class="min-w-0 flex-1 truncate">{{ repo.name }}</span>
+        <span
+          v-if="dot(repo.id)"
+          class="size-2 shrink-0 rounded-full"
+          :class="dot(repo.id)!.color"
+          :aria-label="dot(repo.id)!.label"
+        ></span>
       </button>
       <p v-if="repos.length === 0" class="px-2 text-xs text-ink-500">None yet.</p>
     </nav>

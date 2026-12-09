@@ -17,13 +17,21 @@ import { Rocket } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
+import { repoAttention } from "./dashboard";
 import { saveSidebarCollapsed, savedSidebarCollapsed } from "./sidebar";
 import { PANEL_WIDTHS, usePanelWidth } from "./panelWidth";
 import ResizeHandle from "./components/ResizeHandle.vue";
 
 const repos = ref<Repository[]>([]);
-const sessions = ref<Session[]>([]);
+/** Every repository's sessions: the sidebar marks repositories from all of them. */
+const allSessions = ref<Session[]>([]);
 const selectedRepoId = ref<string | null>(null);
+const sessions = computed(() =>
+  selectedRepoId.value === null
+    ? allSessions.value
+    : allSessions.value.filter((s) => s.repoId === selectedRepoId.value),
+);
+const waitingRepos = computed(() => repoAttention(allSessions.value, attention.items));
 const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 
@@ -73,7 +81,7 @@ function openTerminal(session: Session) {
 // Live updates from running agents. Listening starts once and lasts as long as the app.
 let stopListening: (() => void) | null = null;
 let stopAttention: (() => void) | null = null;
-const stopSync = onSessionEvent((e) => syncSession(sessions.value, e));
+const stopSync = onSessionEvent((e) => syncSession(allSessions.value, e));
 onUnmounted(() => {
   stopSync();
   stopAttention?.();
@@ -86,7 +94,7 @@ async function loadRepos() {
 
 async function loadSessions() {
   try {
-    sessions.value = await api.listSessions(selectedRepoId.value ?? undefined);
+    allSessions.value = await api.listSessions();
     loadError.value = null;
   } catch (e) {
     loadError.value = errorMessage(e);
@@ -154,6 +162,7 @@ onMounted(async () => {
       :style="{ width: `${sidebarWidth.width.value}px`, maxWidth: '40%' }"
       :repos="repos"
       :selected-id="selectedRepoId"
+      :waiting="waitingRepos"
       :error="repoError"
       @select="selectedRepoId = $event"
       @add="addRepository"

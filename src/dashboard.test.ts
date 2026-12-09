@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dashboardLayout, dashboardRows } from "./dashboard";
+import { dashboardLayout, dashboardRows, repoAttention } from "./dashboard";
 import type { AttentionItem, AttentionKind } from "./events";
 import type { Session, SessionStatus } from "./types";
 
@@ -105,5 +105,31 @@ describe("dashboard layout", () => {
 
   it("has no project manager when the repository has none yet", () => {
     expect(dashboardLayout([session("feature", "IDLE", t(1))], [], false).projectManager).toBeNull();
+  });
+});
+
+describe("repository attention", () => {
+  const sessions = [
+    { ...session("a", "NEEDS_REVIEW", t(1)), repoId: "one" },
+    { ...session("b", "AWAITING_USER", t(2)), repoId: "two" },
+    { ...session("c", "AWAITING_USER", t(3)), repoId: "two" },
+    { ...session("d", "IDLE", t(4)), repoId: "three" },
+  ];
+
+  it("gives each repository waiting on the user its most urgent kind", () => {
+    const items = [
+      item("r", "a", "REVIEW_READY", t(5)),
+      item("q", "b", "QUESTION", t(6)),
+      item("p", "c", "PERMISSION", t(7)),
+    ];
+    expect(Object.fromEntries(repoAttention(sessions, items))).toEqual({
+      one: "REVIEW_READY",
+      two: "PERMISSION",
+    });
+  });
+
+  it("leaves out errors and items for sessions it doesn't know", () => {
+    const items = [item("e", "d", "ERROR", t(5)), item("r", "gone", "REVIEW_READY", t(6))];
+    expect(repoAttention(sessions, items).size).toBe(0);
   });
 });

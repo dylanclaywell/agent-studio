@@ -2,7 +2,7 @@
 // row never moves and the user's eye can learn where each session is. What needs the
 // user shows on the session's own row. Pure functions, so it's tested without the app.
 
-import type { AttentionItem } from "./events";
+import type { AttentionItem, AttentionKind } from "./events";
 import type { Session } from "./types";
 
 export interface DashboardRow {
@@ -51,4 +51,22 @@ export function dashboardLayout(
   const rows = dashboardRows(sessions, items);
   const pm = allRepositories ? undefined : rows.find((r) => r.session.kind === "pm");
   return { projectManager: pm ?? null, rows: rows.filter((r) => r.session.kind !== "pm") };
+}
+
+/** The kinds of item that put a dot by a repository in the sidebar. */
+const SIDEBAR_KINDS: AttentionKind[] = ["PERMISSION", "QUESTION", "REVIEW_READY"];
+
+/** For each repository with a session waiting on the user (a permission, a question or
+ * changes ready to review), the most urgent kind waiting, for the dot by it in the
+ * sidebar. `sessions` must cover every repository. */
+export function repoAttention(sessions: Session[], items: AttentionItem[]): Map<string, AttentionKind> {
+  const repoOf = new Map(sessions.map((s) => [s.id, s.repoId]));
+  const best = new Map<string, AttentionItem>();
+  for (const item of items) {
+    const repoId = repoOf.get(item.sessionId);
+    if (!repoId || !SIDEBAR_KINDS.includes(item.kind)) continue;
+    const current = best.get(repoId);
+    if (!current || item.priority < current.priority) best.set(repoId, item);
+  }
+  return new Map([...best].map(([repoId, item]) => [repoId, item.kind]));
 }
