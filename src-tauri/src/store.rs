@@ -13,6 +13,7 @@ use crate::attention::{self, AttentionItem, NewItem};
 use crate::comments::{Anchor, NewComment, ReviewComment, Side, ThreadMessage};
 use crate::error::{AppError, AppResult};
 use crate::reviews::{Review, SubmittedComment};
+use crate::run::RunCommand;
 
 const MIGRATIONS: &[&str] = &[
     // 1: registered repositories
@@ -122,6 +123,15 @@ const MIGRATIONS: &[&str] = &[
     // 12: the backlog task a feature session was started from, and its first message
     "ALTER TABLE sessions ADD COLUMN task_id INTEGER;
     ALTER TABLE sessions ADD COLUMN first_message TEXT;",
+    // 13: a repository's dev commands, started together by the Run button (run.rs)
+    "CREATE TABLE run_commands (
+        repo_id  TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        name     TEXT NOT NULL,
+        folder   TEXT NOT NULL,
+        command  TEXT NOT NULL,
+        PRIMARY KEY (repo_id, position)
+    );",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -271,6 +281,32 @@ impl Store {
         )?;
         let rows = stmt.query_map([], row_to_repository)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The repository's dev commands, in the order they were saved.
+    pub fn run_commands(&self, repo_id: &str) -> AppResult<Vec<RunCommand>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, folder, command FROM run_commands WHERE repo_id = ?1 ORDER BY position",
+        )?;
+        let rows = stmt.query_map([repo_id], |row| {
+            Ok(RunCommand { name: row.get(0)?, folder: row.get(1)?, command: row.get(2)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Replaces the repository's dev commands with `commands`, in that order.
+    pub fn set_run_commands(&mut self, repo_id: &str, commands: &[RunCommand]) -> AppResult<()> {
+        self.get_repository(repo_id)?;
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM run_commands WHERE repo_id = ?1", [repo_id])?;
+        for (i, c) in commands.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO run_commands (repo_id, position, name, folder, command) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![repo_id, i as i64, c.name, c.folder, c.command],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Records a session. The id and the Claude session id are generated here.
@@ -1081,5 +1117,26 @@ mod tests {
         store.insert_repository("C:\\a", "a", "main").unwrap();
         let err = store.insert_repository("C:\\a", "a", "main").unwrap_err();
         assert!(matches!(err, AppError::Invalid(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn run_commands_are_replaced_in_order_and_kept_per_repository() {
+        let mut store = Store::open_in_memory().unwrap();
+        let a = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let b = store.insert_repository("C:\\b", "b", "main").unwrap();
+        let rc = |name: &str| RunCommand { name: name.into(), folder: "src".into(), command: "pnpm dev".into() };
+        assert!(store.run_commands(&a.id).unwrap().is_empty());
+
+        store.set_run_commands(&a.id, &[rc("API"), rc("Client")]).unwrap();
+        store.set_run_commands(&b.id, &[rc("Other")]).unwrap();
+        assert_eq!(store.run_commands(&a.id).unwrap(), [rc("API"), rc("Client")]);
+
+        store.set_run_commands(&a.id, &[rc("Client"), rc("API"), rc("Docs")]).unwrap();
+        assert_eq!(store.run_commands(&a.id).unwrap(), [rc("Client"), rc("API"), rc("Docs")]);
+        store.set_run_commands(&a.id, &[]).unwrap();
+        assert!(store.run_commands(&a.id).unwrap().is_empty());
+        assert_eq!(store.run_commands(&b.id).unwrap(), [rc("Other")]);
+
+        assert!(store.set_run_commands("missing", &[rc("x")]).is_err());
     }
 }

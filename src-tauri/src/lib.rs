@@ -14,6 +14,7 @@ mod outbox;
 mod pm;
 mod review;
 mod reviews;
+mod run;
 mod scratchpad;
 mod sessions;
 mod settings;
@@ -141,6 +142,9 @@ pub fn run() {
             commands::open_settings_file,
             commands::create_local_settings,
             commands::open_shell,
+            commands::list_run_commands,
+            commands::set_run_commands,
+            commands::run_dev_commands,
             commands::open_session_folder,
             commands::open_scratchpad,
             commands::rename_branch,

@@ -22,7 +22,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, intake, launch, modes, pm};
+use crate::{backlog, git, intake, launch, modes, pm, run};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -315,7 +315,51 @@ pub fn open_shell(store: State<'_, StoreState>, session_id: String) -> AppResult
     shell_command(Path::new(&worktree))
         .spawn()
         .map(|_| ())
-        .map_err(|e| AppError::Invalid(format!("could not open Windows Terminal (wt): {e}")))
+        .map_err(wt_error)
+}
+
+fn wt_error(e: std::io::Error) -> AppError {
+    AppError::Invalid(format!("could not open Windows Terminal (wt): {e}"))
+}
+
+/// The repository's dev commands, for the Run button.
+#[tauri::command]
+pub fn list_run_commands(store: State<'_, StoreState>, repo_id: String) -> AppResult<Vec<run::RunCommand>> {
+    lock(&store)?.run_commands(&repo_id)
+}
+
+/// Replaces the repository's dev commands, and returns them as stored (trimmed).
+#[tauri::command]
+pub fn set_run_commands(
+    store: State<'_, StoreState>,
+    repo_id: String,
+    commands: Vec<run::RunCommand>,
+) -> AppResult<Vec<run::RunCommand>> {
+    let commands = run::validate(&commands)?;
+    let mut store = lock(&store)?;
+    store.set_run_commands(&repo_id, &commands)?;
+    store.run_commands(&repo_id)
+}
+
+/// Starts the repository's dev commands in the session's worktree (or the main checkout,
+/// for the PM session): Windows Terminal with one tab per command. The app doesn't track
+/// the processes.
+#[tauri::command]
+pub fn run_dev_commands(store: State<'_, StoreState>, session_id: String) -> AppResult<()> {
+    let (worktree, commands) = {
+        let store = lock(&store)?;
+        let session = store.get_session(&session_id)?;
+        (session.worktree_path, store.run_commands(&session.repo_id)?)
+    };
+    if commands.is_empty() {
+        return Err(AppError::Invalid("this repository has no run commands yet".into()));
+    }
+    let worktree = existing_dir(Path::new(&worktree))?;
+    let tabs = commands
+        .iter()
+        .map(|c| Ok((run::folder(worktree, c)?, c)))
+        .collect::<AppResult<Vec<_>>>()?;
+    run::tabs_command(&tabs).spawn().map(|_| ()).map_err(wt_error)
 }
 
 /// Opens the session's folder (its worktree, or the main checkout for the PM session) in

@@ -356,6 +356,8 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `choose_backlog_file` | `{ repoId, file, create }` | Make `file` the repository's backlog (`set_backlog_file`; with `create`, start it empty) and read it. |
 | Command | `draft_feature` | `{ repoId, task, epic }` | Draft a feature session's branch name and first message from a backlog task with a one-shot `claude -p`; the template from the task, with the reason, when that fails (§5.8). |
 | Command | `open_shell` | `{ sessionId }` | Open Windows Terminal (`wt -d`) in the worktree, for the user's own commands. |
+| Command | `list_run_commands` / `set_run_commands` | `{ repoId }` / `{ repoId, commands }` | The repository's dev commands (name, folder relative to the worktree, command), stored in the app's database. |
+| Command | `run_dev_commands` | `{ sessionId }` | Start the dev commands in the session's worktree: one Windows Terminal tab per command, each in PowerShell (`-NoExit -EncodedCommand`). No process management. |
 | Command | `remove_session` | `{ sessionId, force, deleteBranch }` | Close the terminal and wait for the agent to end, then remove the worktree (and branch). |
 | Event | `terminal-output` / `terminal-exited` | `{ sessionId, data }` / `{ sessionId, code }` | Terminal output / the agent's process ended. |
 | Event | `terminal-outbox` | `{ sessionId, outbox }` | The session's outbox changed (waiting, why, sent, failed). |
