@@ -130,6 +130,7 @@ pub fn run() {
             commands::list_specs,
             commands::read_spec,
             commands::list_changes,
+            commands::list_commits,
             commands::file_diff,
             commands::list_comments,
             commands::add_comment,

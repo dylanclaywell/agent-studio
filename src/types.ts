@@ -96,8 +96,28 @@ export interface SettingsFile {
 /** A session's change set against the merge base with its base branch (review.rs). */
 export interface ChangeSet {
   baseBranch: string;
+  /** Where the session branched from the base branch. */
   mergeBase: string;
+  /** The commit the diff's left side is read from. */
+  from: string;
+  /** The commit its right side is read from; null for the worktree. */
+  to: string | null;
   files: ChangedFile[];
+}
+
+/** Which part of a session's changes the review shows. */
+export type ReviewRange =
+  | { kind: "all" }
+  | { kind: "uncommitted" }
+  | { kind: "commit"; sha: string };
+
+/** A commit on the session's branch, since the merge base. */
+export interface BranchCommit {
+  sha: string;
+  shortSha: string;
+  subject: string;
+  /** Author date, ISO 8601. */
+  date: string;
 }
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "conflicted";

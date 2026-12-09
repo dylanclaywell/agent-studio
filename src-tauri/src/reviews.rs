@@ -82,7 +82,7 @@ pub fn prepare(
     let mut submitted = Vec::with_capacity(drafts.len());
     for (i, c) in drafts.iter().enumerate() {
         if !diffs.contains_key(&c.file_path) {
-            let diff = review::file_diff(worktree, base_branch, &c.file_path)?;
+            let diff = review::file_diff(worktree, base_branch, &c.file_path, &review::Range::All)?;
             diffs.insert(c.file_path.clone(), diff);
         }
         let diff = &diffs[&c.file_path];

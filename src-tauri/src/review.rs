@@ -2,11 +2,14 @@
 //! that differs from the merge base with the base branch, committed or not, including
 //! untracked files that aren't ignored. Changes made on the base branch since the
 //! session branched aren't part of it. Read with the git CLI only.
+//!
+//! The view can be narrowed to a `Range` of it: the uncommitted changes, or one commit on
+//! the branch.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::git;
@@ -14,12 +17,40 @@ use crate::git;
 /// Larger files aren't sent to the diff view.
 const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 
+/// Which part of the session's changes to show.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Range {
+    /// Everything since the merge base, committed or not.
+    #[default]
+    All,
+    /// The worktree against HEAD, untracked files included.
+    Uncommitted,
+    /// One commit on the branch against its first parent.
+    Commit { sha: String },
+}
+
+/// A commit on the session's branch, since the merge base.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchCommit {
+    pub sha: String,
+    pub short_sha: String,
+    pub subject: String,
+    /// Author date, ISO 8601.
+    pub date: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeSet {
     pub base_branch: String,
-    /// The commit the change set is measured from.
+    /// Where the session branched from the base branch.
     pub merge_base: String,
+    /// The commit the diff's left side is read from.
+    pub from: String,
+    /// The commit its right side is read from; None for the worktree.
+    pub to: Option<String>,
     pub files: Vec<ChangedFile>,
 }
 
@@ -45,23 +76,66 @@ pub struct ChangedFile {
 pub struct FileDiff {
     pub path: String,
     pub old_path: Option<String>,
-    /// The text at the merge base; None if the file is new. Line endings are `\n`.
+    /// The text at the range's start; None if the file is new. Line endings are `\n`.
     pub original: Option<String>,
-    /// The text in the worktree; None if the file was deleted. Line endings are `\n`.
+    /// The text at the range's end (the worktree, unless it's a commit); None if the file
+    /// was deleted. Line endings are `\n`.
     pub modified: Option<String>,
     /// Not shown as text (binary or too large); `original` and `modified` are None.
     pub binary: bool,
     pub too_large: bool,
 }
 
-/// The session's change set against `base_branch`.
-pub fn change_set(worktree: &Path, base_branch: &str) -> AppResult<ChangeSet> {
+/// The commits on the branch since the merge base with `base_branch`, newest first.
+/// History merged into the branch is left out (first parents only).
+pub fn commits(worktree: &Path, base_branch: &str) -> AppResult<Vec<BranchCommit>> {
     let merge_base = git::run(worktree, &["merge-base", base_branch, "HEAD"])?;
+    let out = git::run(
+        worktree,
+        &["log", "--first-parent", "--format=%H%x1f%h%x1f%aI%x1f%s", &format!("{merge_base}..HEAD")],
+    )?;
+    Ok(out
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.splitn(4, '\x1f');
+            Some(BranchCommit {
+                sha: f.next()?.to_string(),
+                short_sha: f.next()?.to_string(),
+                date: f.next()?.to_string(),
+                subject: f.next().unwrap_or_default().to_string(),
+            })
+        })
+        .collect())
+}
+
+/// The commits a range's sides are read from: (left, right), right None for the worktree.
+/// A commit has to be one of the branch's own.
+fn sides(
+    worktree: &Path,
+    base_branch: &str,
+    merge_base: &str,
+    range: &Range,
+) -> AppResult<(String, Option<String>)> {
+    match range {
+        Range::All => Ok((merge_base.to_string(), None)),
+        Range::Uncommitted => Ok((git::run(worktree, &["rev-parse", "HEAD"])?, None)),
+        Range::Commit { sha } => {
+            if !commits(worktree, base_branch)?.iter().any(|c| &c.sha == sha) {
+                return Err(AppError::Invalid(format!("{sha} isn't a commit on the session's branch")));
+            }
+            Ok((git::run(worktree, &["rev-parse", &format!("{sha}^")])?, Some(sha.clone())))
+        }
+    }
+}
+
+/// The session's changes against `base_branch`, or the part of them `range` picks.
+pub fn change_set(worktree: &Path, base_branch: &str, range: &Range) -> AppResult<ChangeSet> {
+    let merge_base = git::run(worktree, &["merge-base", base_branch, "HEAD"])?;
+    let (from, to) = sides(worktree, base_branch, &merge_base, range)?;
     let diff = |kind: &str| {
-        git::run_raw(
-            worktree,
-            &["diff", "--no-ext-diff", "--no-textconv", "-M", "-z", kind, &merge_base],
-        )
+        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "-z", kind, from.as_str()];
+        args.extend(to.as_deref());
+        git::run_raw(worktree, &args)
     };
     let counts = parse_numstat(&diff("--numstat")?);
     let mut files: Vec<ChangedFile> = parse_name_status(&diff("--name-status")?)
@@ -80,31 +154,36 @@ pub fn change_set(worktree: &Path, base_branch: &str) -> AppResult<ChangeSet> {
         })
         .collect();
 
-    let untracked = git::run_raw(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    for path in split_z(&untracked) {
-        let bytes = std::fs::read(worktree.join(&path)).unwrap_or_default();
-        let binary = is_binary(&bytes);
-        files.push(ChangedFile {
-            path,
-            old_path: None,
-            status: "added",
-            untracked: true,
-            binary,
-            additions: (!binary).then(|| count_lines(&bytes)),
-            deletions: (!binary).then_some(0),
-        });
+    // Untracked files are only in the worktree, never in a commit.
+    if to.is_none() {
+        let untracked = git::run_raw(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+        for path in split_z(&untracked) {
+            let bytes = std::fs::read(worktree.join(&path)).unwrap_or_default();
+            let binary = is_binary(&bytes);
+            files.push(ChangedFile {
+                path,
+                old_path: None,
+                status: "added",
+                untracked: true,
+                binary,
+                additions: (!binary).then(|| count_lines(&bytes)),
+                deletions: (!binary).then_some(0),
+            });
+        }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(ChangeSet {
         base_branch: base_branch.to_string(),
         merge_base,
+        from,
+        to,
         files,
     })
 }
 
-/// Both sides of one changed file. Only files in the change set can be read.
-pub fn file_diff(worktree: &Path, base_branch: &str, path: &str) -> AppResult<FileDiff> {
-    let set = change_set(worktree, base_branch)?;
+/// Both sides of one changed file. Only files in the range's changes can be read.
+pub fn file_diff(worktree: &Path, base_branch: &str, path: &str, range: &Range) -> AppResult<FileDiff> {
+    let set = change_set(worktree, base_branch, range)?;
     let file = set
         .files
         .into_iter()
@@ -115,12 +194,13 @@ pub fn file_diff(worktree: &Path, base_branch: &str, path: &str) -> AppResult<Fi
         "added" => None,
         _ => {
             let old = file.old_path.as_deref().unwrap_or(&file.path);
-            Some(git::run_raw(worktree, &["show", &format!("{}:{old}", set.merge_base)])?)
+            Some(git::run_raw(worktree, &["show", &format!("{}:{old}", set.from)])?)
         }
     };
-    let modified = match file.status {
-        "deleted" => None,
-        _ => Some(std::fs::read(worktree.join(&file.path))?),
+    let modified = match (file.status, &set.to) {
+        ("deleted", _) => None,
+        (_, Some(to)) => Some(git::run_raw(worktree, &["show", &format!("{to}:{}", file.path)])?),
+        (_, None) => Some(std::fs::read(worktree.join(&file.path))?),
     };
 
     let too_large = [&original, &modified]
@@ -275,7 +355,7 @@ mod tests {
     #[test]
     fn change_set_covers_the_branch_work_only() {
         let repo = session_repo();
-        let set = change_set(repo.path(), "main").unwrap();
+        let set = change_set(repo.path(), "main", &Range::All).unwrap();
         let s = |p: &str| p.to_string();
         assert_eq!(
             summary(&set),
@@ -299,25 +379,25 @@ mod tests {
     fn an_untouched_branch_has_no_changes() {
         let repo = temp_repo("main");
         git::run(repo.path(), &["checkout", "-q", "-b", "feat"]).unwrap();
-        assert!(change_set(repo.path(), "main").unwrap().files.is_empty());
+        assert!(change_set(repo.path(), "main", &Range::All).unwrap().files.is_empty());
     }
 
     #[test]
     fn file_diff_returns_both_sides() {
         let repo = session_repo();
         let p = repo.path();
-        let d = file_diff(p, "main", "keep.txt").unwrap();
+        let d = file_diff(p, "main", "keep.txt", &Range::All).unwrap();
         assert_eq!(d.original.as_deref(), Some("one\ntwo\nthree\n"));
         assert_eq!(d.modified.as_deref(), Some("one\nTWO\nthree\nfour\n"));
         assert!(!d.binary && !d.too_large);
 
-        let added = file_diff(p, "main", "untracked.txt").unwrap();
+        let added = file_diff(p, "main", "untracked.txt", &Range::All).unwrap();
         assert_eq!((added.original, added.modified.as_deref()), (None, Some("u1\nu2")));
 
-        let deleted = file_diff(p, "main", "gone.txt").unwrap();
+        let deleted = file_diff(p, "main", "gone.txt", &Range::All).unwrap();
         assert_eq!((deleted.original.as_deref(), deleted.modified), (Some("bye\n"), None));
 
-        let renamed = file_diff(p, "main", "new-name.txt").unwrap();
+        let renamed = file_diff(p, "main", "new-name.txt", &Range::All).unwrap();
         assert_eq!(renamed.old_path.as_deref(), Some("old-name.txt"));
         assert_eq!(renamed.original, renamed.modified);
         assert!(renamed.original.is_some());
@@ -327,12 +407,12 @@ mod tests {
     fn file_diff_withholds_binary_and_large_files() {
         let repo = session_repo();
         let p = repo.path();
-        let bin = file_diff(p, "main", "image.bin").unwrap();
+        let bin = file_diff(p, "main", "image.bin", &Range::All).unwrap();
         assert!(bin.binary);
         assert_eq!((bin.original, bin.modified), (None, None));
 
         fs::write(p.join("big.txt"), "x".repeat(MAX_FILE_BYTES + 1)).unwrap();
-        let big = file_diff(p, "main", "big.txt").unwrap();
+        let big = file_diff(p, "main", "big.txt", &Range::All).unwrap();
         assert!(big.too_large && !big.binary);
         assert_eq!(big.modified, None);
     }
@@ -342,7 +422,7 @@ mod tests {
         let repo = session_repo();
         let p = repo.path();
         for path in ["README.md", "debug.log", "main-only.txt", "../outside.txt", ".git/config"] {
-            let err = file_diff(p, "main", path).unwrap_err();
+            let err = file_diff(p, "main", path, &Range::All).unwrap_err();
             assert!(err.to_string().contains("isn't in the session's changes"), "{path}: {err}");
         }
     }
@@ -352,8 +432,109 @@ mod tests {
         let repo = session_repo();
         let p = repo.path();
         fs::write(p.join("keep.txt"), "one\r\nTWO\r\nthree\r\n").unwrap();
-        let d = file_diff(p, "main", "keep.txt").unwrap();
+        let d = file_diff(p, "main", "keep.txt", &Range::All).unwrap();
         assert_eq!(d.modified.as_deref(), Some("one\nTWO\nthree\n"));
+    }
+
+    /// `session_repo` with a second commit on the branch that changes keep.txt again, and
+    /// keep.txt changed once more in the worktree. Returns the two commits, oldest first.
+    fn two_commit_repo() -> (tempfile::TempDir, String, String) {
+        let repo = session_repo();
+        let p = repo.path();
+        let first = git::run(p, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(p.join("keep.txt"), "one\nTWO\nthree\nfour\nfive\n").unwrap();
+        // Only keep.txt: the staged and untracked files stay uncommitted.
+        git::run(p, &["commit", "-q", "-m", "second", "--", "keep.txt"]).unwrap();
+        let second = git::run(p, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(p.join("keep.txt"), "one\nTWO\nthree\nfour\nfive\nsix\n").unwrap();
+        (repo, first, second)
+    }
+
+    fn paths(set: &ChangeSet) -> Vec<&str> {
+        set.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn commits_are_the_branch_own_newest_first() {
+        let (repo, first, second) = two_commit_repo();
+        let commits = commits(repo.path(), "main").unwrap();
+        let shas: Vec<&str> = commits.iter().map(|c| c.sha.as_str()).collect();
+        assert_eq!(shas, vec![second.as_str(), first.as_str()]);
+        assert_eq!(commits[0].subject, "second");
+        assert_eq!(commits[1].subject, "branch work");
+        assert!(second.starts_with(&commits[0].short_sha));
+        assert!(!commits[0].date.is_empty());
+    }
+
+    #[test]
+    fn an_untouched_branch_has_no_commits() {
+        let repo = temp_repo("main");
+        git::run(repo.path(), &["checkout", "-q", "-b", "feat"]).unwrap();
+        assert!(commits(repo.path(), "main").unwrap().is_empty());
+    }
+
+    #[test]
+    fn uncommitted_range_is_the_worktree_against_head() {
+        let (repo, _, second) = two_commit_repo();
+        let p = repo.path();
+        let set = change_set(p, "main", &Range::Uncommitted).unwrap();
+        assert_eq!(paths(&set), vec!["image.bin", "keep.txt", "staged.txt", "untracked.txt"]);
+        assert_eq!((set.from.as_str(), set.to.as_deref()), (second.as_str(), None));
+
+        let d = file_diff(p, "main", "keep.txt", &Range::Uncommitted).unwrap();
+        assert_eq!(d.original.as_deref(), Some("one\nTWO\nthree\nfour\nfive\n"));
+        assert_eq!(d.modified.as_deref(), Some("one\nTWO\nthree\nfour\nfive\nsix\n"));
+        // Committed work isn't in it.
+        assert!(file_diff(p, "main", "gone.txt", &Range::Uncommitted).is_err());
+    }
+
+    #[test]
+    fn commit_range_is_that_commit_against_its_parent() {
+        let (repo, first, second) = two_commit_repo();
+        let p = repo.path();
+        let in_first = Range::Commit { sha: first.clone() };
+        let set = change_set(p, "main", &in_first).unwrap();
+        // No uncommitted or untracked files, and not the later commit's work.
+        assert_eq!(paths(&set), vec!["gone.txt", "keep.txt", "new-name.txt"]);
+        assert_eq!(set.from, set.merge_base);
+        assert_eq!(set.to.as_deref(), Some(first.as_str()));
+        let d = file_diff(p, "main", "keep.txt", &in_first).unwrap();
+        assert_eq!(d.original.as_deref(), Some("one\ntwo\nthree\n"));
+        assert_eq!(d.modified.as_deref(), Some("one\nTWO\nthree\nfour\n"));
+        let renamed = file_diff(p, "main", "new-name.txt", &in_first).unwrap();
+        assert_eq!(renamed.old_path.as_deref(), Some("old-name.txt"));
+        assert!(renamed.original.is_some() && renamed.original == renamed.modified);
+        let deleted = file_diff(p, "main", "gone.txt", &in_first).unwrap();
+        assert_eq!((deleted.original.as_deref(), deleted.modified), (Some("bye\n"), None));
+
+        let in_second = Range::Commit { sha: second.clone() };
+        let set = change_set(p, "main", &in_second).unwrap();
+        assert_eq!(paths(&set), vec!["keep.txt"]);
+        assert_eq!(set.from, first);
+        let d = file_diff(p, "main", "keep.txt", &in_second).unwrap();
+        assert_eq!(d.original.as_deref(), Some("one\nTWO\nthree\nfour\n"));
+        assert_eq!(d.modified.as_deref(), Some("one\nTWO\nthree\nfour\nfive\n"));
+    }
+
+    #[test]
+    fn commit_range_takes_only_the_branch_commits() {
+        let (repo, first, _) = two_commit_repo();
+        let p = repo.path();
+        let main_only = git::run(p, &["rev-parse", "main"]).unwrap();
+        let merge_base = git::run(p, &["merge-base", "main", "HEAD"]).unwrap();
+        let short = first[..8].to_string();
+        for sha in [main_only, merge_base, short, "HEAD".into(), "--output=x".into()] {
+            let err = change_set(p, "main", &Range::Commit { sha: sha.clone() }).unwrap_err();
+            assert!(err.to_string().contains("isn't a commit on the session's branch"), "{sha}: {err}");
+        }
+    }
+
+    #[test]
+    fn ranges_parse_from_the_frontend() {
+        let parse = |json: &str| serde_json::from_str::<Range>(json).unwrap();
+        assert_eq!(parse(r#"{"kind":"all"}"#), Range::All);
+        assert_eq!(parse(r#"{"kind":"uncommitted"}"#), Range::Uncommitted);
+        assert_eq!(parse(r#"{"kind":"commit","sha":"abc"}"#), Range::Commit { sha: "abc".into() });
     }
 
     #[test]

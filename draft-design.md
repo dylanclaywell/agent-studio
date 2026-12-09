@@ -136,6 +136,7 @@ Built in Phase 2 on the headless stream (`can_use_tool` requests answered from t
 ### 5.5 Review Studio (Diff & Comments)
 
 * **Change set:** `git diff <merge-base>` against the worktree, including uncommitted and untracked files, so the diff contains only the agent's work, not changes made on `main` since the branch was created.
+* **Ranges:** the view can be narrowed to part of the change set, like a PR's commit picker: the uncommitted changes (HEAD against the worktree, untracked files included), or one commit on the branch against its first parent. Only the branch's own commits (first parents since the merge base) can be picked. Fits the change → review → commit loop: once a batch is committed, the next review is of what's uncommitted.
 * **Layout:** file tree with per-file change counts on the left; Monaco diff editor for the selected file (side-by-side or inline). Monaco instances held in `shallowRef`.
 * **Drafting comments:** click a gutter line or select a range to open a comment box. Comments are **drafts** until the review is submitted.
 * **Anchoring:** each comment stores the file, line range, side, the code snippet, a few lines of surrounding context, and the commit/content hash it was written against. When the diff refreshes, comments are re-located by snippet + context. Comments that can't be placed are marked **outdated** (shown in a list, not on a line). Placement is worked out each time comments are listed and isn't written back, so a comment whose code returns is placed again.
@@ -341,7 +342,8 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `add_repository` | `{ path }` | Register a repo. |
 | Command | `preview_worktree` | `{ repoId, branchName }` | Returns the copy list and the session preview. |
 | Command | `create_session` | `{ repoId, branchName, baseBranch, workingMode, taskId?, firstMessage? }` | Provision the worktree; the agent starts when its terminal is opened, with the first message as its startup prompt. |
-| Command | `get_diff` | `{ sessionId, filePath? }` | Change set file list or one file's original/modified text. |
+| Command | `get_diff` | `{ sessionId, filePath?, range? }` | Change set file list or one file's original/modified text, for all the changes or a range (uncommitted, or one commit). Built as `list_changes` and `file_diff`. |
+| Command | `list_commits` | `{ sessionId }` | The branch's commits since the merge base, newest first, for the range picker. |
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
 | Command | `submit_review` | `{ sessionId, summary?, approve }` | Batch the drafts into one message (§7) for the outbox; with `approve`, an approval, which needs no drafts. Returns the review and the message text. |
 | Command | `resolve_comment` | `{ id }` | Mark a submitted or addressed comment resolved. |

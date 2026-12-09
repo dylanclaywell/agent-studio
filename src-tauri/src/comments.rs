@@ -150,7 +150,7 @@ pub fn add(
     new: &NewComment,
 ) -> AppResult<ReviewComment> {
     let body = check_body(&new.body)?;
-    let diff = review::file_diff(worktree, base_branch, &new.file_path)?;
+    let diff = review::file_diff(worktree, base_branch, &new.file_path, &review::Range::All)?;
     let text = match new.side {
         Side::Original => diff.original,
         Side::Modified => diff.modified,
@@ -238,9 +238,9 @@ pub fn list(
     let mut diffs: std::collections::HashMap<String, Option<review::FileDiff>> =
         std::collections::HashMap::new();
     for c in &mut comments {
-        let diff = diffs
-            .entry(c.file_path.clone())
-            .or_insert_with(|| review::file_diff(worktree, base_branch, &c.file_path).ok());
+        let diff = diffs.entry(c.file_path.clone()).or_insert_with(|| {
+            review::file_diff(worktree, base_branch, &c.file_path, &review::Range::All).ok()
+        });
         let text = diff.as_ref().and_then(|d| match c.side {
             Side::Original => d.original.as_deref(),
             Side::Modified => d.modified.as_deref(),

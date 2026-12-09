@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   Backlog,
   BacklogTask,
+  BranchCommit,
   ChangeSet,
   FeatureDraft,
   FileDiff,
@@ -13,6 +14,7 @@ import type {
   Repository,
   ReviewComment,
   RunCommand,
+  ReviewRange,
   SubmittedReview,
   ThreadReplySent,
   Session,
@@ -64,11 +66,16 @@ export const api = {
 
   readSpec: (sessionId: string, name: string) => invoke<string>("read_spec", { sessionId, name }),
 
-  /** The session's changes against the merge base with its base branch. */
-  listChanges: (sessionId: string) => invoke<ChangeSet>("list_changes", { sessionId }),
+  /** The session's changes against the merge base with its base branch, or a range of them. */
+  listChanges: (sessionId: string, range?: ReviewRange) =>
+    invoke<ChangeSet>("list_changes", { sessionId, range: range ?? null }),
 
-  /** Both sides of one changed file. */
-  fileDiff: (sessionId: string, path: string) => invoke<FileDiff>("file_diff", { sessionId, path }),
+  /** The commits on the session's branch, newest first. */
+  listCommits: (sessionId: string) => invoke<BranchCommit[]>("list_commits", { sessionId }),
+
+  /** Both sides of one changed file, in a range of the changes (all of them by default). */
+  fileDiff: (sessionId: string, path: string, range?: ReviewRange) =>
+    invoke<FileDiff>("file_diff", { sessionId, path, range: range ?? null }),
 
   /** A session's review comments, by file and line. */
   listComments: (sessionId: string) => invoke<ReviewComment[]>("list_comments", { sessionId }),

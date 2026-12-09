@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::sessions::{self, Update, status};
 use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
-use crate::review::{self, ChangeSet, FileDiff};
+use crate::review::{self, BranchCommit, ChangeSet, FileDiff, Range};
 use crate::reviews::{self, Submitted, ThreadReplySent};
 use crate::scratchpad;
 use crate::settings::{self, SettingsFile, SettingsKind};
@@ -243,18 +243,36 @@ pub fn read_spec(store: State<'_, StoreState>, session_id: String, name: String)
 }
 
 /// The session's change set: every file that differs from the merge base with its base
-/// branch, committed or not.
+/// branch, committed or not; or the part of it `range` picks (all of it by default).
 #[tauri::command(async)]
-pub fn list_changes(store: State<'_, StoreState>, session_id: String) -> AppResult<ChangeSet> {
+pub fn list_changes(
+    store: State<'_, StoreState>,
+    session_id: String,
+    range: Option<Range>,
+) -> AppResult<ChangeSet> {
     let session = lock(&store)?.get_session(&session_id)?;
-    review::change_set(Path::new(&session.worktree_path), &session.base_branch)
+    review::change_set(Path::new(&session.worktree_path), &session.base_branch, &range.unwrap_or_default())
 }
 
-/// Both sides of one changed file, for the diff view.
+/// The commits on the session's branch, newest first, for picking one to review.
 #[tauri::command(async)]
-pub fn file_diff(store: State<'_, StoreState>, session_id: String, path: String) -> AppResult<FileDiff> {
+pub fn list_commits(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<BranchCommit>> {
     let session = lock(&store)?.get_session(&session_id)?;
-    review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path)
+    review::commits(Path::new(&session.worktree_path), &session.base_branch)
+}
+
+/// Both sides of one changed file in `range` (all the changes by default), for the diff
+/// view.
+#[tauri::command(async)]
+pub fn file_diff(
+    store: State<'_, StoreState>,
+    session_id: String,
+    path: String,
+    range: Option<Range>,
+) -> AppResult<FileDiff> {
+    let session = lock(&store)?.get_session(&session_id)?;
+    let range = range.unwrap_or_default();
+    review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path, &range)
 }
 
 /// A session's review comments, placed on their lines in the files as they are now.
@@ -715,6 +733,7 @@ mod tests {
         let source = include_str!("commands.rs");
         for name in [
             "list_changes",
+            "list_commits",
             "file_diff",
             "list_comments",
             "add_comment",
