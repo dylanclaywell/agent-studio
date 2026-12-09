@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftNote, startsOnCreate } from "./intake";
+import { draftNote, holdsWork, startsOnCreate } from "./intake";
 
 const draft = { branchName: "feat/12-export", firstMessage: "Start backlog task #12.", fallbackReason: null };
 
@@ -16,5 +16,25 @@ describe("startsOnCreate", () => {
   it("starts only with a first message", () => {
     expect(startsOnCreate("Do x")).toBe(true);
     expect(startsOnCreate("  \n")).toBe(false);
+  });
+});
+
+describe("holdsWork", () => {
+  const empty = { drafting: false, branchName: "", firstMessage: "", baseBranch: "main", defaultBase: "main" };
+
+  it("holds nothing while untouched", () => {
+    expect(holdsWork(empty)).toBe(false);
+    expect(holdsWork({ ...empty, branchName: "  ", firstMessage: "\n" })).toBe(false);
+  });
+
+  it("holds work once anything is typed", () => {
+    expect(holdsWork({ ...empty, branchName: "feat/x" })).toBe(true);
+    expect(holdsWork({ ...empty, firstMessage: "Do x" })).toBe(true);
+    expect(holdsWork({ ...empty, baseBranch: "develop" })).toBe(true);
+  });
+
+  it("holds Claude's draft, and one still being drafted", () => {
+    expect(holdsWork({ ...empty, drafting: true })).toBe(true);
+    expect(holdsWork({ ...empty, branchName: draft.branchName, firstMessage: draft.firstMessage })).toBe(true);
   });
 });

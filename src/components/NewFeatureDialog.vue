@@ -9,7 +9,7 @@ import {
   type Session,
   type WorktreePlan,
 } from "../types";
-import { draftNote, startsOnCreate } from "../intake";
+import { draftNote, holdsWork, startsOnCreate } from "../intake";
 import ModalShell from "./ModalShell.vue";
 
 // With a backlog task, the form is the intake (design doc §5.8): Claude drafts the branch
@@ -114,12 +114,21 @@ onMounted(() => {
 
 const title = computed(() => (props.task ? `Start task #${props.task.id}: ${props.task.title}` : "New feature"));
 const starts = computed(() => startsOnCreate(firstMessage.value));
+const hasWork = computed(() =>
+  holdsWork({
+    drafting: drafting.value,
+    branchName: branchName.value,
+    firstMessage: firstMessage.value,
+    baseBranch: baseBranch.value,
+    defaultBase: repo.value?.defaultBase ?? "",
+  }),
+);
 
 const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-1.5 text-sm disabled:opacity-50 dark:border-ink-700";
 </script>
 
 <template>
-  <ModalShell :title="title" :wide="!!task" @close="emit('close')">
+  <ModalShell :title="title" :wide="!!task" :holds-work="hasWork" @close="emit('close')">
     <form class="space-y-3" @submit.prevent="create">
       <p v-if="drafting" class="text-xs text-ink-500">Claude is drafting the branch name and first message…</p>
       <p v-else-if="note" class="text-xs text-amber-700 dark:text-amber-400">{{ note }}</p>

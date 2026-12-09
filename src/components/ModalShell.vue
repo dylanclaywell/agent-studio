@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { backdropDismiss } from "../backdropDismiss";
 
-defineProps<{ title: string; wide?: boolean }>();
+// `holdsWork`: the dialog holds something a stray backdrop click would lose, so only Esc
+// and the dialog's own Cancel or Close button close it.
+const props = defineProps<{ title: string; wide?: boolean; holdsWork?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
-const backdrop = backdropDismiss(() => emit("close"));
+const backdrop = backdropDismiss(() => {
+  if (!props.holdsWork) emit("close");
+});
 </script>
 
 <template>
