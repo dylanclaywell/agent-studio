@@ -5,6 +5,8 @@ import { modeLabel, sessionName, type Session } from "../types";
 import { useSpecs } from "../useSpecs";
 import PlanPanel from "./PlanPanel.vue";
 import InfoPanel from "./InfoPanel.vue";
+import ResizeHandle from "./ResizeHandle.vue";
+import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
 import { ArrowLeft, FileText, FolderOpen, Info, NotebookPen, Play, Square, SquareTerminal } from "@lucide/vue";
@@ -43,6 +45,13 @@ function togglePanel(which: "plan" | "info") {
   if (which === "plan") planToggled = true;
   panel.value = panel.value === which ? null : which;
 }
+// Each side panel keeps its own width; the terminal always keeps at least 20rem.
+const planWidth = usePanelWidth(PANEL_WIDTHS.plan);
+const infoWidth = usePanelWidth(PANEL_WIDTHS.info);
+function sidePanelStyle(width: number) {
+  return { width: `${width}px`, maxWidth: "calc(100% - 20rem)" };
+}
+
 function panelButton(which: "plan" | "info") {
   return panel.value === which
     ? "border-ink-400 bg-ink-100 dark:border-ink-600 dark:bg-ink-800"
@@ -182,9 +191,24 @@ onUnmounted(() => {
       <div class="min-h-0 min-w-0 flex-1 bg-[#15202c] p-2">
         <div ref="container" class="h-full w-full" />
       </div>
+      <ResizeHandle
+        v-if="panel === 'plan'"
+        v-model="planWidth.width.value"
+        :spec="PANEL_WIDTHS.plan"
+        panel="right"
+        @commit="planWidth.save"
+      />
+      <ResizeHandle
+        v-else-if="panel === 'info'"
+        v-model="infoWidth.width.value"
+        :spec="PANEL_WIDTHS.info"
+        panel="right"
+        @commit="infoWidth.save"
+      />
       <PlanPanel
         v-if="panel === 'plan'"
-        class="w-[40%] max-w-2xl shrink-0"
+        class="shrink-0"
+        :style="sidePanelStyle(planWidth.width.value)"
         :specs="spec.specs.value"
         :selected="spec.selected.value"
         :text="spec.text.value"
@@ -195,7 +219,8 @@ onUnmounted(() => {
       />
       <InfoPanel
         v-else-if="panel === 'info'"
-        class="w-[40%] max-w-md shrink-0"
+        class="shrink-0"
+        :style="sidePanelStyle(infoWidth.width.value)"
         :session="session"
         @close="togglePanel('info')"
       />

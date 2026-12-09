@@ -27,6 +27,15 @@
   --color-teal: #1b8a8c;
 }
 
+/* While a panel is being resized (ResizeHandle.vue): no text selection, and the resize cursor everywhere. */
+body.panel-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+body.panel-resizing * {
+  cursor: col-resize !important;
+}
+
 /* Rendered markdown (specs, backlog descriptions). Plain styles, colors from the surrounding text. */
 .spec-body > * + * {
   margin-top: 0.6em;
