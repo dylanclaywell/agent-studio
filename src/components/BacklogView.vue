@@ -20,6 +20,10 @@ import {
   unresolvedReason,
 } from "../backlog";
 import { externalLink, renderMarkdown } from "../plan";
+import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
+import ResizeHandle from "./ResizeHandle.vue";
+
+const detailWidth = usePanelWidth(PANEL_WIDTHS.backlogDetail);
 
 const props = defineProps<{ repo: Repository }>();
 const emit = defineEmits<{ start: [task: BacklogTask, epic: string | null] }>();
@@ -299,6 +303,13 @@ onMounted(load);
       </div>
     </div>
 
+    <ResizeHandle
+      v-if="selected && data"
+      v-model="detailWidth.width.value"
+      :spec="PANEL_WIDTHS.backlogDetail"
+      panel="right"
+      @commit="detailWidth.save"
+    />
     <Transition
       enter-active-class="transition duration-150 ease-out motion-reduce:transition-none"
       enter-from-class="translate-x-2 opacity-0"
@@ -307,7 +318,8 @@ onMounted(load);
     >
       <aside
         v-if="selected && data"
-        class="flex w-[30rem] max-w-[50%] shrink-0 flex-col border-l border-ink-200 dark:border-ink-800"
+        class="flex shrink-0 flex-col border-l border-ink-200 dark:border-ink-800"
+        :style="{ width: `${detailWidth.width.value}px`, maxWidth: 'calc(100% - 20rem)' }"
         aria-label="Task details"
       >
         <div class="flex items-center gap-2 px-6 pt-4">

@@ -24,6 +24,10 @@ import OutboxBanner from "./OutboxBanner.vue";
 import { onSessionEvent } from "../sessionEvents";
 import { ArrowLeft, Check, RefreshCw, Send } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
+import ResizeHandle from "./ResizeHandle.vue";
+import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
+
+const filesWidth = usePanelWidth(PANEL_WIDTHS.reviewFiles);
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; terminal: [] }>();
@@ -345,7 +349,10 @@ const STATUS_COLORS: Record<string, string> = {
     <OutboxBanner :session-id="session.id" />
 
     <div class="flex min-h-0 flex-1">
-      <nav class="w-72 shrink-0 overflow-y-auto border-r border-ink-200 py-2 text-sm dark:border-ink-800">
+      <nav
+        class="shrink-0 overflow-y-auto border-r border-ink-200 py-2 text-sm dark:border-ink-800"
+        :style="{ width: `${filesWidth.width.value}px`, maxWidth: 'calc(100% - 20rem)' }"
+      >
         <p v-if="changes && changes.files.length === 0" class="px-4 py-6 text-center text-xs text-ink-500">
           No changes against {{ session.baseBranch }} yet.
         </p>
@@ -420,6 +427,12 @@ const STATUS_COLORS: Record<string, string> = {
           </template>
         </div>
       </nav>
+      <ResizeHandle
+        v-model="filesWidth.width.value"
+        :spec="PANEL_WIDTHS.reviewFiles"
+        panel="left"
+        @commit="filesWidth.save"
+      />
 
       <section class="flex min-w-0 flex-1 flex-col">
         <template v-if="current">

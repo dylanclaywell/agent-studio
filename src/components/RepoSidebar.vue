@@ -16,7 +16,7 @@ function itemClass(active: boolean) {
 </script>
 
 <template>
-  <aside class="flex w-64 shrink-0 flex-col border-r border-ink-200 bg-ink-100 dark:border-ink-800 dark:bg-ink-900">
+  <aside class="flex shrink-0 flex-col border-r border-ink-200 bg-ink-100 dark:border-ink-800 dark:bg-ink-900">
     <div class="flex items-center pb-2 pl-4 pr-2 pt-3">
       <span class="flex flex-1 items-center gap-2 text-sm font-semibold tracking-wide">
         <span class="size-2 rounded-full bg-accent"></span>Agent Studio

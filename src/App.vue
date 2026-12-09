@@ -17,6 +17,8 @@ import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
 import { saveSidebarCollapsed, savedSidebarCollapsed } from "./sidebar";
+import { PANEL_WIDTHS, usePanelWidth } from "./panelWidth";
+import ResizeHandle from "./components/ResizeHandle.vue";
 
 const repos = ref<Repository[]>([]);
 const sessions = ref<Session[]>([]);
@@ -39,6 +41,7 @@ function closeNewFeature() {
 
 // Collapsing the sidebar gives the open view (e.g. a diff) the whole window.
 const sidebarCollapsed = ref(savedSidebarCollapsed());
+const sidebarWidth = usePanelWidth(PANEL_WIDTHS.sidebar);
 function setSidebarCollapsed(collapsed: boolean) {
   sidebarCollapsed.value = collapsed;
   saveSidebarCollapsed(collapsed);
@@ -150,6 +153,7 @@ onMounted(async () => {
     </button>
     <RepoSidebar
       v-else
+      :style="{ width: `${sidebarWidth.width.value}px`, maxWidth: '40%' }"
       :repos="repos"
       :selected-id="selectedRepoId"
       :error="repoError"
@@ -157,6 +161,13 @@ onMounted(async () => {
       @add="addRepository"
       @collapse="setSidebarCollapsed(true)"
       @settings="showSettings = true"
+    />
+    <ResizeHandle
+      v-if="!sidebarCollapsed"
+      v-model="sidebarWidth.width.value"
+      :spec="PANEL_WIDTHS.sidebar"
+      panel="left"
+      @commit="sidebarWidth.save"
     />
 
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
