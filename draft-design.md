@@ -147,7 +147,8 @@ Built in Phase 2 on the headless stream (`can_use_tool` requests answered from t
 ### 5.6 Terminal View & Session Info
 
 * **Terminal:** the session's view. It opens the agent (resuming its conversation) and shows the real Claude Code interface; plugins, MCP logins, `/login` and settings commands all work there, so the app doesn't rebuild them. The outbox banner (§5.3) sits above it.
-* **Plan panel:** a side panel beside the terminal (not in it) with the newest spec in the worktree's `.claude/specs/` (or the one picked), rendered as markdown with raw HTML disabled. It reloads when the session's status changes. Links open in the browser.
+* **Plan panel:** a side panel beside the terminal (not in it) with the newest spec in the worktree's `.claude/specs/` (or the one picked), rendered as markdown with raw HTML disabled. It reloads when the session's status changes. Links open in the browser. A full-size toggle lays it over the terminal's area for long plans (the terminal keeps its size, so the agent isn't resized); Esc puts it back.
+* **Resizable panels:** the Plan and Info panels, the backlog's task details, the review's file list and the repository sidebar each have a drag handle on their inner edge (double-click resets). Each width is remembered in the webview's storage.
 * **Info panel:** a side panel beside the terminal.
   * **Session details** and the **copied files** manifest recorded at provisioning time.
   * **Rename branch:** `git branch -m` between turns, optionally with a note to the agent (`[NOTE from Agent Studio]`, through the outbox) giving the new name. The worktree folder keeps its name: Claude keeps a conversation's transcript under its folder's path, so moving the folder would lose it on `--resume`.
@@ -477,7 +478,6 @@ Built on the headless stream; items 1, 2, 3 (approval cards) and 6 were replaced
 * **Comment reply parsing** relies on the agent following the `C<n>:` convention; consider a structured-output turn if it's unreliable.
 * **Background agents:** the CLI has `claude agents` / background sessions and a `--worktree` flag. The app manages worktrees itself for control over include copying and future port handling, but this is worth revisiting.
 * **Merge strategy** settings (squash, merge commit) per repo.
-* **Plan panel layout:** drag to resize and a full-size view.
 * **Specs folder setting:** `.claude/specs` is fixed; a per-repo override if another layout is needed.
 * **Shell choice for other users:** the Shell button always runs Windows Terminal (`wt -d`); its default profile picks the shell. If others use the app (a team demo came up: half use PowerShell, some cmd, mostly not through Windows Terminal), add a fallback when `wt` is missing (PowerShell in a new console in the worktree) or a setting: Windows Terminal, PowerShell or cmd.
 * **Status line (not planned):** a `statusLine` command in the per-launch settings gets cost, duration, lines changed, context use and model on every update (terminal spike, finding 11). Skipped (Dec 2026): not needed for the workflow; `/usage` in the terminal, or the user's own `statusLine` in `~/.claude/settings.json` (which the app's terminals show), covers it. Worth revisiting only for cross-session numbers on the dashboard.

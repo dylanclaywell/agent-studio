@@ -4,7 +4,6 @@
 - [ ] [#1: Let the project manager start feature sessions](#task-1)
 - [ ] [#2: Edit the backlog in the app](#task-2)
 - [ ] [#3: Approve a change set from the review screen](#task-3)
-- [ ] [#4: Resize the plan panel and give it a full-size view](#task-4)
 - [ ] [#5: Fall back when the agent doesn't follow the C<n>: reply convention](#task-5)
 - [ ] [#6: Don't count Backspace as unsent input](#task-6)
 - [ ] [#7: Keep the outbox across restarts](#task-7)
@@ -27,6 +26,7 @@
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 
 ## DONE
+- [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
 
 ## CLOSED
 
@@ -69,7 +69,7 @@ Open: whether approving resolves the session's Ready for review item (probably y
 
 <a id="task-4"></a>
 ### #4: Resize the plan panel and give it a full-size view
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-09
 * **Epic:** #2
 * **Description:** From design doc §10: drag to resize the Plan panel beside the terminal, and a full-size view for long plans.
