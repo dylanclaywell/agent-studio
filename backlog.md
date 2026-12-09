@@ -20,10 +20,11 @@
 - [ ] [#17: Give agents the user's shell PATH when the app starts from the Start menu](#task-17)
 - [ ] [#18: Start with the first message when Claude Code is an npm .cmd install](#task-18)
 - [ ] [#19: Run tests and type-checks in CI](#task-19)
-- [ ] [#20: Confirm auto-update from 0.2.1](#task-20)
+- [ ] [#20: Confirm auto-update from 0.3.0](#task-20)
 - [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
 - [ ] [#22: Run a repository's dev commands from a session](#task-22)
 - [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
+- [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 
 ## DONE
 
@@ -181,11 +182,12 @@ For other users: read the login shell's environment at startup (as VS Code does)
 * **Description:** A workflow on pushes and pull requests, on Windows: `cargo test`, `pnpm build` (vue-tsc and Vite) and `pnpm vitest run`. Catches problems before a release PR is merged.
 
 <a id="task-20"></a>
-### #20: Confirm auto-update from 0.2.1
+### #20: Confirm auto-update from 0.3.0
 * **Status:** TODO
 * **Created:** 2026-12-09
 * **Epic:** #6
-* **Description:** The first real test of the updater: after the 0.2.2 release is built, the installed 0.2.1 should show the update card at startup, and installing should restart into 0.2.2.
+* **Description:** The first real test of the updater: after the release after 0.3.0 is built, the installed 0.3.0 should show the update card at startup, and installing should restart into the new version.
+0.2.1 can't update itself (tried 2026-12-09): it kept the plugin's `Update` in a deep Vue `ref`, and calling `downloadAndInstall` through the proxy fails on the class's private `#rid` field. Fixed in `3b3ebe2` (`shallowReactive`), which 0.3.0 includes. Install 0.3.0 by hand from its GitHub release first.
 
 <a id="task-21"></a>
 ### #21: Keep Vitest out of worktrees inside the repository
@@ -226,6 +228,19 @@ Decided:
 - Not for the project manager session: it plans in the backlog, not in specs.
 To verify first: CLI 2.1.341's `--help` names `--append-system-prompt[-file]` only inside the `--bare` description, not as its own flag; confirm with a real launch that the file variant works in an interactive session.
 Open: a per-repository override (relates to #14); whether resumed sessions get the edited prompt or keep the one they started with.
+
+<a id="task-24"></a>
+### #24: Don't leave a stuck "Interrupted" error after closing the app
+* **Status:** TODO
+* **Created:** 2026-12-09
+* **Epic:** #3
+* **Description:** Found 2026-12-09. Closing the app ends the agents (`RunEvent::Exit` → `close_all`) but doesn't record their state, so sessions still marked PLANNING, RUNNING or AWAITING_USER become ERROR at the next start with "Interrupted when the app closed. Start the agent to resume." (`attention::recover`). That item only resolves when a new turn starts: reopening the terminal doesn't clear it, and error items have no dismiss action. Closing the app for the day is the common case, so this shows up daily.
+Decided:
+- A session that was only waiting on the user when the app closed (at a prompt, or on a permission, question or plan approval) isn't an error: closing the app interrupted no work. Only a turn that was actually running gets the "Interrupted" item.
+- Reopening the session's terminal resolves its "Interrupted" item: that's what the item asks for.
+- Error items get a **Dismiss** action.
+To verify first: which status the flagged sessions had. At a plain prompt a session should already be IDLE or NEEDS_REVIEW, which `recover` leaves alone, so either they were AWAITING_USER (a pending permission, question or plan approval) or a turn's end wasn't recorded.
+Open: a session that was waiting on a permission, question or plan approval loses that request when its process ends (`recover` resolves those items). Nothing should block silently, so it may need a softer, non-error item saying what it was waiting on, rather than none.
 
 ## Epics
 
