@@ -32,7 +32,7 @@ async function putInInput() {
     <span v-if="error" class="text-red-600 dark:text-red-400">{{ error }}</span>
     <button
       v-if="outbox?.hold !== 'sending'"
-      class="rounded border border-zinc-300 px-2 py-0.5 hover:bg-white dark:border-zinc-700 dark:hover:bg-zinc-900"
+      class="rounded border border-ink-300 px-2 py-0.5 hover:bg-white dark:border-ink-700 dark:hover:bg-ink-900"
       title="Paste it into the terminal's input box without sending, so you can send it yourself"
       @click="putInInput"
     >

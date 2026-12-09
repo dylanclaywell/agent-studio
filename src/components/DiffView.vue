@@ -80,7 +80,7 @@ interface SideState {
 let sides: SideState[] = [];
 
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
-const theme = () => (dark.matches ? "vs-dark" : "vs");
+const theme = () => (dark.matches ? "studio-dark" : "studio-light");
 const onScheme = () => monaco.value?.editor.setTheme(theme());
 
 function startComment(s: SideState, line: number) {
@@ -591,8 +591,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="relative min-h-0 flex-1">
     <p v-if="error" class="p-6 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-    <p v-else-if="diff?.binary" class="p-6 text-sm text-zinc-500">Binary file; no text diff.</p>
-    <p v-else-if="diff?.tooLarge" class="p-6 text-sm text-zinc-500">
+    <p v-else-if="diff?.binary" class="p-6 text-sm text-ink-500">Binary file; no text diff.</p>
+    <p v-else-if="diff?.tooLarge" class="p-6 text-sm text-ink-500">
       This file is over 2 MB, too large to show here.
     </p>
     <!-- Kept mounted (just hidden) so the editor survives switching to a binary file. -->

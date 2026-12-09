@@ -12,15 +12,15 @@ const TABS = [
 </script>
 
 <template>
-  <div class="flex shrink-0 overflow-hidden rounded border border-zinc-300 text-xs dark:border-zinc-700">
+  <div class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700">
     <button
       v-for="t in TABS"
       :key="t.id"
       class="inline-flex items-center gap-1 px-2.5 py-1"
       :class="
         current === t.id
-          ? 'bg-zinc-200 font-medium dark:bg-zinc-700'
-          : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+          ? 'bg-ink-200 font-medium dark:bg-ink-700'
+          : 'hover:bg-ink-100 dark:hover:bg-ink-800'
       "
       :title="t.title"
       :aria-pressed="current === t.id"

@@ -19,20 +19,20 @@ onMounted(async () => {
   <ModalShell title="Settings" @close="emit('close')">
     <section>
       <h3 class="text-sm font-medium">Updates</h3>
-      <p class="mt-1 text-sm text-zinc-500">
+      <p class="mt-1 text-sm text-ink-500">
         Agent Studio <span class="tabular-nums">{{ version ?? "…" }}</span>
       </p>
       <div class="mt-3 flex items-center gap-3">
         <button
           :disabled="state.status.kind === 'checking'"
-          class="rounded border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          class="rounded border border-ink-300 px-3 py-1.5 text-sm hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
           @click="updater.run()"
         >
           Check for updates
         </button>
         <p class="text-sm" role="status">
-          <span v-if="state.status.kind === 'checking'" class="text-zinc-500">Checking…</span>
-          <span v-else-if="state.status.kind === 'current'" class="text-zinc-500">You're up to date.</span>
+          <span v-if="state.status.kind === 'checking'" class="text-ink-500">Checking…</span>
+          <span v-else-if="state.status.kind === 'current'" class="text-ink-500">You're up to date.</span>
           <span v-else-if="state.status.kind === 'available'">
             {{ state.status.version }} is available.
           </span>
@@ -45,7 +45,7 @@ onMounted(async () => {
 
     <div class="mt-5 flex justify-end">
       <button
-        class="rounded px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
         @click="emit('close')"
       >
         Close

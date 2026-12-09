@@ -40,7 +40,7 @@ function openItem(session: Session, item: AttentionItem) {
 </script>
 
 <template>
-  <ul class="divide-y divide-zinc-200 py-2 dark:divide-zinc-800">
+  <ul class="divide-y divide-ink-200 py-2 dark:divide-ink-800">
     <SessionRow
       v-for="r in rows"
       :key="r.session.id"
@@ -60,7 +60,7 @@ function openItem(session: Session, item: AttentionItem) {
         >
           <span class="text-xs font-semibold uppercase">{{ KINDS[item.kind].label }}</span>
           <span class="min-w-0 flex-1 truncate">{{ item.summary }}</span>
-          <span class="text-xs text-zinc-500">
+          <span class="text-xs text-ink-500">
             {{ KINDS[item.kind].review ? "Review →" : "Agent →" }}
           </span>
         </button>

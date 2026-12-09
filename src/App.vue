@@ -139,10 +139,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+  <div class="flex h-screen bg-ink-50 text-ink-900 dark:bg-ink-950 dark:text-ink-100">
     <button
       v-if="sidebarCollapsed"
-      class="flex w-6 shrink-0 justify-center border-r border-zinc-200 pt-3 text-sm text-zinc-500 hover:bg-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-900"
+      class="flex w-6 shrink-0 justify-center border-r border-ink-200 bg-ink-100 pt-3 text-sm text-ink-500 hover:bg-ink-200 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800"
       title="Show the sidebar"
       @click="setSidebarCollapsed(false)"
     >
@@ -178,26 +178,26 @@ onMounted(async () => {
 
     <main v-else class="flex min-w-0 flex-1 flex-col">
       <header
-        class="flex items-center justify-between border-b border-zinc-200 px-6 py-3 dark:border-zinc-800"
+        class="flex items-center justify-between border-b border-ink-200 px-6 py-3 dark:border-ink-800"
       >
         <div class="min-w-0">
           <h1 class="truncate text-base font-semibold">
             {{ selectedRepo?.name ?? "All repositories" }}
           </h1>
-          <p v-if="selectedRepo" class="truncate text-xs text-zinc-500">{{ selectedRepo.path }}</p>
+          <p v-if="selectedRepo" class="truncate text-xs text-ink-500">{{ selectedRepo.path }}</p>
         </div>
         <nav v-if="selectedRepo" class="ml-4 flex shrink-0 gap-1 text-sm">
           <button
             v-for="v in (['sessions', 'backlog'] as const)"
             :key="v"
             class="rounded px-2 py-1"
-            :class="repoView === v ? 'bg-zinc-200 font-medium dark:bg-zinc-800' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-900'"
+            :class="repoView === v ? 'bg-ink-200 font-medium dark:bg-ink-800' : 'text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900'"
             @click="repoView = v"
           >
             {{ v === "sessions" ? "Sessions" : "Backlog" }}
           </button>
           <button
-            class="inline-flex items-center gap-1 rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-900"
+            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-900"
             title="The repository's project manager agent, in its main checkout"
             :disabled="!projectManager"
             @click="projectManager && openTerminal(projectManager)"
@@ -214,7 +214,7 @@ onMounted(async () => {
         </span>
         <button
           :disabled="repos.length === 0"
-          class="rounded bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+          class="rounded bg-accent font-medium hover:bg-accent-strong px-3 py-1.5 text-sm text-accent-ink disabled:opacity-40"
           @click="showNewFeature = true"
         >
           New feature
@@ -226,10 +226,10 @@ onMounted(async () => {
       </section>
       <section v-else class="flex-1 overflow-y-auto px-6 py-2">
         <p v-if="loadError" class="py-4 text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
-        <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-zinc-500">
+        <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-ink-500">
           Add a repository to get started.
         </p>
-        <p v-else-if="sessions.length === 0" class="py-10 text-center text-sm text-zinc-500">
+        <p v-else-if="sessions.length === 0" class="py-10 text-center text-sm text-ink-500">
           No sessions yet. Start one with “New feature”.
         </p>
         <Dashboard

@@ -31,7 +31,7 @@ async function remove() {
     <p class="text-sm">
       Remove the worktree for <span class="font-mono">{{ session.branchName }}</span>?
     </p>
-    <p class="mt-1 break-all font-mono text-xs text-zinc-500">{{ session.worktreePath }}</p>
+    <p class="mt-1 break-all font-mono text-xs text-ink-500">{{ session.worktreePath }}</p>
 
     <div class="mt-4 space-y-2 text-sm">
       <label class="flex items-start gap-2">
@@ -48,7 +48,7 @@ async function remove() {
 
     <div class="mt-5 flex justify-end gap-2">
       <button
-        class="rounded px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
         @click="emit('close')"
       >
         Cancel

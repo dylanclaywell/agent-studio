@@ -266,9 +266,9 @@ const STATUS_COLORS: Record<string, string> = {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <header class="flex items-center gap-3 border-b border-zinc-200 px-6 py-3 dark:border-zinc-800">
+    <header class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 dark:border-ink-800">
       <button
-        class="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
         @click="emit('back')"
       >
         <ArrowLeft class="size-3.5" /> Sessions
@@ -276,7 +276,7 @@ const STATUS_COLORS: Record<string, string> = {
       <SessionTabs current="review" @agent="emit('terminal')" />
       <div class="min-w-0 flex-1">
         <h1 class="truncate text-base font-semibold">Review · {{ session.branchName }}</h1>
-        <p class="truncate text-xs text-zinc-500">
+        <p class="truncate text-xs text-ink-500">
           {{ session.status }} · against {{ session.baseBranch }}
           <template v-if="changes">
             (merge base {{ changes.mergeBase.slice(0, 8) }}) · {{ changes.files.length }}
@@ -290,12 +290,12 @@ const STATUS_COLORS: Record<string, string> = {
           </template>
         </p>
       </div>
-      <div class="flex shrink-0 overflow-hidden rounded border border-zinc-300 text-xs dark:border-zinc-700">
+      <div class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700">
         <button
           v-for="l in (['split', 'inline'] as const)"
           :key="l"
           class="px-2 py-1"
-          :class="layout === l ? 'bg-zinc-200 dark:bg-zinc-700' : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'"
+          :class="layout === l ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
           :title="l === 'split' ? 'Side by side' : 'One column, removed lines above added ones'"
           @click="setLayout(l)"
         >
@@ -303,7 +303,7 @@ const STATUS_COLORS: Record<string, string> = {
         </button>
       </div>
       <button
-        class="inline-flex shrink-0 items-center gap-1 rounded bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+        class="inline-flex shrink-0 items-center gap-1 rounded bg-accent font-medium hover:bg-accent-strong px-2 py-1 text-xs text-accent-ink disabled:opacity-40"
         :disabled="!counts.toSend || submitBusy"
         :title="counts.toSend ? 'Send the draft comments to the agent as one message' : 'No draft comments to send'"
         @click="openSubmit(false)"
@@ -319,7 +319,7 @@ const STATUS_COLORS: Record<string, string> = {
         <Check class="size-3.5" /> Approve
       </button>
       <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 disabled:opacity-50 dark:border-ink-700 dark:hover:bg-ink-800"
         :disabled="loading"
         title="Reload the changes"
         @click="reload"
@@ -331,13 +331,13 @@ const STATUS_COLORS: Record<string, string> = {
     <p v-if="error" class="px-6 py-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <p
       v-if="sent !== null"
-      class="flex items-center gap-2 border-b border-zinc-200 px-6 py-2 text-xs dark:border-zinc-800"
+      class="flex items-center gap-2 border-b border-ink-200 px-6 py-2 text-xs dark:border-ink-800"
     >
       <span class="flex-1">
         Review submitted with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. It goes to the agent
         (see the Agent tab); replies show up on the comments here.
       </span>
-      <button class="rounded px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" @click="sent = null">
+      <button class="rounded px-2 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800" @click="sent = null">
         Dismiss
       </button>
     </p>
@@ -345,12 +345,12 @@ const STATUS_COLORS: Record<string, string> = {
     <OutboxBanner :session-id="session.id" />
 
     <div class="flex min-h-0 flex-1">
-      <nav class="w-72 shrink-0 overflow-y-auto border-r border-zinc-200 py-2 text-sm dark:border-zinc-800">
-        <p v-if="changes && changes.files.length === 0" class="px-4 py-6 text-center text-xs text-zinc-500">
+      <nav class="w-72 shrink-0 overflow-y-auto border-r border-ink-200 py-2 text-sm dark:border-ink-800">
+        <p v-if="changes && changes.files.length === 0" class="px-4 py-6 text-center text-xs text-ink-500">
           No changes against {{ session.baseBranch }} yet.
         </p>
         <div v-for="g in groups" :key="g.folder" class="mb-1">
-          <div v-if="g.folder" class="truncate px-4 pt-2 pb-0.5 text-[11px] text-zinc-500" :title="g.folder">
+          <div v-if="g.folder" class="truncate px-4 pt-2 pb-0.5 text-[11px] text-ink-500" :title="g.folder">
             {{ g.folder }}/
           </div>
           <button
@@ -359,8 +359,8 @@ const STATUS_COLORS: Record<string, string> = {
             class="flex w-full items-center gap-2 px-4 py-0.5 text-left"
             :class="
               f.path === selected
-                ? 'bg-zinc-200 dark:bg-zinc-800'
-                : 'hover:bg-zinc-100 dark:hover:bg-zinc-900'
+                ? 'bg-ink-200 dark:bg-ink-800'
+                : 'hover:bg-ink-100 dark:hover:bg-ink-900'
             "
             :title="f.oldPath ? `${f.oldPath} → ${f.path}` : f.path"
             @click="selected = f.path"
@@ -378,40 +378,40 @@ const STATUS_COLORS: Record<string, string> = {
             >
               {{ drafts.get(f.path) }}
             </span>
-            <span v-if="f.binary" class="shrink-0 text-[11px] text-zinc-500">binary</span>
+            <span v-if="f.binary" class="shrink-0 text-[11px] text-ink-500">binary</span>
             <span v-else class="shrink-0 font-mono text-[11px]">
               <span class="text-emerald-600 dark:text-emerald-400">+{{ f.additions }}</span>
               <span class="ml-1 text-red-600 dark:text-red-400">−{{ f.deletions }}</span>
             </span>
           </button>
         </div>
-        <div v-if="outdated.length" class="mt-2 border-t border-zinc-200 pt-2 dark:border-zinc-800">
-          <div class="px-4 pb-1 text-[11px] text-zinc-500" title="Their code isn't in the file any more">
+        <div v-if="outdated.length" class="mt-2 border-t border-ink-200 pt-2 dark:border-ink-800">
+          <div class="px-4 pb-1 text-[11px] text-ink-500" title="Their code isn't in the file any more">
             Outdated comments
           </div>
           <template v-for="c in outdated" :key="c.id">
             <button
               v-if="c.status === 'draft'"
-              class="block w-full px-4 py-1 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900"
-              :class="composer?.comment?.id === c.id ? 'bg-zinc-200 dark:bg-zinc-800' : ''"
+              class="block w-full px-4 py-1 text-left hover:bg-ink-100 dark:hover:bg-ink-900"
+              :class="composer?.comment?.id === c.id ? 'bg-ink-200 dark:bg-ink-800' : ''"
               :title="c.codeSnippet"
               @click="openComment(c)"
             >
-              <span class="block truncate font-mono text-[11px] text-zinc-500">
+              <span class="block truncate font-mono text-[11px] text-ink-500">
                 {{ fileName(c.filePath) }} · {{ linesLabel({ startLine: c.startLine, endLine: c.endLine }) }}
               </span>
               <span class="block truncate text-xs">{{ c.body }}</span>
             </button>
             <div v-else class="flex items-start gap-2 px-4 py-1" :title="lastReply(c) ?? c.codeSnippet">
               <div class="min-w-0 flex-1">
-                <span class="block truncate font-mono text-[11px] text-zinc-500">
+                <span class="block truncate font-mono text-[11px] text-ink-500">
                   {{ c.label }} · {{ c.status }} · {{ fileName(c.filePath) }}
                 </span>
                 <span class="block truncate text-xs">{{ c.body }}</span>
-                <span v-if="lastReply(c)" class="block truncate text-xs text-zinc-500">Agent: {{ lastReply(c) }}</span>
+                <span v-if="lastReply(c)" class="block truncate text-xs text-ink-500">Agent: {{ lastReply(c) }}</span>
               </div>
               <button
-                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-ink-100 dark:hover:bg-ink-800"
                 @click="resolveComment(c)"
               >
                 Resolve
@@ -423,7 +423,7 @@ const STATUS_COLORS: Record<string, string> = {
 
       <section class="flex min-w-0 flex-1 flex-col">
         <template v-if="current">
-          <p class="truncate border-b border-zinc-200 px-4 py-1.5 font-mono text-xs dark:border-zinc-800">
+          <p class="truncate border-b border-ink-200 px-4 py-1.5 font-mono text-xs dark:border-ink-800">
             <template v-if="current.oldPath">{{ current.oldPath }} → </template>{{ current.path }}
           </p>
           <DiffView
@@ -444,7 +444,7 @@ const STATUS_COLORS: Record<string, string> = {
             @composer-cancel="composer = null"
           />
         </template>
-        <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-zinc-500">Pick a file.</p>
+        <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-ink-500">Pick a file.</p>
         <CommentComposer
           v-if="composer && !inlineComposer"
           class="mt-auto"

@@ -122,7 +122,7 @@ const rel = (file: string) => relativePath(props.repo.path, file);
 const PRIORITY: Record<TaskPriority, { label: string; bar: string }> = {
   HIGH: { label: "High", bar: "bg-red-500" },
   MEDIUM: { label: "Medium", bar: "bg-amber-400" },
-  LOW: { label: "Low", bar: "bg-zinc-400 dark:bg-zinc-500" },
+  LOW: { label: "Low", bar: "bg-ink-400 dark:bg-ink-500" },
 };
 
 const STATUS_ICON: Record<TaskStatus, typeof Circle> = {
@@ -145,14 +145,14 @@ onMounted(load);
 <template>
   <div class="flex min-h-0 min-w-0 flex-1">
     <div class="flex min-w-0 flex-1 flex-col">
-      <div class="flex items-center gap-3 border-b border-zinc-200 px-6 py-2 text-xs dark:border-zinc-800">
-        <span v-if="data" class="min-w-0 truncate text-zinc-500" :title="data.file">{{ rel(data.file) }}</span>
-        <span v-if="data" class="shrink-0 tabular-nums text-zinc-500">{{ todoCount }} to do</span>
-        <span v-else-if="busy" class="text-zinc-500">Reading the backlog…</span>
+      <div class="flex items-center gap-3 border-b border-ink-200 px-6 py-2 text-xs dark:border-ink-800">
+        <span v-if="data" class="min-w-0 truncate text-ink-500" :title="data.file">{{ rel(data.file) }}</span>
+        <span v-if="data" class="shrink-0 tabular-nums text-ink-500">{{ todoCount }} to do</span>
+        <span v-else-if="busy" class="text-ink-500">Reading the backlog…</span>
         <div class="ml-auto flex shrink-0 items-center gap-2">
           <div
             v-if="data"
-            class="flex rounded-md border border-zinc-200 p-0.5 dark:border-zinc-800"
+            class="flex rounded-md border border-ink-200 p-0.5 dark:border-ink-800"
             role="radiogroup"
             aria-label="Group tasks by"
           >
@@ -161,15 +161,15 @@ onMounted(load);
               :key="g"
               role="radio"
               :aria-checked="grouping === g"
-              class="rounded px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-zinc-500"
-              :class="grouping === g ? 'bg-zinc-200 font-medium dark:bg-zinc-800' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'"
+              class="rounded px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-ink-500"
+              :class="grouping === g ? 'bg-ink-200 font-medium dark:bg-ink-800' : 'text-ink-500 hover:text-ink-900 dark:hover:text-ink-100'"
               @click="grouping = g"
             >
               {{ g === "status" ? "By status" : "By epic" }}
             </button>
           </div>
           <button
-            class="flex items-center gap-1 rounded px-1.5 py-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800"
+            class="flex items-center gap-1 rounded px-1.5 py-1 text-ink-500 hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800"
             title="Read the backlog file again"
             :disabled="busy"
             @click="load"
@@ -194,7 +194,7 @@ onMounted(load);
             <li v-for="c in unresolved.candidates" :key="c" class="flex items-center gap-2">
               <span class="min-w-0 flex-1 truncate" :title="c">{{ rel(c) }}</span>
               <button
-                class="shrink-0 rounded border border-zinc-300 px-2 py-0.5 text-xs hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                class="shrink-0 rounded border border-ink-300 px-2 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
                 :disabled="busy"
                 @click="choose(c, false)"
               >
@@ -204,22 +204,22 @@ onMounted(load);
           </ul>
           <button
             v-if="creatable"
-            class="rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            class="rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
             :disabled="busy"
             @click="choose(creatable, true)"
           >
             Start a new backlog at {{ rel(creatable) }}
           </button>
-          <p class="text-xs text-zinc-500">
+          <p class="text-xs text-ink-500">
             drbacklog saves the choice in .drbacklog.json in the repository, for agents too.
           </p>
-          <details class="text-xs text-zinc-500">
+          <details class="text-xs text-ink-500">
             <summary class="cursor-pointer">drbacklog's message</summary>
             <p class="mt-1 whitespace-pre-wrap">{{ unresolved.message }}</p>
           </details>
         </div>
 
-        <p v-if="data && data.tasks.length === 0" class="py-10 text-center text-sm text-zinc-500">
+        <p v-if="data && data.tasks.length === 0" class="py-10 text-center text-sm text-ink-500">
           The backlog has no tasks yet.
         </p>
 
@@ -229,17 +229,17 @@ onMounted(load);
             :aria-expanded="!folded.has(g.key)"
             @click="toggleFold(g.key)"
           >
-            <ChevronRight v-if="folded.has(g.key)" class="h-3.5 w-3.5 text-zinc-400" />
-            <ChevronDown v-else class="h-3.5 w-3.5 text-zinc-400" />
+            <ChevronRight v-if="folded.has(g.key)" class="h-3.5 w-3.5 text-ink-400" />
+            <ChevronDown v-else class="h-3.5 w-3.5 text-ink-400" />
             <span class="font-semibold">{{ g.label }}</span>
-            <span class="tabular-nums text-zinc-400">{{ g.tasks.length }}</span>
+            <span class="tabular-nums text-ink-400">{{ g.tasks.length }}</span>
             <template v-if="g.progress && g.progress.total">
-              <span class="ml-auto text-xs tabular-nums text-zinc-500">
+              <span class="ml-auto text-xs tabular-nums text-ink-500">
                 {{ g.progress.done }} of {{ g.progress.total }} done
               </span>
-              <span class="h-1 w-20 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+              <span class="h-1 w-20 overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800">
                 <span
-                  class="block h-full bg-zinc-700 dark:bg-zinc-300"
+                  class="block h-full bg-ink-700 dark:bg-ink-300"
                   :style="{ width: `${(100 * g.progress.done) / g.progress.total}%` }"
                 />
               </span>
@@ -249,11 +249,11 @@ onMounted(load);
           <ul v-if="!folded.has(g.key)">
             <li v-for="t in g.tasks" :key="t.id">
               <button
-                class="relative flex w-full items-start gap-3 rounded-md py-2 pr-3 pl-4 text-left focus-visible:outline-2 focus-visible:outline-zinc-500"
+                class="relative flex w-full items-start gap-3 rounded-md py-2 pr-3 pl-4 text-left focus-visible:outline-2 focus-visible:outline-ink-500"
                 :class="
                   t.id === selectedId
-                    ? 'bg-zinc-100 dark:bg-zinc-900'
-                    : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/50'
+                    ? 'bg-ink-100 dark:bg-ink-900'
+                    : 'hover:bg-ink-50 dark:hover:bg-ink-900/50'
                 "
                 :data-task="t.id"
                 :aria-current="t.id === selectedId"
@@ -268,27 +268,27 @@ onMounted(load);
                 <component
                   :is="STATUS_ICON[t.status]"
                   v-if="grouping === 'epic'"
-                  class="mt-0.5 h-4 w-4 shrink-0 text-zinc-400"
+                  class="mt-0.5 h-4 w-4 shrink-0 text-ink-400"
                   :aria-label="STATUS_LABELS[t.status]"
                 />
-                <span class="mt-px w-8 shrink-0 text-right text-xs tabular-nums text-zinc-400">{{ t.id }}</span>
+                <span class="mt-px w-8 shrink-0 text-right text-xs tabular-nums text-ink-400">{{ t.id }}</span>
                 <span class="min-w-0 flex-1">
                   <span
                     class="block truncate text-sm font-medium"
                     :class="{
-                      'text-zinc-500': t.status !== 'TODO',
-                      'line-through decoration-zinc-400': t.status === 'CLOSED',
+                      'text-ink-500': t.status !== 'TODO',
+                      'line-through decoration-ink-400': t.status === 'CLOSED',
                     }"
                   >
                     {{ t.title }}
                   </span>
-                  <span v-if="excerpt(t.description)" class="mt-0.5 block truncate text-xs text-zinc-500">
+                  <span v-if="excerpt(t.description)" class="mt-0.5 block truncate text-xs text-ink-500">
                     {{ excerpt(t.description) }}
                   </span>
                 </span>
                 <span
                   v-if="grouping === 'status' && epicTitle(data!.epics, t.epicId)"
-                  class="mt-px max-w-[12rem] shrink-0 truncate text-xs text-zinc-500"
+                  class="mt-px max-w-[12rem] shrink-0 truncate text-xs text-ink-500"
                 >
                   {{ epicTitle(data!.epics, t.epicId) }}
                 </span>
@@ -307,24 +307,24 @@ onMounted(load);
     >
       <aside
         v-if="selected && data"
-        class="flex w-[30rem] max-w-[50%] shrink-0 flex-col border-l border-zinc-200 dark:border-zinc-800"
+        class="flex w-[30rem] max-w-[50%] shrink-0 flex-col border-l border-ink-200 dark:border-ink-800"
         aria-label="Task details"
       >
         <div class="flex items-center gap-2 px-6 pt-4">
-          <span class="flex items-center gap-1.5 text-xs text-zinc-500">
+          <span class="flex items-center gap-1.5 text-xs text-ink-500">
             <component :is="STATUS_ICON[selected.status]" class="h-3.5 w-3.5" />
             {{ STATUS_LABELS[selected.status] }}
           </span>
           <button
             v-if="selected.status === 'TODO'"
-            class="ml-auto rounded bg-zinc-900 px-2.5 py-1 text-xs text-white dark:bg-zinc-100 dark:text-zinc-900"
+            class="ml-auto rounded bg-accent font-medium hover:bg-accent-strong px-2.5 py-1 text-xs text-accent-ink"
             title="Start a feature session for this task"
             @click="emit('start', selected, epicTitle(data.epics, selected.epicId))"
           >
             Start feature
           </button>
           <button
-            class="rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            class="rounded p-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800"
             :class="{ 'ml-auto': selected.status !== 'TODO' }"
             title="Close (Esc)"
             @click="select(null)"
@@ -340,23 +340,23 @@ onMounted(load);
           </header>
 
           <dl
-            class="mt-5 grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 border-y border-zinc-200 py-3 text-sm dark:border-zinc-800"
+            class="mt-5 grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 border-y border-ink-200 py-3 text-sm dark:border-ink-800"
           >
-            <dt class="text-zinc-500">Priority</dt>
+            <dt class="text-ink-500">Priority</dt>
             <dd class="flex items-center gap-2">
               <template v-if="selected.priority">
                 <span class="h-3 w-[3px] rounded-full" :class="PRIORITY[selected.priority].bar" />
                 {{ PRIORITY[selected.priority].label }}
               </template>
-              <span v-else class="text-zinc-500">Not set</span>
+              <span v-else class="text-ink-500">Not set</span>
             </dd>
-            <dt class="text-zinc-500">Epic</dt>
+            <dt class="text-ink-500">Epic</dt>
             <dd>
               <span v-if="epicTitle(data.epics, selected.epicId)">{{ epicTitle(data.epics, selected.epicId) }}</span>
-              <span v-else class="text-zinc-500">None</span>
+              <span v-else class="text-ink-500">None</span>
             </dd>
             <template v-if="selected.created">
-              <dt class="text-zinc-500">Created</dt>
+              <dt class="text-ink-500">Created</dt>
               <dd class="tabular-nums">{{ selected.created }}</dd>
             </template>
           </dl>
@@ -368,9 +368,9 @@ onMounted(load);
             @click="onMarkdownClick"
             v-html="renderMarkdown(selected.description)"
           />
-          <p v-else class="mt-5 text-sm text-zinc-500">No description.</p>
+          <p v-else class="mt-5 text-sm text-ink-500">No description.</p>
 
-          <section v-if="selected.resolution" class="mt-6 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+          <section v-if="selected.resolution" class="mt-6 border-t border-ink-200 pt-4 dark:border-ink-800">
             <h3 class="mb-2 text-sm font-semibold">Resolution</h3>
             <!-- eslint-disable-next-line vue/no-v-html -->
             <article
@@ -396,7 +396,7 @@ onMounted(load);
   line-height: 1;
   font-weight: 300;
   letter-spacing: -0.02em;
-  color: rgb(161 161 170); /* zinc-400 */
+  color: var(--color-ink-400);
 }
 .ticket-number::before {
   content: "#";
@@ -413,7 +413,7 @@ onMounted(load);
 }
 @media (prefers-color-scheme: dark) {
   .ticket-number {
-    color: rgb(82 82 91); /* zinc-600 */
+    color: var(--color-ink-600);
   }
 }
 </style>

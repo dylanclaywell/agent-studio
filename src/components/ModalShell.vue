@@ -11,7 +11,7 @@ const emit = defineEmits<{ close: [] }>();
   >
     <div
       :class="wide ? 'max-w-2xl' : 'max-w-lg'"
-      class="max-h-full w-full overflow-y-auto rounded-lg border border-zinc-200 bg-white p-5 shadow-xl dark:border-zinc-700 dark:bg-zinc-900"
+      class="max-h-full w-full overflow-y-auto rounded-lg border border-ink-200 bg-white p-5 shadow-xl dark:border-ink-700 dark:bg-ink-900"
       role="dialog"
       aria-modal="true"
     >

@@ -39,30 +39,30 @@ async function install() {
 <template>
   <div
     v-if="state.update && !state.dismissed"
-    class="fixed right-4 bottom-4 z-50 w-80 rounded-lg border border-zinc-200 bg-white p-4 text-sm shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
+    class="fixed right-4 bottom-4 z-50 w-80 rounded-lg border border-ink-200 bg-white p-4 text-sm shadow-lg dark:border-ink-800 dark:bg-ink-900"
     role="status"
   >
     <div class="flex items-start gap-2">
-      <DownloadIcon class="mt-0.5 size-4 shrink-0 text-zinc-500" />
+      <DownloadIcon class="mt-0.5 size-4 shrink-0 text-ink-500" />
       <div class="min-w-0 flex-1">
         <p class="font-medium">Agent Studio {{ state.update.version }} is available</p>
-        <p class="mt-1 text-xs text-zinc-500">
+        <p class="mt-1 text-xs text-ink-500">
           Installing restarts the app, which ends the agents running in it. Their conversations resume
           when you open them again.
         </p>
-        <p v-if="dev" class="mt-1 text-xs text-zinc-500">Dev builds don't install updates.</p>
+        <p v-if="dev" class="mt-1 text-xs text-ink-500">Dev builds don't install updates.</p>
         <p v-if="error" class="mt-2 text-xs text-red-600 dark:text-red-400">{{ error }}</p>
         <p v-if="download" class="mt-2 text-xs tabular-nums">{{ downloadLabel(download) }}</p>
         <div v-else class="mt-3 flex gap-2">
           <button
             :disabled="dev"
-            class="rounded bg-zinc-900 px-2.5 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+            class="rounded bg-accent font-medium hover:bg-accent-strong px-2.5 py-1 text-xs text-accent-ink disabled:opacity-40"
             @click="install"
           >
             Install and restart
           </button>
           <button
-            class="rounded px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            class="rounded px-2.5 py-1 text-xs text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800"
             @click="state.dismissed = true"
           >
             Later

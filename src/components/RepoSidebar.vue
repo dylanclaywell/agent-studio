@@ -9,18 +9,20 @@ function itemClass(active: boolean) {
   return [
     "w-full truncate rounded px-2 py-1.5 text-left text-sm",
     active
-      ? "bg-zinc-200 font-medium dark:bg-zinc-800"
-      : "hover:bg-zinc-100 dark:hover:bg-zinc-900",
+      ? "bg-white font-medium shadow-[inset_2px_0_0_var(--color-accent)] dark:bg-ink-800"
+      : "hover:bg-ink-200 dark:hover:bg-ink-800",
   ];
 }
 </script>
 
 <template>
-  <aside class="flex w-64 shrink-0 flex-col border-r border-zinc-200 dark:border-zinc-800">
+  <aside class="flex w-64 shrink-0 flex-col border-r border-ink-200 bg-ink-100 dark:border-ink-800 dark:bg-ink-900">
     <div class="flex items-center pb-2 pl-4 pr-2 pt-3">
-      <span class="flex-1 text-sm font-semibold tracking-wide">Agent Studio</span>
+      <span class="flex flex-1 items-center gap-2 text-sm font-semibold tracking-wide">
+        <span class="size-2 rounded-full bg-accent"></span>Agent Studio
+      </span>
       <button
-        class="rounded px-1.5 py-0.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="rounded px-1.5 py-0.5 text-sm text-ink-500 hover:bg-ink-200 dark:hover:bg-ink-800"
         title="Hide the sidebar"
         @click="emit('collapse')"
       >
@@ -31,7 +33,7 @@ function itemClass(active: boolean) {
       <button :class="itemClass(selectedId === null)" @click="emit('select', null)">
         All repositories
       </button>
-      <div class="px-2 pb-1 pt-3 text-xs uppercase tracking-wide text-zinc-500">Repositories</div>
+      <div class="px-2 pb-1 pt-3 text-xs uppercase tracking-wide text-ink-500">Repositories</div>
       <button
         v-for="repo in repos"
         :key="repo.id"
@@ -41,19 +43,19 @@ function itemClass(active: boolean) {
       >
         {{ repo.name }}
       </button>
-      <p v-if="repos.length === 0" class="px-2 text-xs text-zinc-500">None yet.</p>
+      <p v-if="repos.length === 0" class="px-2 text-xs text-ink-500">None yet.</p>
     </nav>
-    <div class="border-t border-zinc-200 p-3 dark:border-zinc-800">
+    <div class="border-t border-ink-200 p-3 dark:border-ink-800">
       <p v-if="error" class="mb-2 text-xs text-red-600 dark:text-red-400">{{ error }}</p>
       <div class="flex gap-2">
         <button
-          class="flex-1 rounded border border-zinc-300 px-2 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
+          class="flex-1 rounded border border-ink-300 px-2 py-1.5 text-sm hover:bg-ink-200 dark:border-ink-700 dark:hover:bg-ink-800"
           @click="emit('add')"
         >
           Add repository…
         </button>
         <button
-          class="rounded border border-zinc-300 px-2 text-zinc-500 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
+          class="rounded border border-ink-300 px-2 text-ink-500 hover:bg-ink-200 dark:border-ink-700 dark:hover:bg-ink-800"
           title="Settings"
           aria-label="Settings"
           @click="emit('settings')"

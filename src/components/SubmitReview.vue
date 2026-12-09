@@ -31,8 +31,8 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="shrink-0 border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
-    <p class="mb-1 text-xs text-zinc-500">
+  <div class="shrink-0 border-t border-ink-200 px-4 py-3 dark:border-ink-800">
+    <p class="mb-1 text-xs text-ink-500">
       <template v-if="approve">
         Tells the agent the changes are approved and leaves the next step to it<template v-if="toSend">,
           with {{ toSend }} comment{{ toSend === 1 ? "" : "s" }} as suggestions</template>.
@@ -49,21 +49,21 @@ function onKeydown(e: KeyboardEvent) {
       ref="box"
       v-model="summary"
       rows="2"
-      class="w-full resize-y rounded border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+      class="w-full resize-y rounded border border-ink-300 bg-white px-2 py-1.5 text-sm dark:border-ink-700 dark:bg-ink-900"
       :placeholder="`${approve ? 'Approval comment' : 'Overall message'} (optional; Ctrl+Enter to ${approve ? 'approve' : 'submit'}, Esc to cancel)`"
       @keydown="onKeydown"
     />
     <p v-if="error" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ error }}</p>
     <div class="mt-2 flex items-center gap-2">
       <button
-        class="rounded bg-zinc-900 px-3 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+        class="rounded bg-accent font-medium hover:bg-accent-strong px-3 py-1 text-xs text-accent-ink disabled:opacity-40"
         :disabled="busy"
         @click="emit('submit', summary)"
       >
         {{ approve ? "Approve" : "Submit review" }}
       </button>
       <button
-        class="rounded px-3 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="rounded px-3 py-1 text-xs hover:bg-ink-100 dark:hover:bg-ink-800"
         :disabled="busy"
         @click="emit('cancel')"
       >

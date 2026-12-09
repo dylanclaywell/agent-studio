@@ -1,5 +1,29 @@
 @import "tailwindcss";
 
+/*
+ * The app's palette, taken from its icon: navy-slate neutrals ("ink") instead of Tailwind's
+ * zinc, so dark mode is a soft navy rather than black, and the icon's orange as the accent.
+ * Components use these names (bg-ink-900, bg-accent); change the look here, not in them.
+ */
+@theme {
+  --color-ink-50: #f5f7f9;
+  --color-ink-100: #e9edf2;
+  --color-ink-200: #d8dfe7;
+  --color-ink-300: #bdc8d4;
+  --color-ink-400: #8e9cad;
+  --color-ink-500: #677689;
+  --color-ink-600: #4c5a6c;
+  --color-ink-700: #364457;
+  --color-ink-800: #273546;
+  --color-ink-900: #1c2938;
+  --color-ink-950: #15202c;
+
+  --color-accent: #e2581f;
+  --color-accent-strong: #c94a15;
+  --color-accent-ink: #ffffff;
+  --color-teal: #1b8a8c;
+}
+
 /* Rendered markdown (specs, backlog descriptions). Plain styles, colors from the surrounding text. */
 .spec-body > * + * {
   margin-top: 0.6em;

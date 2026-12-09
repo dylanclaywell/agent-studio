@@ -30,28 +30,28 @@ function modified(ms: number) {
 </script>
 
 <template>
-  <aside class="flex min-h-0 flex-col border-l border-zinc-200 dark:border-zinc-800">
-    <div class="flex items-center gap-2 border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
+  <aside class="flex min-h-0 flex-col border-l border-ink-200 dark:border-ink-800">
+    <div class="flex items-center gap-2 border-b border-ink-200 px-4 py-2 dark:border-ink-800">
       <span class="text-sm font-semibold">Plan</span>
       <select
         v-if="specs.length > 1"
         :value="selected ?? undefined"
-        class="min-w-0 flex-1 truncate rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+        class="min-w-0 flex-1 truncate rounded border border-ink-300 bg-white px-1.5 py-0.5 text-xs dark:border-ink-700 dark:bg-ink-900"
         @change="emit('select', ($event.target as HTMLSelectElement).value)"
       >
         <option v-for="s in specs" :key="s.name" :value="s.name">{{ s.name }}</option>
       </select>
-      <span v-else-if="selected" class="min-w-0 flex-1 truncate text-xs text-zinc-500">{{ selected }}</span>
+      <span v-else-if="selected" class="min-w-0 flex-1 truncate text-xs text-ink-500">{{ selected }}</span>
       <span v-else class="flex-1" />
       <button
-        class="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="rounded px-1.5 py-0.5 text-xs hover:bg-ink-100 dark:hover:bg-ink-800"
         title="Reload the spec"
         @click="emit('refresh')"
       >
         ↻
       </button>
       <button
-        class="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="rounded px-1.5 py-0.5 text-xs hover:bg-ink-100 dark:hover:bg-ink-800"
         title="Hide the plan"
         @click="emit('close')"
       >
@@ -61,12 +61,12 @@ function modified(ms: number) {
 
     <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
       <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-      <p v-else-if="specs.length === 0" class="text-sm text-zinc-500">
+      <p v-else-if="specs.length === 0" class="text-sm text-ink-500">
         No spec yet. A planning skill that writes to <code>.claude/specs/</code> in the worktree shows up
         here.
       </p>
       <template v-else>
-        <p v-if="specs.find((s) => s.name === selected)" class="mb-2 text-xs text-zinc-500">
+        <p v-if="specs.find((s) => s.name === selected)" class="mb-2 text-xs text-ink-500">
           Updated {{ modified(specs.find((s) => s.name === selected)!.modifiedMs) }}
         </p>
         <!-- eslint-disable-next-line vue/no-v-html -->

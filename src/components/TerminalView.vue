@@ -44,8 +44,8 @@ function togglePanel(which: "plan" | "info") {
 }
 function panelButton(which: "plan" | "info") {
   return panel.value === which
-    ? "border-zinc-400 bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800"
-    : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800";
+    ? "border-ink-400 bg-ink-100 dark:border-ink-600 dark:bg-ink-800"
+    : "border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800";
 }
 
 /** A Windows Terminal window in the worktree, for the user's own commands. */
@@ -102,9 +102,9 @@ onUnmounted(() => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <header class="flex items-center gap-3 border-b border-zinc-200 px-6 py-3 dark:border-zinc-800">
+    <header class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 dark:border-ink-800">
       <button
-        class="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        class="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
         @click="emit('back')"
       >
         <ArrowLeft class="size-3.5" /> Sessions
@@ -112,7 +112,7 @@ onUnmounted(() => {
       <SessionTabs v-if="session.kind !== 'pm'" current="agent" @review="emit('review')" />
       <div class="min-w-0 flex-1">
         <h1 class="truncate text-base font-semibold">{{ sessionName(session) }}</h1>
-        <p class="truncate text-xs text-zinc-500">
+        <p class="truncate text-xs text-ink-500">
           <template v-if="starting">Starting…</template>
           <template v-else-if="isRunning">
             {{ session.status }} · {{ mode === "plan" ? "Planning" : modeLabel(mode) }}
@@ -122,7 +122,7 @@ onUnmounted(() => {
       </div>
       <button
         v-if="isRunning"
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
         title="End the agent's process. Its conversation is kept and resumes next time."
         @click="stop"
       >
@@ -130,14 +130,14 @@ onUnmounted(() => {
       </button>
       <button
         v-else
-        class="inline-flex shrink-0 items-center gap-1 rounded bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+        class="inline-flex shrink-0 items-center gap-1 rounded bg-accent font-medium hover:bg-accent-strong px-2 py-1 text-xs text-accent-ink disabled:opacity-40"
         :disabled="starting"
         @click="start"
       >
         <Play class="size-3.5" /> Start agent
       </button>
       <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
         title="Open Windows Terminal in the worktree, for your own commands"
         @click="openShell"
       >
@@ -163,7 +163,7 @@ onUnmounted(() => {
     <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <OutboxBanner :session-id="session.id" />
     <div class="flex min-h-0 flex-1">
-      <div class="min-h-0 min-w-0 flex-1 bg-[#0c0c0c] p-2">
+      <div class="min-h-0 min-w-0 flex-1 bg-[#15202c] p-2">
         <div ref="container" class="h-full w-full" />
       </div>
       <PlanPanel

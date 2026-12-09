@@ -48,7 +48,14 @@ export function sessionTerminal(sessionId: string): SessionTerminal {
     fontFamily: '"Cascadia Mono", Consolas, monospace',
     fontSize: 13,
     cursorBlink: true,
-    theme: { background: "#0c0c0c" },
+    // The dark end of the app's palette (style.css), with the icon's orange cursor.
+    theme: {
+      background: "#15202c",
+      foreground: "#e9edf2",
+      cursor: "#e2581f",
+      cursorAccent: "#15202c",
+      selectionBackground: "#364457",
+    },
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
