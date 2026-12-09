@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { Settings } from "@lucide/vue";
 import type { Repository } from "../types";
 
 defineProps<{ repos: Repository[]; selectedId: string | null; error: string | null }>();
-const emit = defineEmits<{ select: [id: string | null]; add: []; collapse: [] }>();
+const emit = defineEmits<{ select: [id: string | null]; add: []; collapse: []; settings: [] }>();
 
 function itemClass(active: boolean) {
   return [
@@ -44,12 +45,22 @@ function itemClass(active: boolean) {
     </nav>
     <div class="border-t border-zinc-200 p-3 dark:border-zinc-800">
       <p v-if="error" class="mb-2 text-xs text-red-600 dark:text-red-400">{{ error }}</p>
-      <button
-        class="w-full rounded border border-zinc-300 px-2 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
-        @click="emit('add')"
-      >
-        Add repository…
-      </button>
+      <div class="flex gap-2">
+        <button
+          class="flex-1 rounded border border-zinc-300 px-2 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
+          @click="emit('add')"
+        >
+          Add repository…
+        </button>
+        <button
+          class="rounded border border-zinc-300 px-2 text-zinc-500 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
+          title="Settings"
+          aria-label="Settings"
+          @click="emit('settings')"
+        >
+          <Settings class="size-4" />
+        </button>
+      </div>
     </div>
   </aside>
 </template>

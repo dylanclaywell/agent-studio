@@ -11,6 +11,7 @@ import ReviewView from "./components/ReviewView.vue";
 import TerminalView from "./components/TerminalView.vue";
 import BacklogView from "./components/BacklogView.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
+import SettingsDialog from "./components/SettingsDialog.vue";
 import { Bot } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
@@ -24,6 +25,7 @@ const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 
 const showNewFeature = ref(false);
+const showSettings = ref(false);
 /** The backlog task the New feature form starts, when opened from the backlog. */
 const intake = ref<{ task: BacklogTask; epic: string | null } | null>(null);
 function startTask(task: BacklogTask, epic: string | null) {
@@ -154,6 +156,7 @@ onMounted(async () => {
       @select="selectedRepoId = $event"
       @add="addRepository"
       @collapse="setSidebarCollapsed(true)"
+      @settings="showSettings = true"
     />
 
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
@@ -243,6 +246,8 @@ onMounted(async () => {
     </main>
 
     <UpdateBanner />
+
+    <SettingsDialog v-if="showSettings" @close="showSettings = false" />
 
     <NewFeatureDialog
       v-if="showNewFeature"
