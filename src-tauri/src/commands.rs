@@ -21,7 +21,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, launch, modes, pm};
+use crate::{backlog, git, intake, launch, modes, pm};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -324,6 +324,23 @@ pub async fn choose_backlog_file(
     })
     .await
     .map_err(|e| AppError::Invalid(format!("choosing the backlog failed: {e}")))?
+}
+
+/// Drafts the branch name and first message for a feature session from a backlog task,
+/// with a one-shot `claude -p` in the main checkout; the template when that fails.
+#[tauri::command]
+pub async fn draft_feature(
+    store: State<'_, StoreState>,
+    repo_id: String,
+    task: backlog::Task,
+    epic: Option<String>,
+) -> AppResult<intake::Draft> {
+    let path = lock(&store)?.get_repository(&repo_id)?.path;
+    tauri::async_runtime::spawn_blocking(move || {
+        intake::draft(launch::find_claude_from_env(), Path::new(&path), &task, epic.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Invalid(format!("drafting the feature failed: {e}")))
 }
 
 fn shell_command(worktree: &Path) -> std::process::Command {

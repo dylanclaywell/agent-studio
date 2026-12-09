@@ -7,6 +7,7 @@ mod git;
 mod launch;
 mod modes;
 mod hooks;
+mod intake;
 mod notify;
 mod outbox;
 mod pm;
@@ -140,6 +141,7 @@ pub fn run() {
             commands::rename_branch,
             commands::load_backlog,
             commands::choose_backlog_file,
+            commands::draft_feature,
             commands::default_working_mode,
             commands::remove_session,
             commands::open_terminal,
