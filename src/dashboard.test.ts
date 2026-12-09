@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dashboardRows } from "./dashboard";
+import { dashboardLayout, dashboardRows } from "./dashboard";
 import type { AttentionItem, AttentionKind } from "./events";
 import type { Session, SessionStatus } from "./types";
 
@@ -80,5 +80,30 @@ describe("dashboard rows", () => {
   it("ignores items for sessions that aren't shown (another repository)", () => {
     const rows = dashboardRows([session("a", "IDLE", t(1))], [item("x", "elsewhere", "ERROR", t(0))]);
     expect(rows).toEqual([{ session: expect.objectContaining({ id: "a" }), items: [] }]);
+  });
+});
+
+describe("dashboard layout", () => {
+  const sessions = [
+    session("feature", "IDLE", t(1)),
+    session("pm", "AWAITING_USER", t(5), t(5), "pm"),
+    session("later", "RUNNING", t(6)),
+  ];
+
+  it("leads one repository's view with its project manager, out of the session list", () => {
+    const layout = dashboardLayout(sessions, [item("q", "pm", "QUESTION", t(7))], false);
+    expect(layout.projectManager?.session.id).toBe("pm");
+    expect(layout.projectManager?.items.map((i) => i.id)).toEqual(["q"]);
+    expect(layout.rows.map((r) => r.session.id)).toEqual(["feature", "later"]);
+  });
+
+  it("leaves project managers out of the view of every repository", () => {
+    const layout = dashboardLayout(sessions, [], true);
+    expect(layout.projectManager).toBeNull();
+    expect(layout.rows.map((r) => r.session.id)).toEqual(["feature", "later"]);
+  });
+
+  it("has no project manager when the repository has none yet", () => {
+    expect(dashboardLayout([session("feature", "IDLE", t(1))], [], false).projectManager).toBeNull();
   });
 });

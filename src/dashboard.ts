@@ -31,3 +31,24 @@ export function dashboardRows(sessions: Session[], items: AttentionItem[]): Dash
     )
     .map((session) => ({ session, items: bySession.get(session.id) ?? [] }));
 }
+
+export interface DashboardLayout {
+  /** The repository's project manager, shown above its sessions; null when showing
+   * every repository, where project managers aren't shown at all. */
+  projectManager: DashboardRow | null;
+  /** The feature sessions, in the fixed order of `dashboardRows`. */
+  rows: DashboardRow[];
+}
+
+/** Splits the dashboard into the project manager and the sessions under it. One
+ * repository's view leads with its project manager; the view of every repository
+ * leaves project managers out, since each belongs to its own repository. */
+export function dashboardLayout(
+  sessions: Session[],
+  items: AttentionItem[],
+  allRepositories: boolean,
+): DashboardLayout {
+  const rows = dashboardRows(sessions, items);
+  const pm = allRepositories ? undefined : rows.find((r) => r.session.kind === "pm");
+  return { projectManager: pm ?? null, rows: rows.filter((r) => r.session.kind !== "pm") };
+}

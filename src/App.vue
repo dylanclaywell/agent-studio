@@ -12,7 +12,6 @@ import TerminalView from "./components/TerminalView.vue";
 import BacklogView from "./components/BacklogView.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
-import { Bot } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -51,10 +50,6 @@ const removing = ref<Session | null>(null);
 const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRepoId.value));
 /** A selected repository shows its sessions or its backlog. */
 const repoView = ref<"sessions" | "backlog">("sessions");
-/** The selected repository's project manager, which the third tab opens. */
-const projectManager = computed(() =>
-  sessions.value.find((s) => s.kind === "pm" && s.repoId === selectedRepoId.value),
-);
 const showBacklog = computed(() => selectedRepo.value !== undefined && repoView.value === "backlog");
 
 const openSessionId = ref<string | null>(null);
@@ -206,14 +201,6 @@ onMounted(async () => {
             @click="repoView = v"
           >
             {{ v === "sessions" ? "Sessions" : "Backlog" }}
-          </button>
-          <button
-            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-900"
-            title="The repository's project manager agent, in its main checkout"
-            :disabled="!projectManager"
-            @click="projectManager && openTerminal(projectManager)"
-          >
-            <Bot class="size-3.5" /> Project manager
           </button>
         </nav>
         <span
