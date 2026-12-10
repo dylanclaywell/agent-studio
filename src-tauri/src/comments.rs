@@ -208,13 +208,53 @@ pub fn add(
 /// the agent is given: its commit's, or the side's in all the changes. None if that
 /// can't be read (the file left the changes, or the commit is gone).
 pub fn own_text(worktree: &Path, base_branch: &str, c: &ReviewComment) -> Option<String> {
-    if let Some(r) = &c.text_ref {
-        return review::text_at(worktree, &r.commit, &r.path).ok().flatten();
+    Texts::new(worktree, base_branch).own(c).map(str::to_owned)
+}
+
+/// Reads the texts comments are placed on, each change set, file and pinned text once
+/// however many comments need it. Every read runs git, and on Windows each run costs
+/// tens of milliseconds. A read that fails is remembered as None.
+struct Texts<'a> {
+    worktree: &'a Path,
+    base_branch: &'a str,
+    sets: HashMap<Range, Option<review::ChangeSet>>,
+    diffs: HashMap<(Range, String), Option<review::FileDiff>>,
+    pinned: HashMap<(String, String), Option<String>>,
+}
+
+impl<'a> Texts<'a> {
+    fn new(worktree: &'a Path, base_branch: &'a str) -> Self {
+        Texts { worktree, base_branch, sets: HashMap::new(), diffs: HashMap::new(), pinned: HashMap::new() }
     }
-    let diff = review::file_diff(worktree, base_branch, &c.file_path, &Range::All).ok()?;
-    match c.side {
-        Side::Original => diff.original,
-        Side::Modified => diff.modified,
+
+    /// One side of a file in `range`'s diff.
+    fn side(&mut self, range: &Range, path: &str, side: Side) -> Option<&str> {
+        let (worktree, base_branch) = (self.worktree, self.base_branch);
+        let sets = &mut self.sets;
+        let diff = self.diffs.entry((range.clone(), path.to_string())).or_insert_with(|| {
+            let set = sets
+                .entry(range.clone())
+                .or_insert_with(|| review::change_set(worktree, base_branch, range).ok())
+                .as_ref()?;
+            review::file_diff_in(worktree, set, path).ok()
+        });
+        let diff = diff.as_ref()?;
+        match side {
+            Side::Original => diff.original.as_deref(),
+            Side::Modified => diff.modified.as_deref(),
+        }
+    }
+
+    /// See `own_text`.
+    fn own(&mut self, c: &ReviewComment) -> Option<&str> {
+        match &c.text_ref {
+            Some(r) => self
+                .pinned
+                .entry((r.commit.clone(), r.path.clone()))
+                .or_insert_with(|| review::text_at(self.worktree, &r.commit, &r.path).ok().flatten())
+                .as_deref(),
+            None => self.side(&Range::All, &c.file_path, c.side),
+        }
     }
 }
 
@@ -299,23 +339,13 @@ pub fn place(
     base_branch: &str,
     view: Option<&Range>,
 ) -> Vec<ReviewComment> {
-    let mut own: HashMap<(Option<String>, String, Side), Option<String>> = HashMap::new();
-    let mut viewed: HashMap<String, Option<review::FileDiff>> = HashMap::new();
+    let mut texts = Texts::new(worktree, base_branch);
     for c in &mut comments {
         let stored = c.clone();
         if let Some(range) = view {
-            let diff = viewed
-                .entry(c.file_path.clone())
-                .or_insert_with(|| review::file_diff(worktree, base_branch, &c.file_path, range).ok());
-            let text = diff.as_ref().and_then(|d| match c.side {
-                Side::Original => d.original.as_deref(),
-                Side::Modified => d.modified.as_deref(),
-            });
-            c.view_lines = text.and_then(|t| relocate(t, &stored));
+            c.view_lines = texts.side(range, &c.file_path, c.side).and_then(|t| relocate(t, &stored));
         }
-        let key = (stored.text_ref.as_ref().map(|r| r.commit.clone()), c.file_path.clone(), c.side);
-        let text = own.entry(key).or_insert_with(|| own_text(worktree, base_branch, &stored));
-        match text.as_deref().and_then(|t| relocate(t, &stored)) {
+        match texts.own(&stored).and_then(|t| relocate(t, &stored)) {
             Some((start, end)) => (c.start_line, c.end_line) = (start, end),
             None => c.outdated = true,
         }
@@ -494,6 +524,47 @@ mod tests {
         store.delete_draft_comment(&c.id).unwrap();
         assert_eq!(store.list_comments(&sid).unwrap(), [old]);
         assert!(store.delete_draft_comment(&c.id).is_err(), "already gone");
+    }
+
+    /// Listing runs on every reload, so each change set and file is read once, however
+    /// many comments sit on it and on whichever side.
+    #[test]
+    fn listing_reads_each_file_once() {
+        use crate::git::test_support::git_runs;
+        let repo = temp_repo("main");
+        let p = repo.path();
+        let files = ["a.txt", "b.txt"];
+        for f in files {
+            std::fs::write(p.join(f), "one\ntwo\nthree\n").unwrap();
+        }
+        crate::git::test_support::commit_all(p, "files");
+        git::run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
+        for f in files {
+            std::fs::write(p.join(f), "one\nTWO\nthree\n").unwrap();
+        }
+        let store = Store::open_in_memory().unwrap();
+        let sid = session(&store, p);
+        for f in files {
+            for side in [Side::Original, Side::Modified] {
+                for line in [1, 3] {
+                    let new = NewComment { file_path: f.into(), side, start_line: line, end_line: line, body: "x".into() };
+                    add(&store, &sid, p, "main", &new, &Range::All).unwrap();
+                }
+            }
+        }
+
+        // What reading each range's change set and its files once takes.
+        let once = |range: &Range| {
+            let (set, runs) = git_runs(|| review::change_set(p, "main", range).unwrap());
+            runs + files.iter().map(|f| git_runs(|| review::file_diff_in(p, &set, f).unwrap()).1).sum::<usize>()
+        };
+        let (listed, runs) = git_runs(|| list(&store, &sid, p, "main", Some(&Range::All)).unwrap());
+        assert_eq!(listed.len(), 8);
+        assert!(listed.iter().all(|c| !c.outdated && c.view_lines.is_some()));
+        assert_eq!(runs, once(&Range::All));
+        // Another view's diff is read as well; each comment's own text is still all the changes'.
+        let (_, runs) = git_runs(|| list(&store, &sid, p, "main", Some(&Range::Uncommitted)).unwrap());
+        assert_eq!(runs, once(&Range::All) + once(&Range::Uncommitted));
     }
 
     /// A branch with two commits and uncommitted work, for comments written while viewing

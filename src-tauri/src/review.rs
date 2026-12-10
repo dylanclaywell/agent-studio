@@ -18,7 +18,7 @@ use crate::git;
 const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Which part of the session's changes to show.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Range {
     /// Everything since the merge base, committed or not.
@@ -189,11 +189,16 @@ pub fn change_set(worktree: &Path, base_branch: &str, range: &Range) -> AppResul
 
 /// Both sides of one changed file. Only files in the range's changes can be read.
 pub fn file_diff(worktree: &Path, base_branch: &str, path: &str, range: &Range) -> AppResult<FileDiff> {
-    let set = change_set(worktree, base_branch, range)?;
+    file_diff_in(worktree, &change_set(worktree, base_branch, range)?, path)
+}
+
+/// `file_diff` in a change set already read, for reading several files of it.
+pub fn file_diff_in(worktree: &Path, set: &ChangeSet, path: &str) -> AppResult<FileDiff> {
     let file = set
         .files
-        .into_iter()
+        .iter()
         .find(|f| f.path == path)
+        .cloned()
         .ok_or_else(|| AppError::Invalid(format!("{path} isn't in the session's changes")))?;
 
     let original = match file.status {
@@ -231,8 +236,8 @@ pub fn file_diff(worktree: &Path, base_branch: &str, path: &str, range: &Range) 
         modified: as_text(modified),
         binary,
         too_large,
-        from: set.from,
-        to: set.to,
+        from: set.from.clone(),
+        to: set.to.clone(),
     })
 }
 

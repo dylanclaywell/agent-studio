@@ -16,6 +16,8 @@ pub fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
 
 /// Like `run`, but returns stdout as it came: for file contents and `-z` output.
 pub fn run_raw(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
+    #[cfg(test)]
+    test_support::RUNS.with(|n| n.set(n.get() + 1));
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir);
     // Worktrees sit deep inside the repository, so paths in them can pass Windows' 260
@@ -99,6 +101,18 @@ pub(crate) fn hide_console_window(_cmd: &mut Command) {}
 pub mod test_support {
     use super::*;
     use tempfile::TempDir;
+
+    thread_local! {
+        /// How many times this thread has run git.
+        pub static RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Runs `f` and says how many times it ran git.
+    pub fn git_runs<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let before = RUNS.with(|n| n.get());
+        let out = f();
+        (out, RUNS.with(|n| n.get()) - before)
+    }
 
     /// Creates a throwaway repository with one commit on `branch`.
     pub fn temp_repo(branch: &str) -> TempDir {
