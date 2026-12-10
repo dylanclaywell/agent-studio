@@ -317,11 +317,16 @@ impl HookTracker {
     }
 
     /// The updates when the terminal's process has ended: nothing can still be waiting.
+    /// A turn cut short ends at rest; an agent already at rest keeps its status, so
+    /// ending it doesn't raise a review of changes the user has already seen.
     pub fn on_exit(&mut self, has_changes: &dyn Fn() -> bool) -> Vec<Update> {
         self.ready = false;
         let mut updates = Vec::new();
+        let mid_turn = self.in_turn;
         self.end_turn(&mut updates);
-        updates.push(Update::Status(at_rest(has_changes)));
+        if mid_turn {
+            updates.push(Update::Status(at_rest(has_changes)));
+        }
         updates
     }
 
@@ -486,6 +491,15 @@ mod tests {
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
         let exit: Vec<String> = t.on_exit(&|| true).iter().map(describe).collect();
         assert_eq!(exit, ["resolved hook-1", "ended -", "status NEEDS_REVIEW"]);
+    }
+
+    #[test]
+    fn ending_an_agent_at_rest_keeps_its_status() {
+        let mut t = HookTracker::default();
+        assert!(t.on_exit(&|| true).is_empty(), "before any turn");
+        run(&mut t, &hook("UserPromptSubmit", json!({})), false);
+        run(&mut t, &hook("Stop", json!({})), false);
+        assert!(t.on_exit(&|| true).is_empty(), "after a turn");
     }
 
     #[test]
