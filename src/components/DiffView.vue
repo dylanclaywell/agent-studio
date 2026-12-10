@@ -645,6 +645,16 @@ onBeforeUnmount(() => {
   background: rgb(217 119 6 / 0.08);
 }
 /*
+ * Tooltips on Monaco's buttons (the find box's, for one) only show text, so they let the
+ * mouse through. At a UI scale above 100% Monaco places one a few pixels over its button;
+ * a pointer there was "on" the tooltip, which closed it, which put the pointer back on the
+ * button, which opened it again: a flashing loop that swallowed clicks.
+ */
+.context-view:has(> .workbench-hover-container),
+.context-view:has(> .workbench-hover-container) * {
+  pointer-events: none;
+}
+/*
  * Review threads. Colours come from Monaco's theme where it has one, so a thread sits in
  * the editor in light and dark alike; the status colour marks the thread's edge and pill.
  */
