@@ -288,7 +288,17 @@ pub fn list(
     base_branch: &str,
     view: Option<&Range>,
 ) -> AppResult<Vec<ReviewComment>> {
-    let mut comments = store.list_comments(session_id)?;
+    Ok(place(store.list_comments(session_id)?, worktree, base_branch, view))
+}
+
+/// `list` for comments already read from the store. It only runs git, so the caller
+/// needn't hold the store's lock meanwhile: with many comments that takes seconds.
+pub fn place(
+    mut comments: Vec<ReviewComment>,
+    worktree: &Path,
+    base_branch: &str,
+    view: Option<&Range>,
+) -> Vec<ReviewComment> {
     let mut own: HashMap<(Option<String>, String, Side), Option<String>> = HashMap::new();
     let mut viewed: HashMap<String, Option<review::FileDiff>> = HashMap::new();
     for c in &mut comments {
@@ -310,7 +320,7 @@ pub fn list(
             None => c.outdated = true,
         }
     }
-    Ok(comments)
+    comments
 }
 
 /// Changes a draft's text.

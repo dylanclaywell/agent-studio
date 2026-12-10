@@ -284,15 +284,18 @@ pub fn list_comments(
     session_id: String,
     range: Option<Range>,
 ) -> AppResult<Vec<ReviewComment>> {
-    let store = lock(&store)?;
-    let session = store.get_session(&session_id)?;
-    comments::list(
-        &store,
-        &session_id,
+    // Placing the comments runs git for each file, so it's done after letting go of the
+    // store: every other command (opening a file's diff, say) waits on its lock.
+    let (session, stored) = {
+        let store = lock(&store)?;
+        (store.get_session(&session_id)?, store.list_comments(&session_id)?)
+    };
+    Ok(comments::place(
+        stored,
         Path::new(&session.worktree_path),
         &session.base_branch,
         Some(&range.unwrap_or_default()),
-    )
+    ))
 }
 
 /// Saves a draft comment on a line range of a changed file, in the diff of the range
