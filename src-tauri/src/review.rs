@@ -444,6 +444,31 @@ mod tests {
         }
     }
 
+    /// Worktrees sit deep inside the repository (`.claude/worktrees/<name>`), so a file's
+    /// full path can pass Windows' 260 characters, which git refuses ("Filename too long")
+    /// unless `core.longpaths` is on.
+    #[cfg(windows)]
+    #[test]
+    fn file_diff_reads_files_with_long_paths() {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        git::run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
+        let dir = ["a-directory-with-a-rather-long-name"; 8].join("/");
+        let path = format!("{dir}/file.txt");
+        assert!(p.join(&path).as_os_str().len() > 260);
+        fs::create_dir_all(p.join(&dir)).unwrap();
+        fs::write(p.join(&path), "one\n").unwrap();
+        git::test_support::commit_all(p, "long");
+        fs::write(p.join(&path), "two\n").unwrap();
+
+        for range in [Range::All, Range::Uncommitted] {
+            let set = change_set(p, "main", &range).unwrap();
+            assert_eq!(set.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [path.as_str()]);
+            let d = file_diff(p, "main", &path, &range).unwrap();
+            assert_eq!(d.modified.as_deref(), Some("two\n"), "{range:?}");
+        }
+    }
+
     #[test]
     fn file_diff_ignores_crlf_line_endings() {
         let repo = session_repo();

@@ -17,7 +17,13 @@ pub fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
 /// Like `run`, but returns stdout as it came: for file contents and `-z` output.
 pub fn run_raw(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args);
+    cmd.arg("-C").arg(dir);
+    // Worktrees sit deep inside the repository, so paths in them can pass Windows' 260
+    // characters, which git for Windows refuses ("Filename too long") unless this is on.
+    if cfg!(windows) {
+        cmd.args(["-c", "core.longpaths=true"]);
+    }
+    cmd.args(args);
     hide_console_window(&mut cmd);
 
     let output = cmd
