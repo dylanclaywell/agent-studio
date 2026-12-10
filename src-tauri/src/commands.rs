@@ -13,6 +13,7 @@ use crate::hooks::{HookReceiver, HookTracker, TranscriptTail};
 use crate::outbox::{Courier, Outgoing};
 use crate::error::{AppError, AppResult};
 use crate::sessions::{self, Update, status};
+use crate::run::RunManager;
 use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, BranchCommit, ChangeSet, FileDiff, Range};
@@ -389,6 +390,87 @@ pub fn run_dev_commands(store: State<'_, StoreState>, session_id: String) -> App
     run::tabs_command(&tabs).spawn().map(|_| ()).map_err(wt_error)
 }
 
+/// The session's run commands that have been started, and where each stands.
+#[tauri::command]
+pub fn list_runs(runs: State<'_, RunManager>, session_id: String) -> Vec<run::RunState> {
+    runs.states(&session_id)
+}
+
+/// Starts the repository's run commands in the session's worktree (or the main checkout,
+/// for the PM session), inside the app; those already running are left alone.
+#[tauri::command(async)]
+pub fn start_runs(
+    store: State<'_, StoreState>,
+    runs: State<'_, RunManager>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> AppResult<()> {
+    let (worktree, commands) = session_run_commands(&store, &session_id)?;
+    // Every folder is checked before anything starts.
+    let dirs = commands.iter().map(|c| run::folder(&worktree, c)).collect::<AppResult<Vec<_>>>()?;
+    for (dir, c) in dirs.iter().zip(&commands) {
+        runs.start(&session_id, dir, c, cols, rows)?;
+    }
+    Ok(())
+}
+
+/// Stops one of the session's run commands, if it's running, and starts it again with
+/// the repository's current definition of it.
+#[tauri::command(async)]
+pub fn restart_run(
+    store: State<'_, StoreState>,
+    runs: State<'_, RunManager>,
+    session_id: String,
+    name: String,
+    cols: u16,
+    rows: u16,
+) -> AppResult<()> {
+    let (worktree, commands) = session_run_commands(&store, &session_id)?;
+    let c = commands
+        .iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| AppError::Invalid(format!("this repository has no run command named {name}")))?;
+    let dir = run::folder(&worktree, c)?;
+    runs.stop(&session_id, &name)?;
+    runs.start(&session_id, &dir, c, cols, rows)
+}
+
+/// Stops one of the session's run commands: Ctrl+C, then ends whatever is left.
+#[tauri::command(async)]
+pub fn stop_run(runs: State<'_, RunManager>, session_id: String, name: String) -> AppResult<()> {
+    runs.stop(&session_id, &name)
+}
+
+/// Sends the user's keystrokes to a running command.
+#[tauri::command]
+pub fn write_run(runs: State<'_, RunManager>, session_id: String, name: String, data: String) -> AppResult<()> {
+    runs.write(&session_id, &name, data.as_bytes())
+}
+
+#[tauri::command]
+pub fn resize_run(
+    runs: State<'_, RunManager>,
+    session_id: String,
+    name: String,
+    cols: u16,
+    rows: u16,
+) -> AppResult<()> {
+    runs.resize(&session_id, &name, cols, rows)
+}
+
+/// The folder the session's commands run in, and the repository's commands.
+fn session_run_commands(store: &State<'_, StoreState>, session_id: &str) -> AppResult<(PathBuf, Vec<run::RunCommand>)> {
+    let store = lock(store)?;
+    let session = store.get_session(session_id)?;
+    let commands = store.run_commands(&session.repo_id)?;
+    drop(store);
+    if commands.is_empty() {
+        return Err(AppError::Invalid("this repository has no run commands yet".into()));
+    }
+    Ok((existing_dir(Path::new(&session.worktree_path))?.to_path_buf(), commands))
+}
+
 /// Opens the session's folder (its worktree, or the main checkout for the PM session) in
 /// the file manager.
 #[tauri::command]
@@ -523,15 +605,19 @@ pub fn remove_session(
     app: tauri::AppHandle,
     store: State<'_, StoreState>,
     terminals: State<'_, TerminalManager>,
+    runs: State<'_, RunManager>,
     session_id: String,
     force: bool,
     delete_branch: bool,
 ) -> AppResult<()> {
     // Checked before the agent is ended, not only when the worktree would be deleted.
     pm::refuse(&lock(&store)?.get_session(&session_id)?, "removed")?;
-    // The agent has to end before its worktree can be deleted.
+    // The agent and the dev servers have to end before the worktree can be deleted: a
+    // running server holds files in bin/ and obj/.
+    runs.stop_session(&session_id)?;
     terminals.close_and_wait(&session_id, Duration::from_secs(10))?;
     remove_session_impl(&*lock(&store)?, &session_id, force, delete_branch)?;
+    runs.forget_session(&session_id);
     // The session's attention items went with it.
     crate::refresh_window_title(&app);
     Ok(())
@@ -750,6 +836,9 @@ mod tests {
             "reply_to_comment",
             "open_terminal",
             "remove_session",
+            "start_runs",
+            "restart_run",
+            "stop_run",
         ] {
             let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
             let attribute = source[..at].lines().last().unwrap();

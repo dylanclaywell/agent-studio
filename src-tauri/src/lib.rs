@@ -113,6 +113,7 @@ pub fn run() {
             });
             let terminals = terminal::TerminalManager::new(emit.clone());
             app.manage(outbox::Courier::new(store.clone(), terminals.writer(), emit.clone()));
+            app.manage(run::RunManager::new(emit.clone()));
             app.manage(emit);
             app.manage(terminals);
             app.manage(hooks::HookReceiver::start(hooks::settings_dir(&app_data))?);
@@ -148,6 +149,12 @@ pub fn run() {
             commands::list_run_commands,
             commands::set_run_commands,
             commands::run_dev_commands,
+            commands::list_runs,
+            commands::start_runs,
+            commands::restart_run,
+            commands::stop_run,
+            commands::write_run,
+            commands::resize_run,
             commands::open_session_folder,
             commands::open_scratchpad,
             commands::rename_branch,
@@ -167,9 +174,10 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app, event| {
-        // Never leave agents running after the app closes.
+        // Never leave agents or dev servers running after the app closes.
         if let RunEvent::Exit = event {
             app.state::<terminal::TerminalManager>().close_all();
+            app.state::<run::RunManager>().stop_all();
         }
     });
 }

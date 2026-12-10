@@ -14,9 +14,12 @@ use std::os::windows::io::RawHandle;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+#[cfg(test)]
+use windows::Win32::System::JobObjects::{
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation, QueryInformationJobObject,
+    TerminateJobObject,
 };
 use windows::core::PCWSTR;
 
@@ -51,6 +54,7 @@ impl Job {
     }
 
     /// How many processes in the job are still running.
+    #[cfg(test)]
     pub fn active_processes(&self) -> io::Result<u32> {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         unsafe {
@@ -67,6 +71,7 @@ impl Job {
     }
 
     /// Ends every process in the job now.
+    #[cfg(test)]
     pub fn terminate(&self) -> io::Result<()> {
         unsafe { TerminateJobObject(self.0, 1) }.map_err(os_error)
     }
@@ -76,6 +81,17 @@ impl Drop for Job {
     /// Closing the last handle ends whatever is still in the job.
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Lets the processes this app starts from now on stop on Ctrl+C. Whether a process
+/// ignores Ctrl+C is inherited, through a pseudoterminal too: an app started by a parent
+/// that ignores it (Git Bash does) would start run commands that Stop's Ctrl+C can't
+/// stop cleanly. It only changes this process's own flag; this app has no console of its
+/// own to receive a Ctrl+C from, except in a dev build, where Ctrl+C ends it as usual.
+pub fn allow_ctrl_c() {
+    if let Err(e) = unsafe { windows::Win32::System::Console::SetConsoleCtrlHandler(None, false) } {
+        eprintln!("could not allow Ctrl+C for run commands: {e}");
     }
 }
 

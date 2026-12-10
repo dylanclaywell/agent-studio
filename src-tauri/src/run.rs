@@ -1,6 +1,12 @@
 //! A repository's dev commands (backlog #22): named commands, each run in a folder of the
-//! worktree, started together in Windows Terminal with one tab per command. The app
-//! doesn't manage the processes; it only opens the tabs.
+//! worktree. [`RunManager`] runs them inside the app (backlog #27), each in a
+//! pseudoterminal and a Job Object, so the app can stop them, with everything they
+//! started, and knows when one ends. [`tabs_command`] is #22's way, still used by the
+//! Run button until the panel replaces it: Windows Terminal with one tab per command,
+//! whose processes the app doesn't see.
+//!
+//! Output goes to the frontend as `run-output` (`{ sessionId, name, data }`) and each
+//! change of state as `run-status` (`{ sessionId, name, status, code }`).
 //!
 //! `wt` is spawned directly, with no shell in between, so the only quoting layers are
 //! Rust's argument quoting, `wt`'s own parser and the shell inside each tab. Checked
@@ -9,12 +15,19 @@
 //! embedded double quotes on its way through `wt`, so each command reaches PowerShell as
 //! `-EncodedCommand` (base64 of UTF-16LE), which carries no `;` and no quotes at all.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use portable_pty::CommandBuilder;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::error::{AppError, AppResult};
+use crate::sessions::{AppEvent, Emitter};
+use crate::terminal::TerminalManager;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,9 +41,10 @@ pub struct RunCommand {
 }
 
 /// Trims each command and checks it before it is stored: a name and a command are
-/// required, and the folder must stay inside the worktree.
+/// required, names are unique (a running command is known by its name), and the folder
+/// must stay inside the worktree.
 pub fn validate(commands: &[RunCommand]) -> AppResult<Vec<RunCommand>> {
-    commands
+    let commands = commands
         .iter()
         .map(|c| {
             let c = RunCommand {
@@ -53,7 +67,13 @@ pub fn validate(commands: &[RunCommand]) -> AppResult<Vec<RunCommand>> {
             }
             Ok(c)
         })
-        .collect()
+        .collect::<AppResult<Vec<_>>>()?;
+    for (i, c) in commands.iter().enumerate() {
+        if commands[..i].iter().any(|d| d.name.eq_ignore_ascii_case(&c.name)) {
+            return Err(AppError::Invalid(format!("two run commands are named {}", c.name)));
+        }
+    }
+    Ok(commands)
 }
 
 /// The folder a command runs in, if it exists in `worktree`.
@@ -83,6 +103,214 @@ pub fn tabs_command(tabs: &[(PathBuf, &RunCommand)]) -> Command {
             .args(["powershell", "-NoExit", "-EncodedCommand"])
             .arg(encode_command(&c.command));
     }
+    cmd
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunStatus {
+    Running,
+    /// Stopped by the user (Stop, Restart, teardown).
+    Stopped,
+    /// Ended on its own: finished, crashed or failed to build.
+    Exited,
+}
+
+/// Where one of a session's run commands stands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunState {
+    pub name: String,
+    pub status: RunStatus,
+    /// The exit code, once it has exited on its own.
+    pub code: Option<u32>,
+    /// Being stopped: its end is reported as `Stopped`, not `Exited`.
+    #[serde(skip)]
+    stopping: bool,
+}
+
+/// How long Ctrl+C gets to stop a command cleanly before it's ended.
+const GRACE: Duration = Duration::from_secs(5);
+/// How long ending it may take once it's closed.
+const END_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Runs the sessions' run commands inside the app: each in a pseudoterminal of its own,
+/// keyed by session and command name, in a Job Object so that stopping it, or the app
+/// ending, ends everything it started.
+pub struct RunManager {
+    terminals: TerminalManager,
+    runs: Arc<Mutex<HashMap<String, Vec<RunState>>>>,
+    emit: Emitter,
+}
+
+type Runs = Arc<Mutex<HashMap<String, Vec<RunState>>>>;
+
+impl RunManager {
+    pub fn new(emit: Emitter) -> RunManager {
+        #[cfg(windows)]
+        crate::job::allow_ctrl_c();
+        let runs: Runs = Arc::default();
+        // The terminals report by terminal id; these become run events.
+        let (states, out) = (runs.clone(), emit.clone());
+        let relay: Emitter = Arc::new(move |e: AppEvent| {
+            let Some((session_id, name)) = e.payload["sessionId"].as_str().and_then(split_id) else {
+                return;
+            };
+            match e.name {
+                "terminal-output" => out(AppEvent {
+                    name: "run-output",
+                    payload: json!({ "sessionId": session_id, "name": name, "data": e.payload["data"] }),
+                }),
+                "terminal-exited" => {
+                    let code = e.payload["code"].as_u64().map(|c| c as u32);
+                    let ended = update(&states, session_id, name, |s| {
+                        s.status = if s.stopping { RunStatus::Stopped } else { RunStatus::Exited };
+                        s.code = (s.status == RunStatus::Exited).then_some(code).flatten();
+                        s.stopping = false;
+                    });
+                    if let Some(state) = ended {
+                        out(status_event(session_id, &state));
+                    }
+                }
+                _ => {}
+            }
+        });
+        RunManager { terminals: TerminalManager::new(relay), runs, emit }
+    }
+
+    /// The session's commands that have been started, in the order they were.
+    pub fn states(&self, session_id: &str) -> Vec<RunState> {
+        self.runs.lock().ok().and_then(|r| r.get(session_id).cloned()).unwrap_or_default()
+    }
+
+    /// Starts `c` in `dir` for the session, in a terminal of `cols` x `rows`, unless
+    /// it's already running.
+    pub fn start(&self, session_id: &str, dir: &Path, c: &RunCommand, cols: u16, rows: u16) -> AppResult<()> {
+        let id = run_id(session_id, &c.name);
+        if self.terminals.is_open(&id) {
+            return Ok(());
+        }
+        // Recorded first: a command that ends at once reports its end to this state.
+        let previous = self.states(session_id).into_iter().find(|s| s.name == c.name);
+        let running = self.set(session_id, RunState {
+            name: c.name.clone(),
+            status: RunStatus::Running,
+            code: None,
+            stopping: false,
+        });
+        if let Err(e) = self.terminals.open_in_job(&id, shell(dir, &c.command), cols, rows, || {}) {
+            match previous {
+                Some(p) => drop(self.set(session_id, p)),
+                None => self.forget(session_id, &c.name),
+            }
+            return Err(e);
+        }
+        (self.emit)(status_event(session_id, &running));
+        Ok(())
+    }
+
+    /// Stops the command with Ctrl+C, or ends it if that hasn't stopped it after a few
+    /// seconds, and waits until it has ended.
+    pub fn stop(&self, session_id: &str, name: &str) -> AppResult<()> {
+        let id = run_id(session_id, name);
+        if !self.terminals.is_open(&id) {
+            return Ok(());
+        }
+        update(&self.runs, session_id, name, |s| s.stopping = true);
+        self.terminals.interrupt_and_wait(&id, GRACE, END_TIMEOUT)
+            .map_err(|_| AppError::Invalid(format!("{name} didn't stop")))
+    }
+
+    /// Stops all of the session's commands; its worktree is in use until they end.
+    pub fn stop_session(&self, session_id: &str) -> AppResult<()> {
+        let running: Vec<String> = self
+            .states(session_id)
+            .into_iter()
+            .filter(|s| s.status == RunStatus::Running)
+            .map(|s| s.name)
+            .collect();
+        // One at a time: each has a few seconds to stop cleanly.
+        for name in running {
+            self.stop(session_id, &name)?;
+        }
+        Ok(())
+    }
+
+    /// Forgets the session's commands, once it's gone.
+    pub fn forget_session(&self, session_id: &str) {
+        if let Ok(mut runs) = self.runs.lock() {
+            runs.remove(session_id);
+        }
+    }
+
+    /// Sends keystrokes to a running command (`dotnet watch` and Vite take some).
+    pub fn write(&self, session_id: &str, name: &str, data: &[u8]) -> AppResult<()> {
+        self.terminals.write(&run_id(session_id, name), data)
+    }
+
+    pub fn resize(&self, session_id: &str, name: &str, cols: u16, rows: u16) -> AppResult<()> {
+        self.terminals.resize(&run_id(session_id, name), cols, rows)
+    }
+
+    /// Ends every command at once; used when the app exits.
+    pub fn stop_all(&self) {
+        self.terminals.close_all();
+    }
+
+    /// Records `state` for its command; returns it.
+    fn set(&self, session_id: &str, state: RunState) -> RunState {
+        if let Ok(mut runs) = self.runs.lock() {
+            let states = runs.entry(session_id.to_string()).or_default();
+            match states.iter_mut().find(|s| s.name == state.name) {
+                Some(s) => *s = state.clone(),
+                None => states.push(state.clone()),
+            }
+        }
+        state
+    }
+
+    fn forget(&self, session_id: &str, name: &str) {
+        if let Ok(mut runs) = self.runs.lock()
+            && let Some(states) = runs.get_mut(session_id)
+        {
+            states.retain(|s| s.name != name);
+        }
+    }
+}
+
+/// Changes a command's state; returns the changed state, if it has one.
+fn update(runs: &Runs, session_id: &str, name: &str, change: impl FnOnce(&mut RunState)) -> Option<RunState> {
+    let mut runs = runs.lock().ok()?;
+    let state = runs.get_mut(session_id)?.iter_mut().find(|s| s.name == name)?;
+    change(state);
+    Some(state.clone())
+}
+
+fn status_event(session_id: &str, s: &RunState) -> AppEvent {
+    AppEvent {
+        name: "run-status",
+        payload: json!({ "sessionId": session_id, "name": s.name, "status": s.status, "code": s.code }),
+    }
+}
+
+/// A command's terminal id: the session and the command's name, which can't contain
+/// the separator (a control character).
+fn run_id(session_id: &str, name: &str) -> String {
+    format!("{session_id}\u{1f}{name}")
+}
+
+fn split_id(id: &str) -> Option<(&str, &str)> {
+    id.split_once('\u{1f}')
+}
+
+/// PowerShell running `command` in `dir`, ending with the exit code of the last
+/// program it ran. As in #22, the command reaches PowerShell as `-EncodedCommand`, so
+/// nothing in between has to quote it.
+fn shell(dir: &Path, command: &str) -> CommandBuilder {
+    let script = format!("{command}\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}");
+    let mut cmd = CommandBuilder::new("powershell");
+    cmd.args(["-NoLogo", "-EncodedCommand", &encode_command(&script)]);
+    cmd.cwd(dir);
     cmd
 }
 
@@ -195,6 +423,136 @@ mod tests {
     }
 
     #[test]
+    fn names_are_unique_because_a_running_command_is_known_by_its_name() {
+        let err = validate(&[rc("API", "", "a"), rc(" api ", "", "b")]).unwrap_err().to_string();
+        assert!(err.contains("two run commands are named api"), "{err}");
+    }
+
+    #[test]
+    fn a_run_id_splits_back_into_session_and_name() {
+        assert_eq!(split_id(&run_id("s1", "API: dotnet")), Some(("s1", "API: dotnet")));
+    }
+
+    /// A manager whose events go to a channel.
+    fn manager() -> (RunManager, std::sync::mpsc::Receiver<AppEvent>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let emit: Emitter = Arc::new(move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        });
+        (RunManager::new(emit), rx)
+    }
+
+    /// Collects a command's output until its status becomes `status`; returns the
+    /// output and that status event.
+    fn until_status(rx: &std::sync::mpsc::Receiver<AppEvent>, name: &str, status: &str) -> (String, serde_json::Value) {
+        let mut out = String::new();
+        loop {
+            let e = rx.recv_timeout(Duration::from_secs(30)).unwrap_or_else(|_| panic!("no {status}; output: {out:?}"));
+            if e.payload["name"] != name {
+                continue;
+            }
+            match e.name {
+                "run-output" => out.push_str(e.payload["data"].as_str().unwrap()),
+                "run-status" if e.payload["status"] == status => return (out, e.payload),
+                _ => {}
+            }
+        }
+    }
+
+    /// Waits until `output` has collected `text`.
+    fn until_output(rx: &std::sync::mpsc::Receiver<AppEvent>, name: &str, text: &str) -> String {
+        let mut out = String::new();
+        while !out.contains(text) {
+            let e = rx.recv_timeout(Duration::from_secs(30)).unwrap_or_else(|_| panic!("no {text:?} in {out:?}"));
+            if e.name == "run-output" && e.payload["name"] == name {
+                out.push_str(e.payload["data"].as_str().unwrap());
+            }
+        }
+        out
+    }
+
+    #[cfg(windows)]
+    fn is_running(pid: u32) -> bool {
+        let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&format!(" {pid} "))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_command_that_ends_reports_its_output_and_exit_code() {
+        let (m, rx) = manager();
+        let dir = tempfile::tempdir().unwrap();
+        let c = rc("Build", "", "Write-Output \"hello from $(Split-Path -Leaf (Get-Location))\"; cmd /c exit 3");
+        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+        let (out, ended) = until_status(&rx, "Build", "exited");
+        let folder = dir.path().file_name().unwrap().to_string_lossy();
+        assert!(out.contains(&format!("hello from {folder}")), "{out:?}");
+        assert_eq!(ended["sessionId"], "s1");
+        assert_eq!(ended["code"], 3);
+        let state = &m.states("s1")[0];
+        assert_eq!((state.status, state.code), (RunStatus::Exited, Some(3)));
+        assert!(m.states("other").is_empty());
+    }
+
+    /// Stop's Ctrl+C stops the command cleanly, well before the grace period, even when
+    /// the tests were started from somewhere that ignores Ctrl+C (Git Bash). The command
+    /// also starts a process outside its console, which Ctrl+C doesn't reach; Stop ends
+    /// it anyway, through the job. It can be started again after.
+    #[cfg(windows)]
+    #[test]
+    fn stop_ends_everything_the_command_started_and_it_can_start_again() {
+        let (m, rx) = manager();
+        let dir = tempfile::tempdir().unwrap();
+        let c = rc(
+            "Server",
+            "",
+            "$p = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; \
+             Write-Output \"PID=$($p.Id)=END\"; ping -n 60 127.0.0.1",
+        );
+        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+        let out = until_output(&rx, "Server", "=END");
+        let pid: u32 = out.split("PID=").nth(1).and_then(|s| s.split('=').next()).unwrap().parse().unwrap();
+        assert!(is_running(pid));
+        // Starting it again while it runs does nothing.
+        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+
+        let stopping = std::time::Instant::now();
+        m.stop("s1", "Server").unwrap();
+        assert!(stopping.elapsed() < GRACE / 2, "Ctrl+C didn't stop it: {:?}", stopping.elapsed());
+        let (_, stopped) = until_status(&rx, "Server", "stopped");
+        assert_eq!(stopped["code"], serde_json::Value::Null);
+        assert!(!is_running(pid), "the detached ping survived Stop");
+        m.stop("s1", "Server").unwrap();
+
+        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+        until_output(&rx, "Server", "=END");
+        assert_eq!(m.states("s1").len(), 1);
+        assert_eq!(m.states("s1")[0].status, RunStatus::Running);
+        m.stop_session("s1").unwrap();
+        assert_eq!(m.states("s1")[0].status, RunStatus::Stopped);
+        m.forget_session("s1");
+        assert!(m.states("s1").is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stopping_a_session_stops_each_of_its_commands_and_no_other() {
+        let (m, rx) = manager();
+        let dir = tempfile::tempdir().unwrap();
+        let wait = |name: &str| rc(name, "", "ping -n 60 127.0.0.1");
+        m.start("s1", dir.path(), &wait("API"), 80, 24).unwrap();
+        m.start("s1", dir.path(), &wait("Client"), 80, 24).unwrap();
+        m.start("s2", dir.path(), &wait("API"), 80, 24).unwrap();
+        m.stop_session("s1").unwrap();
+        let statuses = |s: &str| m.states(s).iter().map(|r| r.status).collect::<Vec<_>>();
+        assert_eq!(statuses("s1"), [RunStatus::Stopped, RunStatus::Stopped]);
+        assert_eq!(statuses("s2"), [RunStatus::Running]);
+        m.stop_all();
+        until_status(&rx, "API", "exited");
+    }
+
+    #[test]
     fn a_missing_folder_is_named() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -204,3 +562,4 @@ mod tests {
         assert!(err.starts_with("Client's folder ") && err.ends_with("doesn't exist"), "{err}");
     }
 }
+

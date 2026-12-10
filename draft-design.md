@@ -361,7 +361,12 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `open_shell` | `{ sessionId }` | Open Windows Terminal (`wt -d`) in the worktree, for the user's own commands. |
 | Command | `list_run_commands` / `set_run_commands` | `{ repoId }` / `{ repoId, commands }` | The repository's dev commands (name, folder relative to the worktree, command), stored in the app's database. |
 | Command | `run_dev_commands` | `{ sessionId }` | Start the dev commands in the session's worktree: one Windows Terminal tab per command, each in PowerShell (`-NoExit -EncodedCommand`). No process management. |
-| Command | `remove_session` | `{ sessionId, force, deleteBranch }` | Close the terminal and wait for the agent to end, then remove the worktree (and branch). |
+| Command | `list_runs` | `{ sessionId }` | The session's run commands started inside the app (#27), each with its status (`running`, `stopped`, `exited`) and exit code. |
+| Command | `start_runs` | `{ sessionId, cols, rows }` | Start the repository's run commands in the session's worktree, inside the app: each in PowerShell in a pseudoterminal and a Job Object, so stopping it ends everything it started. Those already running are left alone. |
+| Command | `restart_run` / `stop_run` | `{ sessionId, name, cols, rows }` / `{ sessionId, name }` | Stop one command (Ctrl+C, then the job is closed after 5 s) and, for restart, start it again with its current definition. |
+| Command | `write_run` / `resize_run` | `{ sessionId, name, data }` / `{ sessionId, name, cols, rows }` | Keystrokes to a running command / its terminal's size. |
+| Event | `run-output` / `run-status` | `{ sessionId, name, data }` / `{ sessionId, name, status, code }` | A run command's output / it started, was stopped or exited on its own. |
+| Command | `remove_session` | `{ sessionId, force, deleteBranch }` | Stop the session's run commands, close the terminal and wait for the agent to end, then remove the worktree (and branch). |
 | Event | `terminal-output` / `terminal-exited` | `{ sessionId, data }` / `{ sessionId, code }` | Terminal output / the agent's process ended. |
 | Event | `terminal-outbox` | `{ sessionId, outbox }` | The session's outbox changed (waiting, why, sent, failed). |
 | Event | `session-turn` | `{ sessionId }` | A turn ended; its review replies are already saved. |

@@ -35,8 +35,15 @@ struct Terminal {
     writer: Box<dyn Write + Send>,
     /// Ends the process directly, for when closing the terminal doesn't.
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// For a terminal opened with [`TerminalManager::open_in_job`]: the process and
+    /// everything it started. Dropping it ends them all.
+    #[cfg(windows)]
+    job: Option<crate::job::Job>,
     /// Set once the process has ended and `on_exit` has run.
     ended: Arc<(Mutex<bool>, Condvar)>,
+    /// Set as soon as the process has ended. `ended` waits for the terminal to close
+    /// as well, so it can't be awaited while the terminal is held open.
+    exited: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl TerminalManager {
@@ -65,6 +72,31 @@ impl TerminalManager {
         rows: u16,
         on_exit: impl FnOnce() + Send + 'static,
     ) -> AppResult<()> {
+        self.start(session_id, cmd, cols, rows, false, on_exit)
+    }
+
+    /// Like [`open`](Self::open), with the process in a Windows Job Object: when the
+    /// terminal closes, or its process ends, whatever it started ends too.
+    pub fn open_in_job(
+        &self,
+        id: &str,
+        cmd: CommandBuilder,
+        cols: u16,
+        rows: u16,
+        on_exit: impl FnOnce() + Send + 'static,
+    ) -> AppResult<()> {
+        self.start(id, cmd, cols, rows, true, on_exit)
+    }
+
+    fn start(
+        &self,
+        session_id: &str,
+        cmd: CommandBuilder,
+        cols: u16,
+        rows: u16,
+        in_job: bool,
+        on_exit: impl FnOnce() + Send + 'static,
+    ) -> AppResult<()> {
         let mut open = lock(&self.open)?;
         if open.contains_key(session_id) {
             return Err(AppError::Invalid("this session already has a terminal open".into()));
@@ -75,7 +107,22 @@ impl TerminalManager {
         let mut child = pair
             .slave
             .spawn_command(cmd)
-            .map_err(|e| AppError::Invalid(format!("could not start the agent: {e}")))?;
+            .map_err(|e| {
+                let what = if in_job { "the command" } else { "the agent" };
+                AppError::Invalid(format!("could not start {what}: {e}"))
+            })?;
+        // As soon as it has started: a child it starts before this would be left out.
+        // A shell takes far longer than this to start one (job.rs).
+        #[cfg(windows)]
+        let job = match in_job.then(|| job_for(&*child)).transpose() {
+            Ok(job) => job,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(AppError::Invalid(format!("could not start the command: {e}")));
+            }
+        };
+        #[cfg(not(windows))]
+        let _ = in_job;
         // The process has its own handle to the terminal; holding this one would keep
         // the output open after the process ends.
         drop(pair.slave);
@@ -84,9 +131,19 @@ impl TerminalManager {
         let writer = pair.master.take_writer().map_err(pty_error)?;
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let ended: Arc<(Mutex<bool>, Condvar)> = Arc::default();
+        let exited: Arc<(Mutex<bool>, Condvar)> = Arc::default();
         open.insert(
             session_id.to_string(),
-            Terminal { generation, master: pair.master, writer, killer, ended: ended.clone() },
+            Terminal {
+                generation,
+                master: pair.master,
+                writer,
+                killer,
+                #[cfg(windows)]
+                job,
+                ended: ended.clone(),
+                exited: exited.clone(),
+            },
         );
         drop(open);
 
@@ -106,6 +163,7 @@ impl TerminalManager {
         let id = session_id.to_string();
         std::thread::spawn(move || {
             let code = child.wait().map(|s| s.exit_code()).ok();
+            signal(&exited);
             // Closing the terminal ends the output, so the reader finishes.
             let closed = terminals.lock().ok().and_then(|mut open| {
                 open.get(&id)
@@ -120,11 +178,7 @@ impl TerminalManager {
                 name: "terminal-exited",
                 payload: json!({ "sessionId": id, "code": code }),
             });
-            let (done, signal) = &*ended;
-            if let Ok(mut done) = done.lock() {
-                *done = true;
-                signal.notify_all();
-            }
+            signal(&ended);
         });
         Ok(())
     }
@@ -171,6 +225,19 @@ impl TerminalManager {
         }
     }
 
+    /// Stops a terminal's process the way Ctrl+C would, so a dev server shuts down
+    /// cleanly, and closes the terminal if it's still running after `grace` (which, for
+    /// one opened in a job, ends everything it started). Waits for it to end.
+    pub fn interrupt_and_wait(&self, id: &str, grace: Duration, timeout: Duration) -> AppResult<()> {
+        let Some(mut t) = lock(&self.open)?.remove(id) else {
+            return Ok(());
+        };
+        // A process that has already ended (or ignores the input) is closed below.
+        let _ = t.writer.write_all(CTRL_C).and_then(|()| t.writer.flush());
+        wait_until_ended(&t.exited, grace)?;
+        end(t, timeout)
+    }
+
     /// Closes every terminal; used when the app exits.
     pub fn close_all(&self) {
         let closed: Vec<Terminal> = match self.open.lock() {
@@ -185,7 +252,12 @@ impl TerminalManager {
 /// `timeout` is killed: closing a terminal just after it started can leave it running.
 /// Called without the `open` lock held, since closing can wait on the process's output.
 fn end(terminal: Terminal, timeout: Duration) -> AppResult<()> {
+    #[cfg(windows)]
+    let Terminal { master, writer, mut killer, ended, job, .. } = terminal;
+    #[cfg(not(windows))]
     let Terminal { master, writer, mut killer, ended, .. } = terminal;
+    #[cfg(windows)]
+    drop(job);
     drop((master, writer));
     if wait_until_ended(&ended, timeout)? {
         return Ok(());
@@ -195,6 +267,14 @@ fn end(terminal: Terminal, timeout: Duration) -> AppResult<()> {
         Ok(())
     } else {
         Err(AppError::Invalid("the agent didn't stop".into()))
+    }
+}
+
+fn signal(flag: &(Mutex<bool>, Condvar)) {
+    let (done, signal) = flag;
+    if let Ok(mut done) = done.lock() {
+        *done = true;
+        signal.notify_all();
     }
 }
 
@@ -223,6 +303,18 @@ impl TerminalWriter {
         t.writer.flush()?;
         Ok(())
     }
+}
+
+/// What the Ctrl+C key sends; ConPTY turns it into a Ctrl+C event for the processes.
+const CTRL_C: &[u8] = b"\x03";
+
+/// A job holding the process `child`.
+#[cfg(windows)]
+fn job_for(child: &dyn portable_pty::Child) -> std::io::Result<crate::job::Job> {
+    let job = crate::job::Job::new()?;
+    let handle = child.as_raw_handle().ok_or_else(|| std::io::Error::other("the process has no handle"))?;
+    job.assign(handle)?;
+    Ok(job)
 }
 
 /// ConPTY asks where the cursor is when it starts (`ESC[6n`) and waits for the answer
