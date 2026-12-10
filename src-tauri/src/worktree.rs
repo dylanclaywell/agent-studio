@@ -296,8 +296,8 @@ fn remove_dir_with_retries(dir: &Path) -> AppResult<()> {
     }
     Err(AppError::Invalid(format!(
         "could not delete {}: {}. Another program probably has something in it open: a \
-         dev server started with Run (close its Windows Terminal tabs first), a terminal, \
-         Explorer window, editor or build tool. Close it and choose Remove again.",
+         terminal, Explorer window, editor, build tool or a dev server started outside the \
+         app. Close it and choose Remove again.",
         dir.display(),
         last_err.map(|e| e.to_string()).unwrap_or_default()
     )))
@@ -506,11 +506,12 @@ mod tests {
         assert!(branch_exists(p, "feat/x"));
     }
 
-    /// A running dev server (started with Run, outside the app) holds its build output
-    /// open; the error says to close the Run tabs rather than failing with only the OS error.
+    /// A running dev server started outside the app holds its build output open; the
+    /// error says what to close rather than failing with only the OS error. (Run commands
+    /// started in the app are stopped before the worktree is removed.)
     #[cfg(windows)]
     #[test]
-    fn a_folder_held_open_names_the_run_tabs() {
+    fn a_folder_held_open_says_what_to_close() {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("wt").join("bin");
@@ -521,7 +522,7 @@ mod tests {
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&dll).unwrap();
 
         let err = remove_dir_with_retries(&dir.path().join("wt")).unwrap_err().to_string();
-        assert!(err.contains("started with Run (close its Windows Terminal tabs first)"), "{err}");
+        assert!(err.contains("a dev server started outside the app. Close it"), "{err}");
 
         drop(held);
         remove_dir_with_retries(&dir.path().join("wt")).unwrap();

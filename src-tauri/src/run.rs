@@ -1,23 +1,14 @@
 //! A repository's dev commands (backlog #22): named commands, each run in a folder of the
 //! worktree. [`RunManager`] runs them inside the app (backlog #27), each in a
 //! pseudoterminal and a Job Object, so the app can stop them, with everything they
-//! started, and knows when one ends. [`tabs_command`] is #22's way, still used by the
-//! Run button until the panel replaces it: Windows Terminal with one tab per command,
-//! whose processes the app doesn't see.
+//! started, and knows when one ends. (#22 opened them in Windows Terminal tabs, whose
+//! processes the app never saw.)
 //!
 //! Output goes to the frontend as `run-output` (`{ sessionId, name, data }`) and each
 //! change of state as `run-status` (`{ sessionId, name, status, code }`).
-//!
-//! `wt` is spawned directly, with no shell in between, so the only quoting layers are
-//! Rust's argument quoting, `wt`'s own parser and the shell inside each tab. Checked
-//! against Windows Terminal 1.25: `wt` splits its command line into tabs at every `;`,
-//! including one inside a quoted argument, unless it is written `\;`. PowerShell 5.1 loses
-//! embedded double quotes on its way through `wt`, so each command reaches PowerShell as
-//! `-EncodedCommand` (base64 of UTF-16LE), which carries no `;` and no quotes at all.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -84,26 +75,6 @@ pub fn folder(worktree: &Path, c: &RunCommand) -> AppResult<PathBuf> {
     } else {
         Err(AppError::Invalid(format!("{}'s folder {} doesn't exist", c.name, dir.display())))
     }
-}
-
-/// `wt` with one tab per command, each running it in PowerShell in its folder and staying
-/// open after it exits, so a crash stays readable.
-pub fn tabs_command(tabs: &[(PathBuf, &RunCommand)]) -> Command {
-    let mut cmd = Command::new("wt");
-    for (i, (dir, c)) in tabs.iter().enumerate() {
-        if i > 0 {
-            cmd.arg(";");
-        }
-        cmd.arg("new-tab")
-            .arg("--title")
-            .arg(escape(&c.name))
-            .arg("--suppressApplicationTitle")
-            .arg("-d")
-            .arg(escape(&dir.to_string_lossy()))
-            .args(["powershell", "-NoExit", "-EncodedCommand"])
-            .arg(encode_command(&c.command));
-    }
-    cmd
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -314,11 +285,6 @@ fn shell(dir: &Path, command: &str) -> CommandBuilder {
     cmd
 }
 
-/// `wt` reads a bare `;` as the start of the next tab.
-fn escape(s: &str) -> String {
-    s.replace(';', "\\;")
-}
-
 /// PowerShell's `-EncodedCommand`: base64 of the script in UTF-16LE.
 fn encode_command(script: &str) -> String {
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -344,6 +310,7 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn rc(name: &str, folder: &str, command: &str) -> RunCommand {
         RunCommand { name: name.into(), folder: folder.into(), command: command.into() }
@@ -363,49 +330,9 @@ mod tests {
     fn commands_are_encoded_as_utf16le() {
         // [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('dir'))
         assert_eq!(encode_command("dir"), "ZABpAHIA");
-        // Quotes and ; reach PowerShell untouched, because wt never sees them.
+        // Quotes and ; reach PowerShell untouched: nothing in between parses the command.
         let encoded = encode_command("npm i; Set-Content x \"a b\"");
         assert!(!encoded.contains(';') && !encoded.contains('"'));
-    }
-
-    #[test]
-    fn one_tab_per_command_separated_by_semicolons() {
-        let api = rc("API", "src/Server", "dotnet watch run");
-        let client = rc("Client", "src/Client", "pnpm dev");
-        let tabs = [
-            (PathBuf::from("C:/wt/src/Server"), &api),
-            (PathBuf::from("C:/wt/src/Client"), &client),
-        ];
-        let cmd = tabs_command(&tabs);
-        assert_eq!(cmd.get_program(), "wt");
-        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        let tab = |title: &str, dir: &str, script: &str| {
-            vec![
-                "new-tab".to_string(),
-                "--title".into(),
-                title.into(),
-                "--suppressApplicationTitle".into(),
-                "-d".into(),
-                dir.into(),
-                "powershell".into(),
-                "-NoExit".into(),
-                "-EncodedCommand".into(),
-                encode_command(script),
-            ]
-        };
-        let mut expected = tab("API", "C:/wt/src/Server", "dotnet watch run");
-        expected.push(";".into());
-        expected.extend(tab("Client", "C:/wt/src/Client", "pnpm dev"));
-        assert_eq!(args, expected);
-    }
-
-    #[test]
-    fn semicolons_in_titles_and_folders_are_escaped_for_wt() {
-        let c = rc("a;b", "x", "y");
-        let tabs = [(PathBuf::from("C:/w;t/x"), &c)];
-        let args: Vec<_> = tabs_command(&tabs).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args[2], "a\\;b");
-        assert_eq!(args[5], "C:/w\\;t/x");
     }
 
     #[test]

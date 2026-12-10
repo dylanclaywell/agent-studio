@@ -280,6 +280,15 @@ export interface FontFamily {
 
 /** One of a repository's dev commands, started by the Run button in its own Windows
  *  Terminal tab. */
+/** Where one of a session's run commands stands (backlog #27). */
+export interface RunState {
+  name: string;
+  /** `stopped`: by the user (Stop, Restart, removing the session); `exited`: on its own. */
+  status: "running" | "stopped" | "exited";
+  /** The exit code, once it has exited on its own. */
+  code: number | null;
+}
+
 export interface RunCommand {
   /** The tab's title, e.g. "API". */
   name: string;

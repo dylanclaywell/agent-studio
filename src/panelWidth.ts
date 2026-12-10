@@ -53,4 +53,6 @@ export const PANEL_WIDTHS = {
   backlogDetail: { key: "agent-studio.width.backlogDetail", default: 480, min: 280, max: 1200 },
   reviewFiles: { key: "agent-studio.width.reviewFiles", default: 288, min: 160, max: 800 },
   sidebar: { key: "agent-studio.width.sidebar", default: 256, min: 180, max: 600 },
+  // A height: the Run panel below the agent's terminal.
+  runPanel: { key: "agent-studio.height.runPanel", default: 288, min: 120, max: 1400 },
 } as const satisfies Record<string, PanelWidthSpec>;

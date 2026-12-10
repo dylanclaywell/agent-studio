@@ -20,6 +20,9 @@ export interface SessionTerminal {
 }
 
 const terminals = new Map<string, SessionTerminal>();
+/** Every terminal made by `newTerminal` (the agents' and the run commands'), for settings
+ *  changes. */
+const all = new Set<SessionTerminal>();
 
 // The dark end of the app's palette (style.css), with the accent as the cursor. Terminals
 // already open take a new accent too.
@@ -33,14 +36,14 @@ function terminalTheme() {
   };
 }
 watch(accentColors, () => {
-  for (const t of terminals.values()) t.term.options.theme = terminalTheme();
+  for (const t of all) t.term.options.theme = terminalTheme();
 });
 // A new font or size changes how many columns and rows fit, so the terminal showing is
 // refitted (which tells its agent the new size); the others refit when next shown.
 watch(
   () => [settings.terminalFont, settings.terminalFontSize] as const,
   ([font, size]) => {
-    for (const t of terminals.values()) {
+    for (const t of all) {
       t.term.options.fontFamily = terminalFontStack(font);
       t.term.options.fontSize = size;
       if (t.opened && t.element.isConnected) t.fit.fit();
@@ -68,10 +71,9 @@ function startListening(): Promise<void> {
   return listening;
 }
 
-/** The session's terminal, created the first time it's asked for. */
-export function sessionTerminal(sessionId: string): SessionTerminal {
-  let t = terminals.get(sessionId);
-  if (t) return t;
+/** A terminal in the app's theme and font, not yet attached to anything. Ctrl+V pastes
+ *  and the webview's context menu stays off it. */
+export function newTerminal(): SessionTerminal {
   const term = new Terminal({
     fontFamily: terminalFontStack(settings.terminalFont),
     fontSize: settings.terminalFontSize,
@@ -87,13 +89,23 @@ export function sessionTerminal(sessionId: string): SessionTerminal {
   // webview's context menu over the terminal.
   term.attachCustomKeyEventHandler((e) => !isPasteKey(e));
   element.addEventListener("contextmenu", (e) => e.preventDefault());
+  const t = { term, fit, element, opened: false };
+  all.add(t);
+  return t;
+}
+
+/** The session's terminal, created the first time it's asked for. */
+export function sessionTerminal(sessionId: string): SessionTerminal {
+  let t = terminals.get(sessionId);
+  if (t) return t;
+  t = newTerminal();
+  const { term } = t;
   term.onData((data) => {
     if (running.has(sessionId)) api.writeTerminal(sessionId, data).catch(() => {});
   });
   term.onResize(({ cols, rows }) => {
     if (running.has(sessionId)) api.resizeTerminal(sessionId, cols, rows).catch(() => {});
   });
-  t = { term, fit, element, opened: false };
   terminals.set(sessionId, t);
   return t;
 }

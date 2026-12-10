@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { blankCommand, moved, relativeFolder, runButtonTitle, withoutBlankRows } from "./runCommands";
+import {
+  blankCommand,
+  moved,
+  relativeFolder,
+  runButtonTitle,
+  runFailed,
+  runStatusLabel,
+  runTabs,
+  withoutBlankRows,
+} from "./runCommands";
 
 const api = { name: "API", folder: "src/Server", command: "dotnet watch run" };
 const client = { name: "Client", folder: "", command: "pnpm dev" };
@@ -27,8 +36,33 @@ describe("run commands", () => {
 
   it("list what Run will start in its tooltip", () => {
     expect(runButtonTitle([api, client], "worktree")).toBe(
-      "Start in Windows Terminal, one tab each, in the worktree:\nAPI: dotnet watch run (in src/Server)\nClient: pnpm dev",
+      "Start in the worktree, each in its own tab below the agent:\nAPI: dotnet watch run (in src/Server)\nClient: pnpm dev",
     );
     expect(runButtonTitle([], "checkout")).toMatch(/^No run commands yet/);
+  });
+
+  it("list the repository's commands as tabs, then started ones since removed", () => {
+    const running = { name: "API", status: "running" as const, code: null };
+    const old = { name: "Docs", status: "exited" as const, code: 1 };
+    expect(runTabs([api, client], [old, running])).toEqual([
+      { name: "API", command: api, state: running },
+      { name: "Client", command: client, state: null },
+      { name: "Docs", command: null, state: old },
+    ]);
+    expect(runTabs([], [])).toEqual([]);
+  });
+
+  it("label a tab's status, and only a non-zero exit of its own as a failure", () => {
+    const at = (status: "running" | "stopped" | "exited", code: number | null = null) => ({ name: "x", status, code });
+    expect(runStatusLabel(null)).toBe("Not started");
+    expect(runStatusLabel(at("running"))).toBe("Running");
+    expect(runStatusLabel(at("stopped"))).toBe("Stopped");
+    expect(runStatusLabel(at("exited", 3))).toBe("Exited (code 3)");
+    expect(runStatusLabel(at("exited"))).toBe("Exited");
+    expect(runFailed(at("exited", 3))).toBe(true);
+    expect(runFailed(at("exited"))).toBe(true);
+    expect(runFailed(at("exited", 0))).toBe(false);
+    expect(runFailed(at("stopped"))).toBe(false);
+    expect(runFailed(null)).toBe(false);
   });
 });

@@ -360,7 +360,6 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `draft_feature` | `{ repoId, task, epic }` | Draft a feature session's branch name and first message from a backlog task with a one-shot `claude -p`; the template from the task, with the reason, when that fails (§5.8). |
 | Command | `open_shell` | `{ sessionId }` | Open Windows Terminal (`wt -d`) in the worktree, for the user's own commands. |
 | Command | `list_run_commands` / `set_run_commands` | `{ repoId }` / `{ repoId, commands }` | The repository's dev commands (name, folder relative to the worktree, command), stored in the app's database. |
-| Command | `run_dev_commands` | `{ sessionId }` | Start the dev commands in the session's worktree: one Windows Terminal tab per command, each in PowerShell (`-NoExit -EncodedCommand`). No process management. |
 | Command | `list_runs` | `{ sessionId }` | The session's run commands started inside the app (#27), each with its status (`running`, `stopped`, `exited`) and exit code. |
 | Command | `start_runs` | `{ sessionId, cols, rows }` | Start the repository's run commands in the session's worktree, inside the app: each in PowerShell in a pseudoterminal and a Job Object, so stopping it ends everything it started. Those already running are left alone. |
 | Command | `restart_run` / `stop_run` | `{ sessionId, name, cols, rows }` / `{ sessionId, name }` | Stop one command (Ctrl+C, then the job is closed after 5 s) and, for restart, start it again with its current definition. |

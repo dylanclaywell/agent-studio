@@ -35,6 +35,13 @@ body.panel-resizing {
 body.panel-resizing * {
   cursor: col-resize !important;
 }
+body.panel-resizing-rows {
+  user-select: none;
+  cursor: row-resize;
+}
+body.panel-resizing-rows * {
+  cursor: row-resize !important;
+}
 
 /* Rendered markdown (specs, backlog descriptions). Plain styles, colors from the surrounding text. */
 .spec-body > * + * {

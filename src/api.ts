@@ -14,6 +14,7 @@ import type {
   Repository,
   ReviewComment,
   RunCommand,
+  RunState,
   ReviewRange,
   SubmittedReview,
   ThreadReplySent,
@@ -119,8 +120,20 @@ export const api = {
   /** Replaces the repository's dev commands; returns them as stored (trimmed). */
   setRunCommands: (repoId: string, commands: RunCommand[]) =>
     invoke<RunCommand[]>("set_run_commands", { repoId, commands }),
-  /** Starts the dev commands in the session's worktree, one Windows Terminal tab each. */
-  runDevCommands: (sessionId: string) => invoke<void>("run_dev_commands", { sessionId }),
+  /** The session's run commands that have been started, and where each stands. */
+  listRuns: (sessionId: string) => invoke<RunState[]>("list_runs", { sessionId }),
+  /** Starts the repository's run commands in the session's worktree; running ones are left alone. */
+  startRuns: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("start_runs", { sessionId, cols, rows }),
+  /** Stops one run command (if it's running) and starts it again. */
+  restartRun: (sessionId: string, name: string, cols: number, rows: number) =>
+    invoke<void>("restart_run", { sessionId, name, cols, rows }),
+  /** Stops one run command: Ctrl+C, then whatever is left is ended. */
+  stopRun: (sessionId: string, name: string) => invoke<void>("stop_run", { sessionId, name }),
+  writeRun: (sessionId: string, name: string, data: string) =>
+    invoke<void>("write_run", { sessionId, name, data }),
+  resizeRun: (sessionId: string, name: string, cols: number, rows: number) =>
+    invoke<void>("resize_run", { sessionId, name, cols, rows }),
   /** Opens the session's worktree (the main checkout for the PM session) in Explorer. */
   openSessionFolder: (sessionId: string) => invoke<void>("open_session_folder", { sessionId }),
   /** Opens the session's scratchpad (`.claude/scratchpad/` in its worktree) in Explorer. */

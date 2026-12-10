@@ -148,7 +148,6 @@ pub fn run() {
             commands::open_shell,
             commands::list_run_commands,
             commands::set_run_commands,
-            commands::run_dev_commands,
             commands::list_runs,
             commands::start_runs,
             commands::restart_run,

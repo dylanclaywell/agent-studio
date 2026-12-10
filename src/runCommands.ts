@@ -1,6 +1,7 @@
-// The Run button and its commands editor (backlog #22). The backend validates and stores
-// the commands; these are the bits of UI logic worth testing on their own.
-import type { RunCommand } from "./types";
+// The Run button, its panel (backlog #27) and the commands editor (backlog #22). The
+// backend validates and stores the commands and runs them; these are the bits of UI
+// logic worth testing on their own.
+import type { RunCommand, RunState } from "./types";
 
 export function blankCommand(): RunCommand {
   return { name: "", folder: "", command: "" };
@@ -25,7 +26,43 @@ export function withoutBlankRows(list: RunCommand[]): RunCommand[] {
 export function runButtonTitle(commands: RunCommand[], folderName: string): string {
   if (!commands.length) return "No run commands yet: set them up with Run commands on the repository's page";
   const lines = commands.map((c) => `${c.name}: ${c.command}${c.folder ? ` (in ${c.folder})` : ""}`);
-  return [`Start in Windows Terminal, one tab each, in the ${folderName}:`, ...lines].join("\n");
+  return [`Start in the ${folderName}, each in its own tab below the agent:`, ...lines].join("\n");
+}
+
+/** One tab of the Run panel. */
+export interface RunTab {
+  name: string;
+  /** Its definition, unless it has been removed from the repository since it started. */
+  command: RunCommand | null;
+  /** Null until it has been started. */
+  state: RunState | null;
+}
+
+/** The Run panel's tabs: the repository's commands in their order, then any that were
+ *  started and have since been removed from the repository. */
+export function runTabs(commands: RunCommand[], states: RunState[]): RunTab[] {
+  const tabs: RunTab[] = commands.map((c) => ({
+    name: c.name,
+    command: c,
+    state: states.find((s) => s.name === c.name) ?? null,
+  }));
+  for (const s of states) {
+    if (!commands.some((c) => c.name === s.name)) tabs.push({ name: s.name, command: null, state: s });
+  }
+  return tabs;
+}
+
+/** A tab's status, as shown beside its name. */
+export function runStatusLabel(state: RunState | null): string {
+  if (!state) return "Not started";
+  if (state.status === "running") return "Running";
+  if (state.status === "stopped") return "Stopped";
+  return state.code === null ? "Exited" : `Exited (code ${state.code})`;
+}
+
+/** Whether a tab's run ended badly: it exited on its own with a non-zero code. */
+export function runFailed(state: RunState | null): boolean {
+  return state?.status === "exited" && state.code !== 0;
 }
 
 /** A folder chosen with the picker, relative to the repository root ("" for the root

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
 import { modeLabel, sessionName, type Session } from "../types";
 import { useSpecs } from "../useSpecs";
 import PlanPanel from "./PlanPanel.vue";
 import InfoPanel from "./InfoPanel.vue";
+import RunPanel from "./RunPanel.vue";
 import ResizeHandle from "./ResizeHandle.vue";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import { running, sessionTerminal, startTerminal } from "../terminals";
@@ -13,6 +14,7 @@ import { ArrowLeft, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, Squar
 import SessionTabs from "./SessionTabs.vue";
 import OpenMenu, { type OpenItem } from "./OpenMenu.vue";
 import { runButtonTitle } from "../runCommands";
+import { loadRuns, runStates } from "../runs";
 import type { RunCommand } from "../types";
 
 const props = defineProps<{ session: Session }>();
@@ -92,10 +94,34 @@ watch(
   },
   { immediate: true },
 );
-function runDev() {
-  if (!runCommands.value.length) error.value = runButtonTitle([], folderName.value);
-  else report(api.runDevCommands(props.session.id));
+// Their output is in a panel below the terminal (backlog #27). Run opens it and starts
+// every command that isn't running; it stays, collapsible, once any has started.
+const runPanelOpen = ref(false);
+const runPanel = ref<InstanceType<typeof RunPanel> | null>(null);
+async function runDev() {
+  if (!runCommands.value.length) {
+    error.value = runButtonTitle([], folderName.value);
+    return;
+  }
+  error.value = null;
+  runPanelOpen.value = true;
+  await nextTick();
+  await runPanel.value?.startAll();
 }
+// Coming back to a session whose commands have started shows them again.
+watch(
+  () => props.session.id,
+  (id) => {
+    runPanelOpen.value = false;
+    loadRuns(id).then(
+      () => {
+        if (runStates.get(id)?.length) runPanelOpen.value = true;
+      },
+      (e) => (error.value = errorMessage(e)),
+    );
+  },
+  { immediate: true },
+);
 
 const folderName = computed(() => (props.session.kind === "pm" ? "checkout" : "worktree"));
 const openItems = computed<OpenItem[]>(() => [
@@ -266,5 +292,11 @@ onUnmounted(() => {
         @close="togglePanel('info')"
       />
     </div>
+    <RunPanel
+      v-if="runPanelOpen"
+      ref="runPanel"
+      :session-id="session.id"
+      :commands="runCommands"
+    />
   </div>
 </template>

@@ -369,27 +369,6 @@ pub fn set_run_commands(
     store.run_commands(&repo_id)
 }
 
-/// Starts the repository's dev commands in the session's worktree (or the main checkout,
-/// for the PM session): Windows Terminal with one tab per command. The app doesn't track
-/// the processes.
-#[tauri::command]
-pub fn run_dev_commands(store: State<'_, StoreState>, session_id: String) -> AppResult<()> {
-    let (worktree, commands) = {
-        let store = lock(&store)?;
-        let session = store.get_session(&session_id)?;
-        (session.worktree_path, store.run_commands(&session.repo_id)?)
-    };
-    if commands.is_empty() {
-        return Err(AppError::Invalid("this repository has no run commands yet".into()));
-    }
-    let worktree = existing_dir(Path::new(&worktree))?;
-    let tabs = commands
-        .iter()
-        .map(|c| Ok((run::folder(worktree, c)?, c)))
-        .collect::<AppResult<Vec<_>>>()?;
-    run::tabs_command(&tabs).spawn().map(|_| ()).map_err(wt_error)
-}
-
 /// The session's run commands that have been started, and where each stands.
 #[tauri::command]
 pub fn list_runs(runs: State<'_, RunManager>, session_id: String) -> Vec<run::RunState> {
