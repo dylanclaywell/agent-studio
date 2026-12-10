@@ -5,6 +5,8 @@ mod comments;
 mod error;
 mod fonts;
 mod git;
+#[cfg(windows)]
+mod job;
 mod launch;
 mod modes;
 mod hooks;
