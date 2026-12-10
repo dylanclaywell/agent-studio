@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import type { BranchCommit, ChangeSet, CommentSide, ReviewComment, ReviewRange, Session } from "../types";
+import type { BranchCommit, ChangeSet, CommentSide, Review, ReviewComment, ReviewRange, Session } from "../types";
 import {
   draftCounts,
   onViewedLines,
@@ -11,8 +11,6 @@ import {
   fileName,
   groupByFolder,
   keepSelection,
-  lastReply,
-  linesLabel,
   reviewCounts,
   saveLayout,
   savedLayout,
@@ -22,6 +20,7 @@ import {
   type LineRange,
 } from "../review";
 import DiffView from "./DiffView.vue";
+import ConversationView from "./ConversationView.vue";
 import CommentComposer from "./CommentComposer.vue";
 import SubmitReview from "./SubmitReview.vue";
 import OutboxBanner from "./OutboxBanner.vue";
@@ -92,21 +91,28 @@ async function reload() {
   }
 }
 
-// Review comments: drafts until the review is submitted.
+// Review comments: drafts until the review is submitted. Loaded with the session's
+// reviews, which the Conversation view groups them under.
 const comments = ref<ReviewComment[]>([]);
+const reviews = ref<Review[]>([]);
 // As with the changes, only the latest load is kept: an earlier one may be for another range.
 let latestComments = 0;
 async function loadComments() {
   const run = ++latestComments;
   try {
-    const list = await api.listComments(props.session.id, range.value);
-    if (run === latestComments) comments.value = list;
+    const [list, sent] = await Promise.all([
+      api.listComments(props.session.id, range.value),
+      api.listReviews(props.session.id),
+    ]);
+    if (run !== latestComments) return;
+    comments.value = list;
+    reviews.value = sent;
   } catch (e) {
     if (run === latestComments) error.value = errorMessage(e);
   }
 }
-// Outdated comments aren't on a line; they're listed under the files instead. The others
-// show where their code is in the range's diff, if it's there.
+// Outdated comments aren't on a line (the Conversation view lists them). The others show
+// where their code is in the range's diff, if it's there.
 const fileComments = computed(() =>
   onViewedLines(comments.value.filter((c) => !c.outdated), selected.value),
 );
@@ -151,6 +157,28 @@ async function submitReview(summary: string) {
   } finally {
     submitBusy.value = false;
   }
+}
+
+/** Files: the changed files and their diffs. Conversation: every review and thread. */
+const view = ref<"files" | "conversation">("files");
+function showView(v: "files" | "conversation") {
+  view.value = v;
+  // A composer belongs to the view it was opened in.
+  composer.value = null;
+}
+
+/** Lines DiffView scrolls to once their file is open; `n` tells requests apart. */
+const reveal = ref<{ n: number; path: string; side: CommentSide; range: LineRange } | null>(null);
+function showInDiff(c: ReviewComment) {
+  if (!c.viewLines) return;
+  showView("files");
+  selected.value = c.filePath;
+  reveal.value = {
+    n: (reveal.value?.n ?? 0) + 1,
+    path: c.filePath,
+    side: c.side,
+    range: { startLine: c.viewLines[0], endLine: c.viewLines[1] },
+  };
 }
 
 /** The comment being written or edited, shown under the diff. */
@@ -333,6 +361,21 @@ const STATUS_COLORS: Record<string, string> = {
       </div>
       <div class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700">
         <button
+          v-for="v in (['files', 'conversation'] as const)"
+          :key="v"
+          class="px-2 py-1"
+          :class="view === v ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+          :title="v === 'files' ? 'The changed files and their diffs' : 'Every review and comment thread of the session'"
+          @click="showView(v)"
+        >
+          {{ v === "files" ? "Files" : "Conversation" }}
+        </button>
+      </div>
+      <div
+        v-if="view === 'files'"
+        class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700"
+      >
+        <button
           v-for="l in (['split', 'inline'] as const)"
           :key="l"
           class="px-2 py-1"
@@ -385,7 +428,27 @@ const STATUS_COLORS: Record<string, string> = {
 
     <OutboxBanner :session-id="session.id" />
 
-    <div class="flex min-h-0 flex-1">
+    <div v-if="view === 'conversation'" class="flex min-h-0 flex-1 flex-col">
+      <ConversationView
+        :session-id="session.id"
+        :reviews="reviews"
+        :comments="comments"
+        @changed="loadComments"
+        @show-in-diff="showInDiff"
+        @open-terminal="emit('terminal')"
+      />
+      <SubmitReview
+        v-if="submitOpen"
+        :approve="approving"
+        :to-send="counts.toSend"
+        :outdated="counts.outdated"
+        :error="submitError"
+        :busy="submitBusy"
+        @submit="submitReview"
+        @cancel="submitOpen = false"
+      />
+    </div>
+    <div v-else class="flex min-h-0 flex-1">
       <div
         class="flex shrink-0 flex-col border-r border-ink-200 dark:border-ink-800"
         :style="{ width: `${filesWidth.width.value}px`, maxWidth: 'calc(100% - 20rem)' }"
@@ -448,40 +511,6 @@ const STATUS_COLORS: Record<string, string> = {
             </span>
           </button>
         </div>
-        <div v-if="outdated.length" class="mt-2 border-t border-ink-200 pt-2 dark:border-ink-800">
-          <div class="px-4 pb-1 text-[11px] text-ink-500" title="Their code isn't in the file any more">
-            Outdated comments
-          </div>
-          <template v-for="c in outdated" :key="c.id">
-            <button
-              v-if="c.status === 'draft'"
-              class="block w-full px-4 py-1 text-left hover:bg-ink-100 dark:hover:bg-ink-900"
-              :class="composer?.comment?.id === c.id ? 'bg-ink-200 dark:bg-ink-800' : ''"
-              :title="c.codeSnippet"
-              @click="openComment(c)"
-            >
-              <span class="block truncate font-mono text-[11px] text-ink-500">
-                {{ fileName(c.filePath) }} · {{ linesLabel({ startLine: c.startLine, endLine: c.endLine }) }}
-              </span>
-              <span class="block truncate text-xs">{{ c.body }}</span>
-            </button>
-            <div v-else class="flex items-start gap-2 px-4 py-1" :title="lastReply(c) ?? c.codeSnippet">
-              <div class="min-w-0 flex-1">
-                <span class="block truncate font-mono text-[11px] text-ink-500">
-                  {{ c.label }} · {{ c.status }} · {{ fileName(c.filePath) }}
-                </span>
-                <span class="block truncate text-xs">{{ c.body }}</span>
-                <span v-if="lastReply(c)" class="block truncate text-xs text-ink-500">Agent: {{ lastReply(c) }}</span>
-              </div>
-              <button
-                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-ink-100 dark:hover:bg-ink-800"
-                @click="resolveComment(c)"
-              >
-                Resolve
-              </button>
-            </div>
-          </template>
-        </div>
       </nav>
       </div>
       <ResizeHandle
@@ -503,6 +532,7 @@ const STATUS_COLORS: Record<string, string> = {
             :layout="layout"
             :version="version"
             :comments="fileComments"
+            :reveal="reveal"
             @comment="startComment"
             @open="openComment"
             @delete="deleteFromCard"

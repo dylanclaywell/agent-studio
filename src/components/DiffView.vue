@@ -30,6 +30,8 @@ const props = defineProps<{
     error: string | null;
     busy: boolean;
   } | null;
+  /** Lines to scroll to (in this range's diff) once their file is shown; `n` tells requests apart. */
+  reveal?: { n: number; path: string; side: CommentSide; range: LineRange } | null;
 }>();
 const emit = defineEmits<{
   /** Start a comment on these lines; `snippet` is their text, for the composer. */
@@ -386,12 +388,27 @@ async function load() {
     models = next;
     renderComments();
     renderComposer();
+    revealLines();
   } catch (e) {
     if (run === latest) error.value = errorMessage(e);
   }
 }
 
+/** The last `reveal` request scrolled to, so a reload doesn't scroll back to it. */
+let revealed: number | null = null;
+
+/** Scrolls to the lines `reveal` asks for, once, if their file is the one loaded. */
+function revealLines() {
+  const r = props.reveal;
+  if (!r || r.n === revealed || r.path !== diff.value?.path || !editor.value) return;
+  const s = sides.find((x) => x.side === r.side);
+  if (!s?.editor.getModel()) return;
+  revealed = r.n;
+  s.editor.revealLinesInCenter(r.range.startLine, r.range.endLine);
+}
+
 onMounted(load);
+watch(() => props.reveal, revealLines);
 watch(() => [props.file.path, props.version], load);
 watch(() => props.comments, renderComments);
 // A different comment, side or lines opens a new composer; an error or busy state only

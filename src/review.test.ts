@@ -17,7 +17,6 @@ import {
   commentActions,
   statusLook,
   timeAgo,
-  lastReply,
   rangeKey,
   rangeFromKey,
   keepRange,
@@ -211,14 +210,6 @@ describe("comment cards", () => {
   });
 });
 
-describe("lastReply", () => {
-  it("finds the agent's latest message, skipping yours", () => {
-    const m = (author: string, body: string) => ({ author, body });
-    expect(lastReply({ thread: [] })).toBeNull();
-    expect(lastReply({ thread: [m("user", "why?")] })).toBeNull();
-    expect(lastReply({ thread: [m("agent", "a"), m("user", "and?"), m("agent", "b"), m("user", "ok")] })).toBe("b");
-  });
-});
 
 describe("review ranges", () => {
   const commit = (sha: string) => ({ sha, shortSha: sha.slice(0, 7), subject: "s", date: "" });

@@ -212,14 +212,6 @@ export function timeAgo(iso: string, now: Date = new Date()): string {
   return then.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-/** The agent's latest message in a comment's thread, or null before it has replied. */
-export function lastReply(c: { thread: { author: string; body: string }[] }): string | null {
-  for (let i = c.thread.length - 1; i >= 0; i--) {
-    if (c.thread[i].author === "agent") return c.thread[i].body;
-  }
-  return null;
-}
-
 /** A range as one string, for the picker's `<select>`: `all`, `uncommitted` or `commit:<sha>`. */
 export function rangeKey(r: ReviewRange): string {
   return r.kind === "commit" ? `commit:${r.sha}` : r.kind;
