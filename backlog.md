@@ -24,11 +24,11 @@
 - [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
-- [ ] [#27: Run dev commands inside the app, with stop and restart](#task-27)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
 - [ ] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 
 ## DONE
+- [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
 - [x] [#22: Run a repository's dev commands from a session](#task-22)
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
@@ -265,7 +265,7 @@ Open:
 
 <a id="task-27"></a>
 ### #27: Run dev commands inside the app, with stop and restart
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-10
 * **Epic:** #4
 * **Description:** Follow-up to #22. Run commands open in Windows Terminal through `wt`, so the app never gets their processes: it can't stop them, can't tell when one exits, and teardown fails while a server holds `bin/` and `obj/` locks ("close the run terminals first"). Run them inside the app instead, the way the agent's terminal already runs (`terminal.rs`: `portable-pty`, a `ChildKiller`, xterm), so the app owns every process it starts.
