@@ -157,9 +157,12 @@ async function start() {
   }
 }
 
+// Ending the agent is usually the last thing done with a session, so it goes back to
+// the list. On failure it stays here to show the error.
 async function stop() {
   try {
     await api.closeTerminal(props.session.id);
+    emit("back");
   } catch (e) {
     error.value = errorMessage(e);
   }
