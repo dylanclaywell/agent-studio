@@ -125,6 +125,38 @@ describe("DiffView", () => {
     expect(host().style.display).toBe("");
   });
 
+  it("says a picked file is loading instead of leaving the last one up", async () => {
+    let finish!: (d: FileDiff) => void;
+    fileDiff.mockImplementation(async (_s: string, path: string) =>
+      path === "big.ts" ? new Promise<FileDiff>((r) => (finish = r)) : text(path),
+    );
+    const { root, props, host } = mount();
+    await settle();
+    expect(root.textContent).not.toContain("Loading");
+
+    props.file = file("big.ts");
+    await settle();
+    expect(root.textContent).toContain("Loading big.ts");
+    expect(host().style.display).toBe("none");
+
+    finish(text("big.ts"));
+    await settle();
+    expect(root.textContent).not.toContain("Loading");
+    expect(host().style.display).toBe("");
+  });
+
+  it("keeps the diff up while the same file reloads", async () => {
+    const { root, props, host } = mount();
+    fileDiff.mockResolvedValueOnce(text("a.ts"));
+    await settle();
+    fileDiff.mockReturnValue(new Promise(() => {}));
+    props.version += 1;
+    await settle();
+    expect(fileDiff).toHaveBeenCalledTimes(2);
+    expect(root.textContent).not.toContain("Loading");
+    expect(host().style.display).toBe("");
+  });
+
   it("hides the editor for a binary file after a text one", async () => {
     fileDiff.mockImplementation(async (_s: string, path: string) =>
       path === "logo.png" ? { ...text(path), original: null, modified: null, binary: true } : text(path),

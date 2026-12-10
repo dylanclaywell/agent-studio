@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { createApp, h, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type App } from "vue";
+import { computed, createApp, h, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type App } from "vue";
 import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
 import { accentColors, isDark } from "../settings";
-import { commentRange, languageFor, linesLabel, statusLook, type DiffLayout, type LineRange } from "../review";
+import { commentRange, languageFor, linesLabel, rangeKey, statusLook, type DiffLayout, type LineRange } from "../review";
 import { CommentMenu, commentCard } from "../threadCard";
 import type { ChangedFile, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
 
@@ -57,6 +57,11 @@ const monaco = shallowRef<typeof Monaco | null>(null);
 const editor = shallowRef<Monaco.editor.IStandaloneDiffEditor | null>(null);
 let models: Monaco.editor.ITextModel[] = [];
 let latest = 0;
+// Which file (in which range) is shown, and which is being read. While they differ, the
+// last file's diff is hidden behind a loading message; a reload of the same file keeps it.
+const shown = ref<string | null>(null);
+const pending = ref<string | null>(null);
+const loading = computed(() => pending.value !== shown.value);
 
 /**
  * Per side: the hover "+" decoration, comment markers, and the comment cards. A card is
@@ -361,12 +366,17 @@ function threadCard(c: ReviewComment): HTMLElement {
 
 async function load() {
   const run = ++latest;
+  const key = `${rangeKey(props.range)}:${props.file.path}`;
+  pending.value = key;
   try {
     const d = await api.fileDiff(props.sessionId, props.file.path, props.range);
     if (run !== latest) return;
     diff.value = d;
     error.value = null;
-    if (d.binary || d.tooLarge) return;
+    if (d.binary || d.tooLarge) {
+      shown.value = key;
+      return;
+    }
     await ensureEditor();
     const m = monaco.value;
     if (run !== latest || !m || !editor.value) return;
@@ -378,11 +388,14 @@ async function load() {
     editor.value.setModel({ original: next[0], modified: next[1] });
     models.forEach((model) => model.dispose());
     models = next;
+    shown.value = key;
     renderComments();
     renderComposer();
     revealLines();
   } catch (e) {
-    if (run === latest) error.value = errorMessage(e);
+    if (run !== latest) return;
+    error.value = errorMessage(e);
+    shown.value = key;
   }
 }
 
@@ -435,7 +448,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="relative min-h-0 flex-1">
-    <p v-if="error" class="p-6 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="loading" class="p-6 text-sm text-ink-500">Loading {{ file.path }}…</p>
+    <p v-else-if="error" class="p-6 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <p v-else-if="diff?.binary" class="p-6 text-sm text-ink-500">Binary file; no text diff.</p>
     <p v-else-if="diff?.tooLarge" class="p-6 text-sm text-ink-500">
       This file is over 2 MB, too large to show here.
@@ -444,7 +458,7 @@ onBeforeUnmount(() => {
          display: none, not visibility: Monaco sets visibility: visible on its panes, so
          they would stay over the message, still showing the last file. -->
     <div
-      v-show="!(error || diff?.binary || diff?.tooLarge)"
+      v-show="!(loading || error || diff?.binary || diff?.tooLarge)"
       ref="host"
       data-testid="diff-host"
       class="absolute inset-0"
