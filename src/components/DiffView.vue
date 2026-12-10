@@ -440,11 +440,14 @@ onBeforeUnmount(() => {
     <p v-else-if="diff?.tooLarge" class="p-6 text-sm text-ink-500">
       This file is over 2 MB, too large to show here.
     </p>
-    <!-- Kept mounted (just hidden) so the editor survives switching to a binary file. -->
+    <!-- Kept mounted so the editor survives switching to a binary file. Hidden with
+         display: none, not visibility: Monaco sets visibility: visible on its panes, so
+         they would stay over the message, still showing the last file. -->
     <div
+      v-show="!(error || diff?.binary || diff?.tooLarge)"
       ref="host"
+      data-testid="diff-host"
       class="absolute inset-0"
-      :class="error || diff?.binary || diff?.tooLarge ? 'invisible' : ''"
     />
   </div>
 </template>
