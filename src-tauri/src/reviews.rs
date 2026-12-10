@@ -19,6 +19,9 @@ pub struct Review {
     pub session_id: String,
     /// The overall message, if any.
     pub summary: Option<String>,
+    /// An approval rather than a review. Reviews submitted before this was recorded
+    /// read as reviews.
+    pub approval: bool,
     /// In label order (C1 first).
     pub comment_ids: Vec<String>,
     pub submitted_at: String,
@@ -46,6 +49,7 @@ pub struct Reviewed<'a> {
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub summary: Option<String>,
+    pub approve: bool,
     pub comments: Vec<SubmittedComment>,
     pub text: String,
 }
@@ -93,7 +97,7 @@ pub fn prepare(
     let merge_base = git::run(worktree, &["merge-base", base_branch, "HEAD"])?;
     let reviewed = Reviewed { branch, base_branch, merge_base: &merge_base };
     let text = prompt(&reviewed, summary.as_deref(), &items, approve);
-    Ok(Prepared { summary, comments: submitted, text })
+    Ok(Prepared { summary, approve, comments: submitted, text })
 }
 
 /// Marks the block of per-comment replies the agent ends with; only it is parsed.
@@ -217,7 +221,7 @@ pub fn mark_sent(store: &Store, prepared: &Prepared) -> AppResult<()> {
 
 /// Records a review once its message is sent.
 pub fn record(store: &Store, session_id: &str, prepared: &Prepared) -> AppResult<Review> {
-    store.insert_review(session_id, prepared.summary.as_deref(), &prepared.comments)
+    store.insert_review(session_id, prepared.summary.as_deref(), prepared.approve, &prepared.comments)
 }
 
 /// A reply in a submitted comment's thread, ready to send on its own.
@@ -518,6 +522,7 @@ C1: y"));
 
         let review = record(&store, &sid, &prepared).unwrap();
         assert_eq!(review.summary.as_deref(), Some("Nearly there."));
+        assert!(!review.approval);
         assert_eq!(review.comment_ids, [old.id.clone(), a.id.clone(), b.id.clone()]);
         let stored = |id: &str| store.get_comment(id).unwrap();
         let sent = stored(&a.id);
@@ -701,6 +706,7 @@ C1: y"));
         mark_sent(&store, &prepared).unwrap();
         let review = record(&store, &sid, &prepared).unwrap();
         assert!(review.comment_ids.is_empty());
+        assert!(review.approval, "recorded as an approval");
     }
 
     #[test]

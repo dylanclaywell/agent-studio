@@ -136,6 +136,8 @@ const MIGRATIONS: &[&str] = &[
     // written while viewing part of the changes; NULL for the default text
     "ALTER TABLE review_comments ADD COLUMN text_ref TEXT;
     ALTER TABLE review_comments ADD COLUMN text_path TEXT;",
+    // 15: whether a review was an approval; earlier ones weren't recorded and read as reviews
+    "ALTER TABLE reviews ADD COLUMN approval INTEGER NOT NULL DEFAULT 0;",
 ];
 
 const ATTENTION_COLUMNS: &str =
@@ -601,13 +603,14 @@ impl Store {
         &self,
         session_id: &str,
         summary: Option<&str>,
+        approval: bool,
         comments: &[SubmittedComment],
     ) -> AppResult<Review> {
         let id = uuid::Uuid::new_v4().to_string();
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
-            "INSERT INTO reviews (id, session_id, summary) VALUES (?1, ?2, ?3)",
-            params![id, session_id, summary],
+            "INSERT INTO reviews (id, session_id, summary, approval) VALUES (?1, ?2, ?3, ?4)",
+            params![id, session_id, summary, approval],
         )?;
         for c in comments {
             let changed = tx.execute(
@@ -730,12 +733,12 @@ impl Store {
     }
 
     pub fn get_review(&self, id: &str) -> AppResult<Review> {
-        let (session_id, summary, submitted_at) = self
+        let (session_id, summary, approval, submitted_at) = self
             .conn
             .query_row(
-                "SELECT session_id, summary, submitted_at FROM reviews WHERE id = ?1",
+                "SELECT session_id, summary, approval, submitted_at FROM reviews WHERE id = ?1",
                 [id],
-                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?
             .ok_or_else(|| AppError::Invalid(format!("no review with id {id}")))?;
@@ -743,7 +746,7 @@ impl Store {
             .conn
             .prepare("SELECT id FROM review_comments WHERE review_id = ?1 ORDER BY CAST(substr(label, 2) AS INTEGER)")?;
         let comment_ids = stmt.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        Ok(Review { id: id.to_string(), session_id, summary, comment_ids, submitted_at })
+        Ok(Review { id: id.to_string(), session_id, summary, approval, comment_ids, submitted_at })
     }
 
     /// Open items across all sessions, most urgent first, then oldest first.
@@ -981,6 +984,32 @@ mod tests {
         assert_eq!((a.thread[0].author.as_str(), a.thread[0].body.as_str()), ("agent", "Because."));
         assert!(store.get_comment("b").unwrap().thread.is_empty());
         assert!(!a.missed_reply);
+    }
+
+    /// Reviews from before approvals were recorded (migration 15) read as reviews.
+    #[test]
+    fn version_14_reviews_are_not_approvals() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            for sql in &MIGRATIONS[..14] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 14).unwrap();
+            conn.execute_batch(
+                "INSERT INTO repositories (id, path, name, default_base) VALUES ('r', 'C:\\r', 'r', 'main');
+                 INSERT INTO sessions (id, repo_id, title, branch_name, base_branch, worktree_path,
+                     claude_session_id, status, working_mode)
+                 VALUES ('s', 'r', 't', 'b', 'main', 'C:\\r\\wt', 'c', 'IDLE', 'auto');
+                 INSERT INTO reviews (id, session_id, summary) VALUES ('v', 's', 'LGTM');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&db).unwrap();
+        let review = store.get_review("v").unwrap();
+        assert_eq!(review.summary.as_deref(), Some("LGTM"));
+        assert!(!review.approval);
     }
 
     #[test]

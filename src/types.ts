@@ -192,6 +192,8 @@ export interface Review {
   id: string;
   sessionId: string;
   summary: string | null;
+  /** An approval rather than a review; ones from before this was recorded are false. */
+  approval: boolean;
   /** In label order (C1 first). */
   commentIds: string[];
   submittedAt: string;

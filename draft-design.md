@@ -263,6 +263,7 @@ interface Review {
   id: string;
   sessionId: string;
   summary?: string;          // overall message
+  approval: boolean;         // an approval; reviews from before it was recorded read as reviews
   commentIds: string[];
   submittedAt: string;
 }
