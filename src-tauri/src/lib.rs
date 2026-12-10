@@ -141,6 +141,8 @@ pub fn run() {
             commands::delete_comment,
             commands::submit_review,
             commands::resolve_comment,
+            commands::reopen_comment,
+            commands::list_reviews,
             commands::reply_to_comment,
             commands::list_settings_files,
             commands::open_settings_file,

@@ -732,6 +732,31 @@ impl Store {
         self.get_comment(id)
     }
 
+    /// Opens a resolved comment again: addressed if the agent has replied in its thread,
+    /// else submitted (waiting for a reply).
+    pub fn reopen_comment(&self, id: &str) -> AppResult<ReviewComment> {
+        let changed = self.conn.execute(
+            "UPDATE review_comments SET status = CASE
+                 WHEN EXISTS (SELECT 1 FROM comment_messages WHERE comment_id = ?1 AND author = 'agent')
+                 THEN 'addressed' ELSE 'submitted' END
+             WHERE id = ?1 AND status = 'resolved'",
+            [id],
+        )?;
+        if changed == 0 {
+            return Err(AppError::Invalid(format!("no resolved comment with id {id}")));
+        }
+        self.get_comment(id)
+    }
+
+    /// The session's reviews and approvals, oldest first.
+    pub fn list_reviews(&self, session_id: &str) -> AppResult<Vec<Review>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM reviews WHERE session_id = ?1 ORDER BY submitted_at, rowid")?;
+        let ids: Vec<String> = stmt.query_map([session_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        ids.iter().map(|id| self.get_review(id)).collect()
+    }
+
     pub fn get_review(&self, id: &str) -> AppResult<Review> {
         let (session_id, summary, approval, submitted_at) = self
             .conn

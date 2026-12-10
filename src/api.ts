@@ -12,6 +12,7 @@ import type {
   NewComment,
   PermissionMode,
   Repository,
+  Review,
   ReviewComment,
   RunCommand,
   RunState,
@@ -90,6 +91,10 @@ export const api = {
 
   deleteComment: (id: string) => invoke<void>("delete_comment", { id }),
   resolveComment: (id: string) => invoke<ReviewComment>("resolve_comment", { id }),
+  /** Opens a resolved comment again: addressed if the agent has replied, else submitted. */
+  reopenComment: (id: string) => invoke<ReviewComment>("reopen_comment", { id }),
+  /** The session's submitted reviews and approvals, oldest first. */
+  listReviews: (sessionId: string) => invoke<Review[]>("list_reviews", { sessionId }),
   /** Sends an answer in a sent comment's thread to the agent on its own. */
   replyToComment: (sessionId: string, commentId: string, body: string) =>
     invoke<ThreadReplySent>("reply_to_comment", { sessionId, commentId, body }),

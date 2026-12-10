@@ -17,7 +17,7 @@ use crate::run::RunManager;
 use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
 use crate::review::{self, BranchCommit, ChangeSet, FileDiff, Range};
-use crate::reviews::{self, Submitted, ThreadReplySent};
+use crate::reviews::{self, Review, Submitted, ThreadReplySent};
 use crate::scratchpad;
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SpecFile};
@@ -1021,6 +1021,18 @@ pub fn submit_review(
 #[tauri::command]
 pub fn resolve_comment(store: State<'_, StoreState>, id: String) -> AppResult<ReviewComment> {
     lock(&store)?.resolve_comment(&id)
+}
+
+/// Opens a resolved comment again (addressed if the agent has replied, else submitted).
+#[tauri::command]
+pub fn reopen_comment(store: State<'_, StoreState>, id: String) -> AppResult<ReviewComment> {
+    lock(&store)?.reopen_comment(&id)
+}
+
+/// The session's submitted reviews and approvals, oldest first.
+#[tauri::command]
+pub fn list_reviews(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<Review>> {
+    lock(&store)?.list_reviews(&session_id)
 }
 
 /// Sends the user's reply in a submitted comment's thread to the agent on its own, then

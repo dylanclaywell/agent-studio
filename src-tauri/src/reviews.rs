@@ -673,6 +673,21 @@ C1: y"));
         // A resolved comment keeps its thread and takes no more replies.
         turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC2: again")).unwrap();
         assert_eq!(thread(&second.id), [pair("agent", "Kept.")]);
+
+        // Reopened, it goes back to addressed (the agent has replied) and takes replies.
+        assert!(store.reopen_comment(&third.id).is_err(), "only a resolved comment reopens");
+        assert_eq!(store.reopen_comment(&second.id).unwrap().status, "addressed");
+        assert!(prepare_thread_reply(&store, &sid, p, "main", &second.id, "x").is_ok());
+        // With no reply from the agent, it goes back to waiting for one.
+        let _ = submit(); // the draft above becomes C4
+        store.resolve_comment(&draft.id).unwrap();
+        assert_eq!(store.reopen_comment(&draft.id).unwrap().status, "submitted");
+
+        // The session's reviews, oldest first.
+        let reviews = store.list_reviews(&sid).unwrap();
+        let ids: Vec<_> = reviews.iter().map(|r| r.comment_ids.clone()).collect();
+        assert_eq!(ids, [vec![first.id.clone()], vec![second.id.clone(), third.id.clone()], vec![draft.id.clone()]]);
+        assert!(store.list_reviews("other").unwrap().is_empty());
     }
 
     #[test]

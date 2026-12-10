@@ -317,7 +317,7 @@ Decided:
 Notes:
 - The agent's answer to a review summary or approval isn't captured (only the `C<n>:` lines of the reply block are), so those entries show what the user sent, not a reply. The terminal has the rest.
 - Reopening a resolved thread needs a status for it to go back to: `addressed` if the agent has replied, else `submitted`.
-Open: whether the outdated list under the file list stays once this exists, or becomes a link to the Conversation view.
+- The Outdated comments list under the file list goes (decided 2026-12-10). It's also where outdated drafts are edited or deleted, so it's removed together with the Conversation view's drafts section, which takes that over.
 
 <a id="task-25"></a>
 ### #25: Don't close a dialog when a text selection drag ends outside it

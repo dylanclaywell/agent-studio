@@ -349,6 +349,8 @@ The thread so far is included, since the agent may have moved on since.
 | Command | `save_draft_comment` / `delete_draft_comment` | `ReviewComment` / `{ id }` | Draft management. |
 | Command | `submit_review` | `{ sessionId, summary?, approve }` | Batch the drafts into one message (§7) for the outbox; with `approve`, an approval, which needs no drafts. Returns the review and the message text. |
 | Command | `resolve_comment` | `{ id }` | Mark a submitted or addressed comment resolved. |
+| Command | `reopen_comment` | `{ id }` | Open a resolved comment again: addressed if the agent has replied in its thread, else submitted. |
+| Command | `list_reviews` | `{ sessionId }` | The session's submitted reviews and approvals, oldest first. |
 | Command | `reply_to_comment` | `{ sessionId, commentId, body }` | Add an answer to a comment's thread and queue it for the agent on its own (§7). Returns the comment and the message text. |
 | Command | `merge_session` / `discard_session` | `{ sessionId }` | §5.7. |
 | Command | `open_terminal` | `{ sessionId, cols, rows }` | Start the session's agent in its terminal (resuming the conversation if there is one); does nothing if it's open. |
