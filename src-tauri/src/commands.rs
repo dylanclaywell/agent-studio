@@ -421,6 +421,13 @@ pub fn stop_run(runs: State<'_, RunManager>, session_id: String, name: String) -
     runs.stop(&session_id, &name)
 }
 
+/// Stops every one of the session's running commands (the Run panel's Stop all), one
+/// at a time, each as `stop_run` does; other sessions' commands are left alone.
+#[tauri::command(async)]
+pub fn stop_runs(runs: State<'_, RunManager>, session_id: String) -> AppResult<()> {
+    runs.stop_session(&session_id)
+}
+
 /// Sends the user's keystrokes to a running command.
 #[tauri::command]
 pub fn write_run(runs: State<'_, RunManager>, session_id: String, name: String, data: String) -> AppResult<()> {
@@ -818,6 +825,7 @@ mod tests {
             "start_runs",
             "restart_run",
             "stop_run",
+            "stop_runs",
         ] {
             let at = source.find(&format!("\npub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
             let attribute = source[..at].lines().last().unwrap();

@@ -5,6 +5,7 @@ import {
   relativeFolder,
   runButtonTitle,
   runFailed,
+  runningNames,
   runStatusLabel,
   runTabs,
   withoutBlankRows,
@@ -50,6 +51,14 @@ describe("run commands", () => {
       { name: "Docs", command: null, state: old },
     ]);
     expect(runTabs([], [])).toEqual([]);
+  });
+
+  it("offer Stop all for the running tabs only, including ones since removed", () => {
+    const running = (name: string) => ({ name, status: "running" as const, code: null });
+    const stopped = { name: "Client", status: "stopped" as const, code: null };
+    expect(runningNames(runTabs([api, client], [running("API"), stopped, running("Docs")]))).toEqual(["API", "Docs"]);
+    expect(runningNames(runTabs([api, client], [stopped]))).toEqual([]);
+    expect(runningNames(runTabs([api, client], []))).toEqual([]);
   });
 
   it("label a tab's status, and only a non-zero exit of its own as a failure", () => {

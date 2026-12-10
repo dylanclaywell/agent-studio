@@ -60,6 +60,11 @@ export function runStatusLabel(state: RunState | null): string {
   return state.code === null ? "Exited" : `Exited (code ${state.code})`;
 }
 
+/** The names of the tabs whose command is running: what Stop all stops. */
+export function runningNames(tabs: RunTab[]): string[] {
+  return tabs.filter((t) => t.state?.status === "running").map((t) => t.name);
+}
+
 /** Whether a tab's run ended badly: it exited on its own with a non-zero code. */
 export function runFailed(state: RunState | null): boolean {
   return state?.status === "exited" && state.code !== 0;

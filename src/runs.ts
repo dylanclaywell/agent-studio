@@ -101,3 +101,8 @@ export async function restartRun(sessionId: string, name: string, cols: number, 
 export function stopRun(sessionId: string, name: string): Promise<void> {
   return api.stopRun(sessionId, name);
 }
+
+/** Stops all of the session's running commands, and nothing of any other session. */
+export function stopRuns(sessionId: string): Promise<void> {
+  return api.stopRuns(sessionId);
+}

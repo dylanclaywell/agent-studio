@@ -130,6 +130,8 @@ export const api = {
     invoke<void>("restart_run", { sessionId, name, cols, rows }),
   /** Stops one run command: Ctrl+C, then whatever is left is ended. */
   stopRun: (sessionId: string, name: string) => invoke<void>("stop_run", { sessionId, name }),
+  /** Stops every one of the session's running commands, as stopRun does, one at a time. */
+  stopRuns: (sessionId: string) => invoke<void>("stop_runs", { sessionId }),
   writeRun: (sessionId: string, name: string, data: string) =>
     invoke<void>("write_run", { sessionId, name, data }),
   resizeRun: (sessionId: string, name: string, cols: number, rows: number) =>

@@ -6,8 +6,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ChevronDown, ChevronUp, RotateCw, Square } from "@lucide/vue";
 import { errorMessage } from "../api";
-import { runFailed, runStatusLabel, runTabs } from "../runCommands";
-import { loadRuns, restartRun, runPanelExpanded, runStates, runTerminal, startRuns, stopRun } from "../runs";
+import { runFailed, runningNames, runStatusLabel, runTabs } from "../runCommands";
+import { loadRuns, restartRun, runPanelExpanded, runStates, runTerminal, startRuns, stopRun, stopRuns } from "../runs";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import ResizeHandle from "./ResizeHandle.vue";
 import type { RunCommand } from "../types";
@@ -59,21 +59,22 @@ function size(): { cols: number; rows: number } {
   return { cols: t?.term.cols ?? 120, rows: t?.term.rows ?? 30 };
 }
 
-async function report(name: string | null, action: () => Promise<void>) {
+/** Runs `action`, its commands' buttons waiting meanwhile. */
+async function report(names: string[], action: () => Promise<void>) {
   error.value = null;
-  if (name) busy.value = new Set(busy.value).add(name);
+  busy.value = new Set([...busy.value, ...names]);
   try {
     await action();
   } catch (e) {
     error.value = errorMessage(e);
   } finally {
-    if (name) {
-      const next = new Set(busy.value);
-      next.delete(name);
-      busy.value = next;
-    }
+    const next = new Set(busy.value);
+    for (const name of names) next.delete(name);
+    busy.value = next;
   }
 }
+
+const running = computed(() => runningNames(tabs.value));
 
 /** Starts every command that isn't running (the Run button). */
 async function startAll() {
@@ -81,16 +82,21 @@ async function startAll() {
   await nextTick();
   attach();
   const { cols, rows } = size();
-  await report(null, () => startRuns(props.sessionId, props.commands.map((c) => c.name), cols, rows));
+  await report([], () => startRuns(props.sessionId, props.commands.map((c) => c.name), cols, rows));
 }
 
 function restart(name: string) {
   const { cols, rows } = size();
-  report(name, () => restartRun(props.sessionId, name, cols, rows));
+  report([name], () => restartRun(props.sessionId, name, cols, rows));
 }
 
 function stop(name: string) {
-  report(name, () => stopRun(props.sessionId, name));
+  report([name], () => stopRun(props.sessionId, name));
+}
+
+/** Stops every running command of this session (Stop all). */
+function stopAll() {
+  report(running.value, () => stopRuns(props.sessionId));
 }
 
 defineExpose({ startAll });
@@ -176,6 +182,15 @@ function dot(name: string): string {
             <RotateCw class="size-3" /> {{ tab.state?.status === "running" ? "Restart" : "Start" }}
           </button>
         </template>
+        <button
+          v-if="running.length"
+          class="inline-flex items-center gap-1 rounded border border-ink-300 px-2 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+          :disabled="running.every((n) => busy.has(n))"
+          :title="`Stop every running command of this session (${running.join(', ')}): Ctrl+C, then end whatever is still running after a few seconds`"
+          @click="stopAll"
+        >
+          <Square class="size-3" /> Stop all
+        </button>
         <button
           class="rounded p-1 hover:bg-ink-100 dark:hover:bg-ink-800"
           :title="runPanelExpanded ? 'Collapse to the tabs; the commands keep running' : 'Show the output'"

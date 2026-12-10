@@ -152,6 +152,7 @@ pub fn run() {
             commands::start_runs,
             commands::restart_run,
             commands::stop_run,
+            commands::stop_runs,
             commands::write_run,
             commands::resize_run,
             commands::open_session_folder,
