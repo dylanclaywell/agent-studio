@@ -275,12 +275,12 @@ Decided:
 - Stop sends Ctrl+C through the pseudo-terminal first, so `dotnet watch` and Vite shut down cleanly, and closes the job if anything is still alive after a few seconds.
 - Teardown stops the session's run commands first; app quit stops all of them. #22's "close the run terminals first" error goes away.
 - Replaces the `wt` path for Run (and its dependency on #16); the Shell button stays on `wt`.
+- The panel shows only the selected session's commands, like its terminal.
+- A run command that exits on its own (crash, build error) shows its status in the panel; it creates no attention item.
+- Run starts every command at once, as today; each tab has its own Stop and Restart, and Restart also starts a stopped one.
 - Keep the job code in a small helper of its own. Claude sessions today end by closing their pseudo-terminal (§5.3), which a process that detached from it or ignores the close signal survives; if leftover agent processes ever show up, putting each session in a job too is the fix. Not part of this task.
 To verify first: `portable-pty` (0.9.0) hardcodes its creation flags, so a process can only be put into the job just after it starts, and a child it started before that would escape. PowerShell takes far longer than that to start its first child, but check it with `dotnet watch run`: after Stop, no `dotnet` process from the worktree is left and teardown succeeds. If it ever fails, the race-free ways are to start the process suspended (`CREATE_SUSPENDED`, assign, `ResumeThread`) or to create it inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`, beside the pseudo-console attribute). `portable-pty` exposes neither, so that means a spawn of our own for run commands; `conpty-oxide` (young, 0.1.x in 2026) does the second and is the reference to start from. Not worth switching the Claude sessions' terminal crate for.
-Open:
-- Whether the panel shows only the selected session's commands, or every running command across sessions.
-- Whether a run command that exits on its own (crash, build error) creates an attention item, or only shows its status in the panel.
-- Whether Run starts every command at once, as today, or each tab can be started on its own.
+Verified (2026-12-10, .NET SDK 10.0.403): all five processes of `dotnet watch run` (PowerShell, `dotnet watch`, its DLL, `dotnet run`, the app) joined the job, none were left after Stop, and teardown succeeded, both with Ctrl+C first and with the job closed outright. Kept as an ignored test in `job.rs`. Found along the way: whether a process ignores Ctrl+C is inherited, through the pseudo-terminal too, so an app started from a parent that ignores it (Git Bash) started commands Stop's Ctrl+C couldn't stop; the app now clears that flag on itself at startup.
 
 <a id="task-28"></a>
 ### #28: Open a file from the review screen in VS Code
