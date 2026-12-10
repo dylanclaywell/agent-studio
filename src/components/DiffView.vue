@@ -4,19 +4,8 @@ import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
 import { accentColors, isDark } from "../settings";
-import {
-  commentActions,
-  commentRange,
-  languageFor,
-  linesLabel,
-  pinnedLabel,
-  menuPosition,
-  statusLook,
-  timeAgo,
-  type CommentAction,
-  type DiffLayout,
-  type LineRange,
-} from "../review";
+import { commentRange, languageFor, linesLabel, statusLook, type DiffLayout, type LineRange } from "../review";
+import { CommentMenu, commentCard } from "../threadCard";
 import type { ChangedFile, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
 
 const props = defineProps<{
@@ -125,7 +114,7 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
   // out of view would stay behind over the code. Hide them all; the next render shows
   // the visible ones again (onDomNodeTop).
   ed.onDidScrollChange((e) => {
-    closeMenu();
+    menu.close();
     if (!e.scrollTopChanged) return;
     s.cards.forEach((w) => (w.getDomNode().style.display = "none"));
     // Hidden elements lose focus, so the composer is moved away instead.
@@ -298,10 +287,12 @@ function renderComposer() {
 const THREAD_GAP = 6;
 /** Resolved threads the user has opened again; the rest show as one line. */
 const expanded = new Set<string>();
+/** The open card menu; it closes when the code scrolls or the cards are drawn again. */
+const menu = new CommentMenu();
 
 /** Shows each comment as a gutter marker and a card under its last line. */
 function renderComments() {
-  closeMenu();
+  menu.close();
   const m = monaco.value;
   if (!m) return;
   for (const s of sides) {
@@ -316,7 +307,7 @@ function renderComments() {
     );
     s.cards.forEach((w) => s.editor.removeOverlayWidget(w));
     s.cards = shown.map((c) => {
-      const node = commentCard(c);
+      const node = threadCard(c);
       node.style.position = "absolute";
       // Laid out but unseen, so it can be measured; shown once its zone is placed.
       node.style.visibility = "hidden";
@@ -353,194 +344,25 @@ function renderComments() {
   }
 }
 
-/**
- * A comment card's menu (Edit and Delete for a draft, Resolve for a sent comment), opened
- * by ⋯ or a right-click. Plain DOM on the
- * page body, so the editor's overflow doesn't clip it. One at a time; it closes on a
- * pick, a press elsewhere, Escape, scrolling, or the window losing focus.
- */
-let menu: { comment: string; node: HTMLElement } | null = null;
-
-function closeMenu() {
-  if (!menu) return;
-  menu.node.remove();
-  menu = null;
-  document.removeEventListener("mousedown", onPressOutside, true);
-  document.removeEventListener("keydown", onMenuKey, true);
-  window.removeEventListener("blur", closeMenu);
-}
-function onPressOutside(e: MouseEvent) {
-  const t = e.target as Element;
-  // Its own ⋯ button toggles it on click; closing here would reopen it.
-  if (menu && !menu.node.contains(t) && !t.closest?.(`[data-menu-for="${menu.comment}"]`)) closeMenu();
-}
-function onMenuKey(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    e.stopPropagation();
-    closeMenu();
-  }
-}
-
-/** Opens at (x, y); `alignRight` puts its right edge there instead of its left. */
-function showMenu(c: ReviewComment, x: number, y: number, alignRight: boolean) {
-  closeMenu();
-  const node = document.createElement("div");
-  node.className = "comment-menu";
-  node.setAttribute("role", "menu");
-  const item = (label: string, action: () => void, danger = false) => {
-    const b = document.createElement("button");
-    b.className = danger ? "comment-menu-item comment-menu-danger" : "comment-menu-item";
-    b.setAttribute("role", "menuitem");
-    b.textContent = label;
-    b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      closeMenu();
-      action();
-    });
-    return b;
-  };
-  const items: Record<CommentAction, () => HTMLButtonElement> = {
-    edit: () => item("Edit", () => emit("open", c)),
-    delete: () => item("Delete", () => emit("delete", c), true),
-    resolve: () => item("Resolve", () => emit("resolve", c)),
-  };
-  node.append(...commentActions(c.status).map((a) => items[a]()));
-  node.addEventListener("contextmenu", (e) => e.preventDefault());
-  node.style.visibility = "hidden";
-  document.body.append(node);
-  const pos = menuPosition(
-    { x, y, alignRight },
-    { width: node.offsetWidth, height: node.offsetHeight },
-    { width: window.innerWidth, height: window.innerHeight },
-  );
-  node.style.left = `${pos.left}px`;
-  node.style.top = `${pos.top}px`;
-  node.style.visibility = "";
-  menu = { comment: c.id, node };
-  document.addEventListener("mousedown", onPressOutside, true);
-  document.addEventListener("keydown", onMenuKey, true);
-  window.addEventListener("blur", closeMenu);
-}
-
-/**
- * A comment shown under its lines as a review thread: your comment, then the agent's
- * reply once it has answered. A resolved thread folds to one line until opened again.
- * Plain DOM, since it's a Monaco overlay widget.
- */
-function commentCard(c: ReviewComment): HTMLElement {
-  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") => {
-    const node = document.createElement(tag);
-    node.className = className;
-    node.textContent = text;
-    return node;
-  };
-  const onPress = (node: HTMLElement, action: () => void) =>
-    node.addEventListener("click", (e) => {
-      e.stopPropagation();
-      action();
-    });
-  const look = statusLook(c.status);
-  const thread = el("div", `thread thread-${look.tone}`);
-
-  // Right-clicking it would otherwise open the webview's own menu.
-  thread.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (commentActions(c.status).length) showMenu(c, e.clientX, e.clientY, false);
+/** The thread card in this diff: its menu acts on the comment, and folding redraws. */
+function threadCard(c: ReviewComment): HTMLElement {
+  return commentCard(c, {
+    menu,
+    expanded: expanded.has(c.id),
+    replying: props.composer?.mode === "reply" && props.composer.commentId === c.id,
+    actions: {
+      edit: () => emit("open", c),
+      delete: () => emit("delete", c),
+      resolve: () => emit("resolve", c),
+    },
+    toggle: (open) => {
+      if (open) expanded.add(c.id);
+      else expanded.delete(c.id);
+      renderComments();
+    },
+    reply: () => emit("reply", c),
+    openTerminal: () => emit("openTerminal"),
   });
-
-  const toggle = (open: boolean) => {
-    if (open) expanded.add(c.id);
-    else expanded.delete(c.id);
-    renderComments();
-  };
-
-  if (c.status === "resolved" && !expanded.has(c.id)) {
-    const folded = el("button", "thread-folded");
-    folded.title = "Show this conversation";
-    folded.append(
-      el("span", "thread-pill", look.label),
-      el("span", "thread-folded-text", c.body.split("\n")[0]),
-      el("span", "thread-folded-open", "Show"),
-    );
-    onPress(folded, () => toggle(true));
-    thread.append(folded);
-    return thread;
-  }
-
-  // One entry: an avatar, a line with the author and what happened, and the text.
-  const entry = (who: "you" | "agent", name: string, meta: HTMLElement[], body: string) => {
-    const row = el("div", `thread-entry thread-entry-${who}`);
-    const avatar = el("span", "thread-avatar", who === "you" ? "You" : ">_");
-    avatar.setAttribute("aria-hidden", "true");
-    const main = el("div", "thread-main");
-    const head = el("div", "thread-head");
-    head.append(el("span", "thread-author", name), ...meta);
-    main.append(head, el("div", "thread-body", body));
-    row.append(avatar, main);
-    return { row, head };
-  };
-
-  const time = el("span", "thread-time", timeAgo(c.createdAt));
-  time.title = new Date(c.createdAt).toLocaleString();
-  const meta = [el("span", "thread-pill", look.label), time];
-  const pinned = pinnedLabel(c);
-  if (pinned) {
-    const tag = el("span", "thread-time", pinned);
-    tag.title = `Written on commit ${c.textRef?.commit}; the agent gets its line numbers there`;
-    meta.push(tag);
-  }
-  const mine = entry("you", "You", meta, c.body);
-  if (commentActions(c.status).length) {
-    const more = el("button", "thread-more", "⋯");
-    more.title = c.status === "draft" ? "Edit or delete" : "Resolve";
-    more.setAttribute("aria-label", more.title);
-    more.dataset.menuFor = c.id;
-    onPress(more, () => {
-      if (menu?.comment === c.id) return closeMenu();
-      const r = more.getBoundingClientRect();
-      showMenu(c, r.right, r.bottom + 2, true);
-    });
-    mine.head.append(more);
-  } else if (c.status === "resolved") {
-    const fold = el("button", "thread-fold", "Hide");
-    fold.title = "Fold this resolved conversation";
-    onPress(fold, () => toggle(false));
-    mine.head.append(fold);
-  }
-  thread.append(mine.row);
-
-  // The conversation since: the agent's replies and your answers, oldest first.
-  for (const [i, m] of c.thread.entries()) {
-    const when = el("span", "thread-time", timeAgo(m.createdAt));
-    when.title = new Date(m.createdAt).toLocaleString();
-    const agent = m.author === "agent";
-    const meta = agent && i === 0 && c.label ? [el("span", "thread-time", `replying to ${c.label}`), when] : [when];
-    thread.append(entry(agent ? "agent" : "you", agent ? "Agent" : "You", meta, m.body).row);
-  }
-
-  if (c.status === "submitted" && c.missedReply) {
-    // Nothing blocks silently: the turn ended, so the answer went somewhere else.
-    const note = el("div", "thread-waiting thread-missed", "The agent's turn ended without a reply here. ");
-    const link = el("button", "thread-link", "Look in the Agent tab");
-    onPress(link, () => emit("openTerminal"));
-    note.append(link);
-    thread.append(note);
-  } else if (c.status === "submitted") {
-    const text = c.thread.length
-      ? "Waiting for the agent's reply."
-      : `Sent as ${c.label ?? "part of a review"}. The agent's reply will show here.`;
-    thread.append(el("div", "thread-waiting", text));
-  }
-
-  const replying = props.composer?.mode === "reply" && props.composer.commentId === c.id;
-  if ((c.status === "submitted" || c.status === "addressed") && !replying) {
-    const reply = el("button", "thread-reply", "Reply…");
-    reply.title = "Answer in this thread; it's sent to the agent right away";
-    onPress(reply, () => emit("reply", c));
-    thread.append(reply);
-  }
-  return thread;
 }
 
 async function load() {
@@ -595,7 +417,7 @@ watch(
   (layout) => editor.value?.updateOptions({ renderSideBySide: layout === "split" }),
 );
 onBeforeUnmount(() => {
-  closeMenu();
+  menu.close();
   closeComposer();
   editor.value?.dispose();
   models.forEach((model) => model.dispose());
@@ -653,147 +475,6 @@ onBeforeUnmount(() => {
 .context-view:has(> .workbench-hover-container),
 .context-view:has(> .workbench-hover-container) * {
   pointer-events: none;
-}
-/*
- * Review threads. Colours come from Monaco's theme where it has one, so a thread sits in
- * the editor in light and dark alike; the status colour marks the thread's edge and pill.
- */
-.thread {
-  --thread-tone: rgb(154 103 0);
-  box-sizing: border-box;
-  max-height: 360px;
-  overflow: auto;
-  border: 1px solid var(--vscode-editorWidget-border, rgb(208 215 222));
-  border-left: 3px solid var(--thread-tone);
-  border-radius: 6px;
-  background: var(--vscode-editorWidget-background, rgb(246 248 250));
-  color: var(--vscode-editor-foreground, rgb(31 35 40));
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  font-size: 13px;
-  line-height: 1.5;
-  cursor: auto;
-}
-.thread-sent {
-  --thread-tone: rgb(9 105 218);
-}
-.thread-answered {
-  --thread-tone: rgb(26 127 55);
-}
-.thread-done {
-  --thread-tone: rgb(110 119 129);
-}
-.dark .thread {
-  --thread-tone: rgb(210 153 34);
-}
-.dark .thread-sent {
-  --thread-tone: rgb(68 147 248);
-}
-.dark .thread-answered {
-  --thread-tone: rgb(63 185 80);
-}
-.dark .thread-done {
-  --thread-tone: rgb(145 152 161);
-}
-.thread-entry {
-  position: relative;
-  display: flex;
-  gap: 10px;
-  padding: 10px 12px;
-}
-/* The line from your avatar down to the agent's: the reply answers the comment. */
-.thread-entry + .thread-entry::before {
-  content: "";
-  position: absolute;
-  top: -10px;
-  left: 25px;
-  height: 20px;
-  border-left: 2px solid var(--vscode-editorWidget-border, rgb(208 215 222));
-}
-.thread-entry + .thread-entry {
-  border-top: 1px solid var(--vscode-editorWidget-border, rgb(208 215 222));
-}
-.thread-avatar {
-  display: flex;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--thread-tone);
-  color: white;
-  font-size: 10px;
-  font-weight: 600;
-}
-.thread-entry-agent .thread-avatar {
-  border-radius: 7px;
-  background: var(--vscode-editor-foreground, rgb(31 35 40));
-  color: var(--vscode-editor-background, white);
-  font-family: var(--vscode-editor-font-family, monospace);
-  font-size: 11px;
-}
-.thread-main {
-  min-width: 0;
-  flex: 1;
-}
-.thread-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-.thread-author {
-  font-weight: 600;
-}
-.thread-time {
-  color: var(--vscode-descriptionForeground, rgb(101 109 118));
-  font-size: 12px;
-}
-.thread-pill {
-  padding: 0 7px;
-  border: 1px solid var(--thread-tone);
-  border-radius: 999px;
-  color: var(--thread-tone);
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 18px;
-}
-.thread-body {
-  max-width: 80ch;
-  margin-top: 2px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.thread-more,
-.thread-fold {
-  margin-left: auto;
-  padding: 0 6px;
-  border-radius: 4px;
-  color: var(--vscode-descriptionForeground, rgb(101 109 118));
-  font-size: 12px;
-  line-height: 20px;
-  cursor: pointer;
-}
-.thread-more {
-  font-size: 16px;
-}
-.thread-more:hover,
-.thread-fold:hover,
-.thread-folded:hover .thread-folded-open {
-  background: rgb(127 127 127 / 0.18);
-  color: var(--vscode-editor-foreground, rgb(31 35 40));
-}
-.thread-more:focus-visible,
-.thread-fold:focus-visible,
-.thread-folded:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
-  outline-offset: -2px;
-}
-.thread-waiting {
-  padding: 6px 12px 8px 50px;
-  border-top: 1px dashed var(--vscode-editorWidget-border, rgb(208 215 222));
-  color: var(--vscode-descriptionForeground, rgb(101 109 118));
-  font-size: 12px;
 }
 .thread-input {
   box-sizing: border-box;
@@ -862,99 +543,8 @@ onBeforeUnmount(() => {
 .thread-button-danger {
   color: var(--vscode-errorForeground, rgb(209 36 47));
 }
-.thread-missed {
-  color: var(--vscode-editorWarning-foreground, rgb(154 103 0));
-}
-.thread-link {
-  color: var(--vscode-textLink-foreground, rgb(9 105 218));
-  text-decoration: underline;
-  cursor: pointer;
-}
-.thread-reply {
-  display: block;
-  box-sizing: border-box;
-  /* A button doesn't stretch to fill; the width leaves room for both margins. */
-  width: calc(100% - 62px);
-  max-width: 80ch;
-  margin: 0 12px 10px 50px;
-  padding: 5px 8px;
-  border: 1px solid var(--vscode-input-border, rgb(208 215 222));
-  border-radius: 6px;
-  background: var(--vscode-input-background, white);
-  color: var(--vscode-input-placeholderForeground, rgb(101 109 118));
-  text-align: left;
-  cursor: text;
-}
-.thread-reply:hover {
-  border-color: var(--vscode-focusBorder, rgb(9 105 218));
-}
-.thread-reply:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
-  outline-offset: -1px;
-}
 /* A reply box reads as the end of the thread above it. */
 .thread-reply-box {
   margin-left: 24px;
-}
-.thread-folded {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
-  text-align: left;
-  cursor: pointer;
-}
-.thread-folded-text {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: var(--vscode-descriptionForeground, rgb(101 109 118));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.thread-folded-open {
-  padding: 0 6px;
-  border-radius: 4px;
-  color: var(--vscode-descriptionForeground, rgb(101 109 118));
-  font-size: 12px;
-  line-height: 20px;
-}
-.comment-menu {
-  position: fixed;
-  z-index: 50;
-  display: flex;
-  min-width: 120px;
-  flex-direction: column;
-  padding: 4px 0;
-  border: 1px solid var(--color-ink-300);
-  border-radius: 6px;
-  background: white;
-  color: var(--color-ink-900);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
-  font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: 12px;
-}
-.comment-menu-item {
-  padding: 4px 12px;
-  text-align: left;
-  cursor: pointer;
-}
-.comment-menu-item:hover {
-  background: var(--color-ink-100);
-}
-.comment-menu-danger {
-  color: rgb(220 38 38);
-}
-.dark .comment-menu {
-  border-color: var(--color-ink-700);
-  background: var(--color-ink-900);
-  color: var(--color-ink-100);
-}
-.dark .comment-menu-item:hover {
-  background: var(--color-ink-800);
-}
-.dark .comment-menu-danger {
-  color: rgb(248 113 113);
 }
 </style>
