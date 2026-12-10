@@ -25,9 +25,9 @@
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
-- [ ] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 
 ## DONE
+- [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 - [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
 - [x] [#22: Run a repository's dev commands from a session](#task-22)
@@ -302,7 +302,7 @@ Open:
 
 <a id="task-29"></a>
 ### #29: Conversation view of a session's reviews and comment threads
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-10
 * **Epic:** #2
 * **Description:** A **Files | Conversation** toggle on the review screen, like GitHub's Conversation tab: every review and comment thread of the session in one place, readable as a conversation and answerable from there.
