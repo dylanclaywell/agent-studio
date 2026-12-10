@@ -24,6 +24,8 @@
 - [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
+- [ ] [#27: Run dev commands inside the app, with stop and restart](#task-27)
+- [ ] [#28: Open a file from the review screen in VS Code](#task-28)
 
 ## DONE
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
@@ -212,7 +214,7 @@ Known gaps:
 - On Windows a running server locks files in `bin/` and `obj/`, so teardown fails while it runs. v1 shows a clear error ("close the run terminals first"); the app can't see processes it started through `wt`.
 - Depends on `wt`, like the Shell button: whatever fallback #16 picks applies here too.
 Built (2026-12-09): each tab runs its command in PowerShell (`-NoExit -EncodedCommand`, so `wt` never sees its `;` or quotes); the commands are edited from the repository's page (Run commands, with a folder picker), and Run is on each session; a missing `wt` gives the Shell button's error until #16.
-Later, if needed: suggest commands from `package.json` scripts, `launchSettings.json` or `.vscode/tasks.json`; run tabs inside the app with stop and restart, stopped automatically before teardown.
+Later, if needed: suggest commands from `package.json` scripts, `launchSettings.json` or `.vscode/tasks.json`; run tabs inside the app with stop and restart, stopped automatically before teardown (now #27).
 
 <a id="task-23"></a>
 ### #23: Tell feature sessions how to plan, with an editable default plan prompt
@@ -259,6 +261,43 @@ Open:
 - Whether "Not yet reviewed" shows a changed file's full diff against the base, or only the change since the reviewed version (the reviewed blob against now). The second is closer to "what's new since my last review" but needs comments anchored on a side that isn't a commit (§5.5).
 - Whether submitting a review, or approving (#3), marks every file it covered as reviewed.
 - Whether the view opens on "Not yet reviewed" by default once any file is checked, instead of on the uncommitted changes.
+
+<a id="task-27"></a>
+### #27: Run dev commands inside the app, with stop and restart
+* **Status:** TODO
+* **Created:** 2026-12-10
+* **Epic:** #4
+* **Description:** Follow-up to #22. Run commands open in Windows Terminal through `wt`, so the app never gets their processes: it can't stop them, can't tell when one exits, and teardown fails while a server holds `bin/` and `obj/` locks ("close the run terminals first"). Run them inside the app instead, the way the agent's terminal already runs (`terminal.rs`: `portable-pty`, a `ChildKiller`, xterm), so the app owns every process it starts.
+Decided:
+- Each command runs under a pseudo-terminal owned by the backend, in a Windows Job Object with kill-on-close (`windows` crate, `Win32_System_JobObjects`). Every child the command starts (`dotnet watch` → `dotnet` → the app; `pnpm` → node → Vite) joins the job, so stopping closes the whole tree, and an app crash or quit takes the servers with it.
+- Output is shown in a separate panel, like VS Code's terminal panel: one tab per run command for the session, each with its status (running, exited with code) and Stop / Restart.
+- Stop sends Ctrl+C through the pseudo-terminal first, so `dotnet watch` and Vite shut down cleanly, and closes the job if anything is still alive after a few seconds.
+- Teardown stops the session's run commands first; app quit stops all of them. #22's "close the run terminals first" error goes away.
+- Replaces the `wt` path for Run (and its dependency on #16); the Shell button stays on `wt`.
+- Keep the job code in a small helper of its own. Claude sessions today end by closing their pseudo-terminal (§5.3), which a process that detached from it or ignores the close signal survives; if leftover agent processes ever show up, putting each session in a job too is the fix. Not part of this task.
+To verify first: `portable-pty` (0.9.0) hardcodes its creation flags, so a process can only be put into the job just after it starts, and a child it started before that would escape. PowerShell takes far longer than that to start its first child, but check it with `dotnet watch run`: after Stop, no `dotnet` process from the worktree is left and teardown succeeds. If it ever fails, the race-free ways are to start the process suspended (`CREATE_SUSPENDED`, assign, `ResumeThread`) or to create it inside the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`, beside the pseudo-console attribute). `portable-pty` exposes neither, so that means a spawn of our own for run commands; `conpty-oxide` (young, 0.1.x in 2026) does the second and is the reference to start from. Not worth switching the Claude sessions' terminal crate for.
+Open:
+- Whether the panel shows only the selected session's commands, or every running command across sessions.
+- Whether a run command that exits on its own (crash, build error) creates an attention item, or only shows its status in the panel.
+- Whether Run starts every command at once, as today, or each tab can be started on its own.
+
+<a id="task-28"></a>
+### #28: Open a file from the review screen in VS Code
+* **Status:** TODO
+* **Created:** 2026-12-10
+* **Epic:** #2
+* **Description:** An **Open in VS Code** action on the review screen for the selected file, so the user can read it with full editor context (go to definition, the rest of the file, search) or fix something small by hand rather than writing a comment.
+Proposed:
+- Opens the worktree's copy of the file (the diff's right side) in the session's worktree window, at the line the cursor or selection is on in the diff: `code <worktree> --goto <file>:<line>`, which reuses that folder's window if it's already open. A file deleted in the change set has nothing to open, so the action is disabled for it.
+- Shown in the file's header in the diff, and on each file in the file list (context menu or icon).
+- Spawn `code` through the same executable resolution as `claude` (on Windows it's `code.cmd` in VS Code's `bin` folder, on PATH). If it can't be found, show an error naming it rather than failing silently.
+To verify first: `code --goto` with a folder argument against the installed CLI (1.150.0): that it opens the file in the worktree's window rather than the most recent one, and what it does when that folder isn't open yet.
+Notes:
+- In a committed range (All changes), the worktree file can differ from the diff's right side if there are uncommitted changes on top, so the line can be off. Acceptable; no attempt to map it.
+- Edits the user makes in VS Code show up in the change set as uncommitted changes, and the agent can overwrite them. Nothing to guard against in v1; say it in the tooltip if it bites.
+Open:
+- Whether a `vscode://file/<path>:<line>` URL through the opener plugin is enough instead of spawning `code`: no executable to resolve, but it opens in the last active window, not the worktree's.
+- Whether other editors (Cursor, Rider) are worth a setting later. VS Code only for now.
 
 <a id="task-25"></a>
 ### #25: Don't close a dialog when a text selection drag ends outside it
