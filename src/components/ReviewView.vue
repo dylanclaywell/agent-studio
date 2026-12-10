@@ -21,7 +21,7 @@ import {
 } from "../review";
 import DiffView from "./DiffView.vue";
 import ConversationView from "./ConversationView.vue";
-import CommentComposer from "./CommentComposer.vue";
+import { missedReplies } from "../conversation";
 import SubmitReview from "./SubmitReview.vue";
 import OutboxBanner from "./OutboxBanner.vue";
 import { onSessionEvent } from "../sessionEvents";
@@ -121,6 +121,7 @@ const outdated = computed(() => comments.value.filter((c) => c.outdated && c.sta
 const drafts = computed(() => draftCounts(comments.value));
 const draftTotal = computed(() => [...drafts.value.values()].reduce((a, b) => a + b, 0));
 const counts = computed(() => reviewCounts(comments.value));
+const missed = computed(() => missedReplies(comments.value));
 
 // Submitting: the drafts go to the agent as one message. The panel and the composer
 // share the space under the diff; opening one closes the other.
@@ -189,11 +190,10 @@ interface Composer {
   filePath: string;
   side: CommentSide;
   range: LineRange;
-  snippet: string;
 }
 const composer = ref<Composer | null>(null);
-// Opens inside the diff under its lines, unless the comment is outdated (it has no lines
-// there); then it opens in the panel under the diff.
+// Opens inside the diff under its lines. Outdated comments have none there; they're
+// answered and edited in the Conversation view.
 const inlineComposer = computed(() => {
   const c = composer.value;
   if (!c || c.filePath !== selected.value || c.comment?.outdated) return null;
@@ -211,25 +211,22 @@ const inlineComposer = computed(() => {
 const composerError = ref<string | null>(null);
 const composerBusy = ref(false);
 
-function startComment(side: CommentSide, range: LineRange, snippet: string) {
+function startComment(side: CommentSide, range: LineRange) {
   if (!selected.value) return;
   composerError.value = null;
   submitOpen.value = false;
   sent.value = null;
-  composer.value = { comment: null, filePath: selected.value, side, range, snippet };
+  composer.value = { comment: null, filePath: selected.value, side, range };
 }
 
 function openComment(c: ReviewComment) {
   composerError.value = null;
   submitOpen.value = false;
-  // An outdated comment's file may have left the change set; then nothing is selected.
-  if (changes.value?.files.some((f) => f.path === c.filePath)) selected.value = c.filePath;
   composer.value = {
     comment: c,
     filePath: c.filePath,
     side: c.side,
     range: { startLine: c.startLine, endLine: c.endLine },
-    snippet: c.codeSnippet,
   };
 }
 
@@ -276,7 +273,6 @@ function startReply(c: ReviewComment) {
     filePath: c.filePath,
     side: c.side,
     range: { startLine: c.startLine, endLine: c.endLine },
-    snippet: c.codeSnippet,
   };
 }
 
@@ -369,6 +365,13 @@ const STATUS_COLORS: Record<string, string> = {
           @click="showView(v)"
         >
           {{ v === "files" ? "Files" : "Conversation" }}
+          <span
+            v-if="v === 'conversation' && missed.length"
+            class="ml-0.5 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+            :title="`${missed.length} thread(s) the agent's turn ended without answering`"
+          >
+            {{ missed.length }}
+          </span>
         </button>
       </div>
       <div
@@ -546,23 +549,6 @@ const STATUS_COLORS: Record<string, string> = {
           />
         </template>
         <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-ink-500">Pick a file.</p>
-        <CommentComposer
-          v-if="composer && !inlineComposer"
-          class="mt-auto"
-          :key="composer.comment?.id ?? `${composer.side}:${composer.range.startLine}-${composer.range.endLine}`"
-          :file-path="composer.filePath"
-          :side="composer.side"
-          :range="composer.range"
-          :snippet="composer.snippet"
-          :initial-body="composer.comment?.body ?? ''"
-          :existing="composer.comment !== null"
-          :outdated="composer.comment?.outdated ?? false"
-          :error="composerError"
-          :busy="composerBusy"
-          @save="saveComment"
-          @delete="deleteComment"
-          @cancel="composer = null"
-        />
         <SubmitReview
           v-if="submitOpen"
           class="mt-auto"

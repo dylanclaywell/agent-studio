@@ -32,3 +32,18 @@ export function conversation(reviews: Review[], comments: ReviewComment[]): Conv
     .sort((a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine);
   return { entries, drafts };
 }
+
+/** Open hides resolved threads; All shows them (folded, by the card). */
+export type ThreadFilter = "open" | "all";
+
+export function shownThreads(threads: ReviewComment[], filter: ThreadFilter): ReviewComment[] {
+  return filter === "all" ? threads : threads.filter((c) => c.status !== "resolved");
+}
+
+/**
+ * Threads a turn ended without answering, still waiting: the answer went somewhere else
+ * (the terminal), so they're counted where they can't be missed. As the card decides.
+ */
+export function missedReplies(comments: ReviewComment[]): ReviewComment[] {
+  return comments.filter((c) => c.status === "submitted" && c.missedReply);
+}

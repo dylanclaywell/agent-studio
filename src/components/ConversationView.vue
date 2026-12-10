@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
 import { api, errorMessage } from "../api";
-import { conversation } from "../conversation";
+import { conversation, missedReplies, shownThreads, type ThreadFilter } from "../conversation";
 import { linesLabel, statusLook, timeAgo } from "../review";
 import { CommentMenu, type CardOptions } from "../threadCard";
 import type { Review, ReviewComment } from "../types";
@@ -20,6 +20,9 @@ const emit = defineEmits<{
 }>();
 
 const parts = computed(() => conversation(props.reviews, props.comments));
+const filter = ref<ThreadFilter>("open");
+/** Threads waiting on an answer that went to the terminal instead. */
+const missed = computed(() => missedReplies(props.comments));
 
 /** One heading and its threads: a submitted review or approval, or the drafts. */
 interface Section {
@@ -28,17 +31,19 @@ interface Section {
   at: string | null;
   summary: string | null;
   threads: ReviewComment[];
+  /** Resolved threads the Open filter hides. */
+  hidden: number;
 }
 const sections = computed<Section[]>(() => {
-  const list: Section[] = parts.value.entries.map((e) => ({
-    key: e.review.id,
-    title: e.review.approval ? "Approved" : "Review",
-    at: e.review.submittedAt,
-    summary: e.review.summary,
-    threads: e.threads,
-  }));
+  const section = (key: string, title: string, at: string | null, summary: string | null, all: ReviewComment[]) => {
+    const threads = shownThreads(all, filter.value);
+    return { key, title, at, summary, threads, hidden: all.length - threads.length };
+  };
+  const list = parts.value.entries.map((e) =>
+    section(e.review.id, e.review.approval ? "Approved" : "Review", e.review.submittedAt, e.review.summary, e.threads),
+  );
   const drafts = parts.value.drafts;
-  if (drafts.length) list.push({ key: "drafts", title: "Drafts not sent yet", at: null, summary: null, threads: drafts });
+  if (drafts.length) list.push(section("drafts", "Drafts not sent yet", null, null, drafts));
   return list;
 });
 
@@ -120,6 +125,24 @@ function where(c: ReviewComment): string {
 
 <template>
   <div class="conversation min-h-0 flex-1 overflow-y-auto px-6 py-4">
+    <div class="mb-4 flex max-w-5xl items-center gap-3">
+      <div class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700">
+        <button
+          v-for="f in (['open', 'all'] as const)"
+          :key="f"
+          class="px-2 py-1"
+          :class="filter === f ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+          :title="f === 'open' ? 'Hide resolved threads' : 'Show resolved threads too'"
+          @click="filter = f"
+        >
+          {{ f === "open" ? "Open" : "All" }}
+        </button>
+      </div>
+      <p v-if="missed.length" class="text-xs text-amber-700 dark:text-amber-400">
+        {{ missed.length }} thread{{ missed.length === 1 ? "" : "s" }} the agent's turn ended without answering.
+        <button class="underline" @click="emit('openTerminal')">Look in the Agent tab</button>
+      </p>
+    </div>
     <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <p v-if="!sections.length" class="py-6 text-center text-xs text-ink-500">
       No reviews or comments yet. Comment on lines in Files, then submit a review.
@@ -129,7 +152,8 @@ function where(c: ReviewComment): string {
         <h2 class="text-sm font-semibold">{{ s.title }}</h2>
         <span v-if="s.at" class="text-xs text-ink-500" :title="new Date(s.at).toLocaleString()">{{ timeAgo(s.at) }}</span>
         <span class="text-xs text-ink-500">
-          · {{ s.threads.length }} comment{{ s.threads.length === 1 ? "" : "s" }}
+          · {{ s.threads.length + s.hidden }} comment{{ s.threads.length + s.hidden === 1 ? "" : "s" }}
+          <template v-if="s.hidden">({{ s.hidden }} resolved, hidden)</template>
         </span>
       </header>
       <p v-if="s.summary" class="mt-2 text-sm whitespace-pre-wrap">{{ s.summary }}</p>
@@ -146,9 +170,25 @@ function where(c: ReviewComment): string {
           >
             outdated
           </span>
+          <span
+            v-if="c.status === 'submitted' && c.missedReply"
+            class="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+            title="The agent's turn ended without replying here; its answer may be in the terminal"
+          >
+            no reply
+          </span>
+          <button
+            v-if="c.status === 'resolved'"
+            class="ml-auto shrink-0 rounded px-1.5 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800"
+            title="Open this thread again"
+            @click="act(() => api.reopenComment(c.id))"
+          >
+            Reopen
+          </button>
           <button
             v-if="!c.outdated"
-            class="ml-auto shrink-0 rounded px-1.5 py-0.5 hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800"
+            :class="c.status === 'resolved' ? '' : 'ml-auto'"
+            class="shrink-0 rounded px-1.5 py-0.5 hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800"
             :disabled="!c.viewLines"
             :title="c.viewLines ? 'Open its file in Files at these lines' : 'Not in the changes shown; pick All changes to see it'"
             @click="emit('showInDiff', c)"

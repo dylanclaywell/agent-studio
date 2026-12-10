@@ -34,8 +34,8 @@ const props = defineProps<{
   reveal?: { n: number; path: string; side: CommentSide; range: LineRange } | null;
 }>();
 const emit = defineEmits<{
-  /** Start a comment on these lines; `snippet` is their text, for the composer. */
-  comment: [side: CommentSide, range: LineRange, snippet: string];
+  /** Start a comment on these lines. */
+  comment: [side: CommentSide, range: LineRange];
   /** Edit an existing comment. */
   open: [comment: ReviewComment];
   delete: [comment: ReviewComment];
@@ -83,16 +83,8 @@ watch([isDark, accentColors], () => {
 });
 
 function startComment(s: SideState, line: number) {
-  const model = s.editor.getModel();
-  if (!model) return;
-  const range = commentRange(line, s.editor.getSelection());
-  const snippet = model.getValueInRange({
-    startLineNumber: range.startLine,
-    startColumn: 1,
-    endLineNumber: range.endLine,
-    endColumn: model.getLineMaxColumn(range.endLine),
-  });
-  emit("comment", s.side, range, snippet);
+  if (!s.editor.getModel()) return;
+  emit("comment", s.side, commentRange(line, s.editor.getSelection()));
 }
 
 function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStandaloneCodeEditor): SideState {

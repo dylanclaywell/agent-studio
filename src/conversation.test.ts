@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conversation } from "./conversation";
+import { conversation, missedReplies, shownThreads } from "./conversation";
 import type { Review, ReviewComment } from "./types";
 
 const comment = (id: string, over: Partial<ReviewComment> = {}): ReviewComment => ({
@@ -66,5 +66,29 @@ describe("the conversation view's grouping", () => {
     const { entries, drafts } = conversation([review("r1", "2026-12-10T11:00:00.000Z", ["sent"])], comments);
     expect(drafts.map((d) => d.id)).toEqual(["first", "gone", "late"]);
     expect(entries[0].threads.map((t) => t.id)).toEqual(["sent"]);
+  });
+});
+
+describe("the conversation view's filter", () => {
+  const threads = [
+    comment("open", { status: "addressed", label: "C1" }),
+    comment("done", { status: "resolved", label: "C2" }),
+    comment("draft"),
+  ];
+
+  it("hides resolved threads under Open, and shows all under All", () => {
+    expect(shownThreads(threads, "open").map((c) => c.id)).toEqual(["open", "draft"]);
+    expect(shownThreads(threads, "all").map((c) => c.id)).toEqual(["open", "done", "draft"]);
+  });
+
+  it("counts the threads whose turn ended without answering them", () => {
+    const missed = [
+      comment("a", { status: "submitted", missedReply: true }),
+      comment("b", { status: "submitted" }),
+      // Answered since, or resolved: nothing left to look at.
+      comment("c", { status: "addressed", missedReply: true }),
+      comment("d", { status: "resolved", missedReply: true }),
+    ];
+    expect(missedReplies(missed).map((c) => c.id)).toEqual(["a"]);
   });
 });
