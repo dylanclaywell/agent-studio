@@ -26,6 +26,7 @@
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 - [ ] [#27: Run dev commands inside the app, with stop and restart](#task-27)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
+- [ ] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 
 ## DONE
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
@@ -298,6 +299,25 @@ Notes:
 Open:
 - Whether a `vscode://file/<path>:<line>` URL through the opener plugin is enough instead of spawning `code`: no executable to resolve, but it opens in the last active window, not the worktree's.
 - Whether other editors (Cursor, Rider) are worth a setting later. VS Code only for now.
+
+<a id="task-29"></a>
+### #29: Conversation view of a session's reviews and comment threads
+* **Status:** TODO
+* **Created:** 2026-12-10
+* **Epic:** #2
+* **Description:** A **Files | Conversation** toggle on the review screen, like GitHub's Conversation tab: every review and comment thread of the session in one place, readable as a conversation and answerable from there.
+Why: comment threads only show on their lines in the diff. An outdated comment that was already sent is a one-line row under the file list (`ReviewView.vue`, "Outdated comments") with its last reply in a tooltip and only a Resolve action: the user can't read its thread or reply in it, and once resolved it can't be found again. The backend already allows it: `reply_to_comment` takes outdated comments, and the message tells the agent the code has since changed (`reviews.rs`).
+Decided:
+- Time order, grouped by review: each submitted review or approval is an entry with its time, its kind (review or approval) and its summary or approval comment, followed by the threads of the comments it carried. Drafts not yet sent come last, under their own heading.
+- Each thread shows its file and lines, the code snippet it was written on, its status and every message. Reply and Resolve work on every thread, outdated ones included; a placed comment also gets **Show in diff**, which switches to Files at its line.
+- Resolved threads are collapsed, behind an Open / All filter, and can be reopened.
+- Threads whose turn ended without answering them (flagged, pointing the user to the terminal) are badged and counted at the top, so they aren't missed.
+- Reuse the thread card `DiffView` renders; no second copy of it.
+- An approval needs recording: `reviews` has no column saying a row was an approval (`submit_review` writes approvals and reviews alike). Add one in a migration; rows from before it show as reviews.
+Notes:
+- The agent's answer to a review summary or approval isn't captured (only the `C<n>:` lines of the reply block are), so those entries show what the user sent, not a reply. The terminal has the rest.
+- Reopening a resolved thread needs a status for it to go back to: `addressed` if the agent has replied, else `submitted`.
+Open: whether the outdated list under the file list stays once this exists, or becomes a link to the Conversation view.
 
 <a id="task-25"></a>
 ### #25: Don't close a dialog when a text selection drag ends outside it
