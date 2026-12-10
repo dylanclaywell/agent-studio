@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.4.0...agent-studio-v0.5.0) (2026-12-10)
+
+
+### Features
+
+* add a Windows Job Object helper for run commands ([2663976](https://github.com/dylanclaywell/agent-studio/commit/26639766f01cb94183c5cf3806880c3252c580c0))
+* keep the New feature form open on a backdrop click while it holds work ([2ce7a7a](https://github.com/dylanclaywell/agent-studio/commit/2ce7a7a4425c80f1a225887fd1f41795a94ef79e))
+* run dev commands inside the app, in a job, with stop and restart ([1874ab7](https://github.com/dylanclaywell/agent-studio/commit/1874ab779fb2b42da5823d4860c4f6d778c0a731))
+* search and sort the backlog ([1a34cc0](https://github.com/dylanclaywell/agent-studio/commit/1a34cc0786b5a33498840fb065cf3b885b8c926d))
+* show run commands in a resizable panel below the agent, replacing the Windows Terminal tabs ([29c5026](https://github.com/dylanclaywell/agent-studio/commit/29c5026943fc52846962a2424ad4caf1566f6142))
+
+
+### Bug Fixes
+
+* don't close a dialog when a text-selection drag ends on its backdrop ([ae38546](https://github.com/dylanclaywell/agent-studio/commit/ae385468a9db0cbaaf3314db02091b7e1103ffac))
+* stop Monaco's button tooltips flashing and swallowing clicks at a UI scale above 100% ([68eff2e](https://github.com/dylanclaywell/agent-studio/commit/68eff2ec2e5036131c937550e8ea9309a54647d2))
+
 ## [0.4.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.3.0...agent-studio-v0.4.0) (2026-12-09)
 
 
