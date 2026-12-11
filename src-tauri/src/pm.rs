@@ -41,12 +41,26 @@ pub fn ensure(store: &Store, repo: &Repository) -> AppResult<Session> {
     if let Some(s) = store.pm_session(&repo.id)? {
         return Ok(s);
     }
-    let branch = git::current_branch(Path::new(&repo.path)).unwrap_or_else(|_| repo.default_base.clone());
+    ensure_on(store, repo, &checked_out(Path::new(&repo.path), &repo.default_base))
+}
+
+/// The branch the repository's main checkout is on, which its project manager works on
+/// (the default base if git can't tell).
+pub fn checked_out(repo: &Path, default_base: &str) -> String {
+    git::current_branch(repo).unwrap_or_else(|_| default_base.to_string())
+}
+
+/// `ensure` with the branch already read (`checked_out`), so that no git runs while the
+/// store is locked.
+pub fn ensure_on(store: &Store, repo: &Repository, branch: &str) -> AppResult<Session> {
+    if let Some(s) = store.pm_session(&repo.id)? {
+        return Ok(s);
+    }
     let mode = modes::resolve(None, repo.default_permission_mode.as_deref())?;
     store.insert_pm_session(&NewSession {
         repo_id: &repo.id,
         title: TITLE,
-        branch_name: &branch,
+        branch_name: branch,
         base_branch: &repo.default_base,
         worktree_path: &repo.path,
         status: "IDLE",

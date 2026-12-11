@@ -27,28 +27,35 @@ use crate::{backlog, git, intake, launch, modes, pm, run};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
+// The repository and session commands below run git, which takes tens of milliseconds a
+// run on Windows (and creating a worktree copies files), while every other command
+// waits on the store's lock. So the store is read, let go of, and taken again to write:
+// git never runs with it held.
+
 /// Registers the repository containing `path`. Any path inside the repository works;
 /// the repository's top-level directory is what gets stored.
-pub fn add_repository_impl(store: &Store, path: &Path) -> AppResult<Repository> {
+pub fn add_repository_impl(store: &Mutex<Store>, path: &Path) -> AppResult<Repository> {
     let top = git::toplevel(path)?;
     let name = top
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| top.display().to_string());
     let base = git::detect_default_base(&top)?;
+    let branch = pm::checked_out(&top, &base);
+    let store = guard(store)?;
     let repo = store.insert_repository(&top.display().to_string(), &name, &base)?;
-    pm::ensure(store, &repo)?;
+    pm::ensure_on(&store, &repo, &branch)?;
     Ok(repo)
 }
 
 /// Works out what creating a session would do, without changing anything.
 pub fn preview_worktree_impl(
-    store: &Store,
+    store: &Mutex<Store>,
     repo_id: &str,
     branch_name: &str,
     base_branch: Option<&str>,
 ) -> AppResult<WorktreePlan> {
-    let repo = store.get_repository(repo_id)?;
+    let repo = guard(store)?.get_repository(repo_id)?;
     let root = repo.worktree_root.as_deref().map(PathBuf::from);
     worktree::plan(
         Path::new(&repo.path),
@@ -65,7 +72,7 @@ const MAX_FIRST_MESSAGE: usize = 16_000;
 /// Creates the worktree and records the session, with the backlog task it's for and the
 /// first message its agent starts with. The agent is not started here.
 pub fn create_session_impl(
-    store: &Store,
+    store: &Mutex<Store>,
     repo_id: &str,
     branch_name: &str,
     base_branch: Option<&str>,
@@ -79,13 +86,14 @@ pub fn create_session_impl(
             "the first message is too long: at most {MAX_FIRST_MESSAGE} characters"
         )));
     }
-    let repo = store.get_repository(repo_id)?;
+    let repo = guard(store)?.get_repository(repo_id)?;
     let mode = modes::resolve(working_mode, repo.default_permission_mode.as_deref())?;
     let plan = preview_worktree_impl(store, repo_id, branch_name, base_branch)?;
     let repo_path = Path::new(&repo.path);
 
     worktree::create(repo_path, &plan)?;
-    let recorded = store.insert_session(&NewSession {
+    let recorded = guard(store).and_then(|store| {
+        store.insert_session(&NewSession {
         repo_id,
         title: &plan.branch_name,
         branch_name: &plan.branch_name,
@@ -93,9 +101,11 @@ pub fn create_session_impl(
         worktree_path: &plan.worktree_path.to_string_lossy(),
         status: "IDLE",
         working_mode: &mode,
-        copied_files: &plan.copy_files,
-    })
-    .and_then(|s| store.set_session_origin(&s.id, task_id, first_message));
+            copied_files: &plan.copy_files,
+        })
+        .and_then(|s| store.set_session_origin(&s.id, task_id, first_message))
+    });
+    // Undone without the lock: removing a worktree runs git too.
     if recorded.is_err() {
         let _ = worktree::remove(
             repo_path,
@@ -110,14 +120,18 @@ pub fn create_session_impl(
 
 /// Removes a session's worktree (and optionally its branch), then forgets the session.
 pub fn remove_session_impl(
-    store: &Store,
+    store: &Mutex<Store>,
     session_id: &str,
     force: bool,
     delete_branch: bool,
 ) -> AppResult<()> {
-    let session = store.get_session(session_id)?;
-    pm::refuse(&session, "removed")?;
-    let repo = store.get_repository(&session.repo_id)?;
+    let (session, repo) = {
+        let store = guard(store)?;
+        let session = store.get_session(session_id)?;
+        pm::refuse(&session, "removed")?;
+        let repo = store.get_repository(&session.repo_id)?;
+        (session, repo)
+    };
     worktree::remove(
         Path::new(&repo.path),
         Path::new(&session.worktree_path),
@@ -125,22 +139,27 @@ pub fn remove_session_impl(
         force,
         delete_branch,
     )?;
-    store.delete_session(session_id)
+    guard(store)?.delete_session(session_id)
 }
 
 /// Renames the session's branch, only between turns (a turn may be using it). Returns
 /// the old name and the updated session.
-pub fn rename_branch_impl(store: &Store, session_id: &str, new_name: &str) -> AppResult<(String, Session)> {
-    let session = store.get_session(session_id)?;
-    pm::refuse(&session, "renamed")?;
-    if [status::RUNNING, status::PLANNING, status::AWAITING_USER].contains(&session.status.as_str()) {
-        return Err(AppError::Invalid(
-            "the agent is in the middle of a turn; rename the branch once it's done".into(),
-        ));
-    }
-    let repo = store.get_repository(&session.repo_id)?;
+pub fn rename_branch_impl(store: &Mutex<Store>, session_id: &str, new_name: &str) -> AppResult<(String, Session)> {
+    let (session, repo) = {
+        let store = guard(store)?;
+        let session = store.get_session(session_id)?;
+        pm::refuse(&session, "renamed")?;
+        if [status::RUNNING, status::PLANNING, status::AWAITING_USER].contains(&session.status.as_str()) {
+            return Err(AppError::Invalid(
+                "the agent is in the middle of a turn; rename the branch once it's done".into(),
+            ));
+        }
+        let repo = store.get_repository(&session.repo_id)?;
+        (session, repo)
+    };
     let old = session.branch_name;
     let new = worktree::rename_branch(Path::new(&repo.path), &old, new_name)?;
+    let store = guard(store)?;
     store.set_branch_name(session_id, &old, &new)?;
     Ok((old, store.get_session(session_id)?))
 }
@@ -156,7 +175,7 @@ fn rename_note(old: &str, new: &str) -> String {
 
 /// Renames the session's branch (the worktree folder keeps its name). With
 /// `tell_agent`, a note about it goes to the agent through the outbox.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_branch(
     store: State<'_, StoreState>,
     courier: State<'_, Courier>,
@@ -165,7 +184,7 @@ pub fn rename_branch(
     new_name: String,
     tell_agent: bool,
 ) -> AppResult<Session> {
-    let (old, session) = rename_branch_impl(&*lock(&store)?, &session_id, &new_name)?;
+    let (old, session) = rename_branch_impl(&store, &session_id, &new_name)?;
     emitter(sessions::AppEvent {
         name: "session-branch",
         payload: serde_json::json!({ "sessionId": session_id, "branchName": session.branch_name, "title": session.title }),
@@ -177,9 +196,8 @@ pub fn rename_branch(
     Ok(session)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_repository(store: State<'_, StoreState>, path: String) -> AppResult<Repository> {
-    let store = lock(&store)?;
     add_repository_impl(&store, Path::new(&path))
 }
 
@@ -188,18 +206,17 @@ pub fn list_repositories(store: State<'_, StoreState>) -> AppResult<Vec<Reposito
     lock(&store)?.list_repositories()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn preview_worktree(
     store: State<'_, StoreState>,
     repo_id: String,
     branch_name: String,
     base_branch: Option<String>,
 ) -> AppResult<WorktreePlan> {
-    let store = lock(&store)?;
     preview_worktree_impl(&store, &repo_id, &branch_name, base_branch.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_session(
     store: State<'_, StoreState>,
     repo_id: String,
@@ -209,7 +226,6 @@ pub fn create_session(
     task_id: Option<i64>,
     first_message: Option<String>,
 ) -> AppResult<Session> {
-    let store = lock(&store)?;
     create_session_impl(
         &store,
         &repo_id,
@@ -608,7 +624,7 @@ pub fn remove_session(
     // running server holds files in bin/ and obj/.
     runs.stop_session(&session_id)?;
     terminals.close_and_wait(&session_id, Duration::from_secs(10))?;
-    remove_session_impl(&*lock(&store)?, &session_id, force, delete_branch)?;
+    remove_session_impl(&store, &session_id, force, delete_branch)?;
     runs.forget_session(&session_id);
     // The session's attention items went with it.
     crate::refresh_window_title(&app);
@@ -817,6 +833,10 @@ mod tests {
     use super::*;
     use crate::git::test_support::temp_repo;
 
+    fn new_store() -> StoreState {
+        Arc::new(Mutex::new(Store::open_in_memory().unwrap()))
+    }
+
     /// A command without `async` runs on the main thread, and the window stops
     /// responding until it returns. These run git or start the agent's process.
     #[test]
@@ -831,6 +851,10 @@ mod tests {
             "submit_review",
             "reply_to_comment",
             "open_terminal",
+            "add_repository",
+            "preview_worktree",
+            "create_session",
+            "rename_branch",
             "remove_session",
             "start_runs",
             "restart_run",
@@ -864,7 +888,7 @@ mod tests {
 
     #[test]
     fn add_repository_stores_the_toplevel_name_and_base() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("master");
         let sub = repo.path().join("src");
         std::fs::create_dir(&sub).unwrap();
@@ -884,7 +908,7 @@ mod tests {
 
     #[test]
     fn adding_the_same_repository_twice_fails() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("main");
         add_repository_impl(&store, repo.path()).unwrap();
         let sub = repo.path().join("x");
@@ -895,15 +919,15 @@ mod tests {
 
     #[test]
     fn non_repository_is_rejected() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let dir = tempfile::tempdir().unwrap();
         assert!(add_repository_impl(&store, dir.path()).is_err());
-        assert!(store.list_repositories().unwrap().is_empty());
+        assert!(store.lock().unwrap().list_repositories().unwrap().is_empty());
     }
 
     #[test]
     fn create_then_remove_session() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
 
@@ -913,11 +937,11 @@ mod tests {
         assert_eq!(s.working_mode, "auto");
         assert!(Path::new(&s.worktree_path).is_dir());
         // The repository's project manager, and the new session.
-        assert_eq!(store.list_sessions(None).unwrap().len(), 2);
+        assert_eq!(store.lock().unwrap().list_sessions(None).unwrap().len(), 2);
 
         remove_session_impl(&store, &s.id, false, true).unwrap();
         assert!(!Path::new(&s.worktree_path).exists());
-        let left = store.list_sessions(None).unwrap();
+        let left = store.lock().unwrap().list_sessions(None).unwrap();
         assert_eq!(left.len(), 1);
         assert!(pm::is_pm(&left[0]));
     }
@@ -928,12 +952,11 @@ mod tests {
     fn comment_commands_run_git_without_the_store_locked() {
         use crate::comments::Side;
         use crate::git::test_support::assert_unlocked_during_git as unlocked;
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
         let s = create_session_impl(&store, &r.id, "feat/x", None, None, None, None).unwrap();
         std::fs::write(Path::new(&s.worktree_path).join("README.md"), "changed\n").unwrap();
-        let store = Arc::new(Mutex::new(store));
 
         let new = NewComment {
             file_path: "README.md".into(),
@@ -953,12 +976,27 @@ mod tests {
         assert_eq!(replied.comment.id, c.id);
     }
 
+    /// Creating a session copies files and runs git several times; nothing else should
+    /// wait on the store's lock meanwhile.
+    #[test]
+    fn session_commands_run_git_without_the_store_locked() {
+        use crate::git::test_support::assert_unlocked_during_git as unlocked;
+        let store = new_store();
+        let repo = temp_repo("main");
+        let r = unlocked(&store, || add_repository_impl(&store, repo.path()).unwrap());
+        unlocked(&store, || preview_worktree_impl(&store, &r.id, "feat/x", None).unwrap());
+        let s = unlocked(&store, || create_session_impl(&store, &r.id, "feat/x", None, None, None, None).unwrap());
+        unlocked(&store, || rename_branch_impl(&store, &s.id, "feat/y").unwrap());
+        unlocked(&store, || remove_session_impl(&store, &s.id, false, true).unwrap());
+        assert!(store.lock().unwrap().get_session(&s.id).is_err());
+    }
+
     #[test]
     fn the_project_manager_is_never_removed_or_renamed() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
-        let manager = store.pm_session(&r.id).unwrap().expect("added with the repository");
+        let manager = store.lock().unwrap().pm_session(&r.id).unwrap().expect("added with the repository");
         assert_eq!(Path::new(&manager.worktree_path), Path::new(&r.path));
 
         let err = remove_session_impl(&store, &manager.id, true, true).unwrap_err().to_string();
@@ -966,19 +1004,19 @@ mod tests {
         assert!(rename_branch_impl(&store, &manager.id, "other").is_err());
         assert!(repo.path().join(".git").exists());
         assert_eq!(git::current_branch(repo.path()).unwrap(), "main");
-        assert!(store.get_session(&manager.id).is_ok());
+        assert!(store.lock().unwrap().get_session(&manager.id).is_ok());
     }
 
     #[test]
     fn a_session_branch_is_renamed_between_turns() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
         let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto"), None, None).unwrap();
 
-        store.set_session_state(&s.id, status::RUNNING, None).unwrap();
+        store.lock().unwrap().set_session_state(&s.id, status::RUNNING, None).unwrap();
         assert!(rename_branch_impl(&store, &s.id, "feat/y").is_err(), "mid-turn");
-        store.set_session_state(&s.id, status::NEEDS_REVIEW, None).unwrap();
+        store.lock().unwrap().set_session_state(&s.id, status::NEEDS_REVIEW, None).unwrap();
         let (old, renamed) = rename_branch_impl(&store, &s.id, "feat/y").unwrap();
         assert_eq!(old, "feat/x");
         assert_eq!((renamed.branch_name.as_str(), renamed.title.as_str()), ("feat/y", "feat/y"));
@@ -995,18 +1033,18 @@ mod tests {
 
     #[test]
     fn invalid_mode_creates_nothing() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
 
         assert!(create_session_impl(&store, &r.id, "feat/x", None, Some("plan"), None, None).is_err());
         assert!(!repo.path().join(".claude").exists());
-        assert!(store.list_sessions(None).unwrap().iter().all(pm::is_pm));
+        assert!(store.lock().unwrap().list_sessions(None).unwrap().iter().all(pm::is_pm));
     }
 
     #[test]
     fn a_session_from_a_task_keeps_its_task_and_first_message() {
-        let store = Store::open_in_memory().unwrap();
+        let store = new_store();
         let repo = temp_repo("main");
         let r = add_repository_impl(&store, repo.path()).unwrap();
 
