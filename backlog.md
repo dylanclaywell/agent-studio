@@ -25,7 +25,6 @@
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
-- [ ] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
 - [ ] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 - [ ] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 
@@ -33,6 +32,7 @@
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
 - [x] [#22: Run a repository's dev commands from a session](#task-22)
 - [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
+- [x] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
 - [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
 
@@ -343,7 +343,7 @@ Alternative: keep the New feature form's contents per task when it closes, and r
 
 <a id="task-30"></a>
 ### #30: Don't hold reviews for input that was erased with Backspace
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-11
 * **Epic:** #3
 * **Description:** The outbox keeps a single `dirty` flag for the terminal's input box (`src-tauri/src/outbox.rs`, `classify`). Any keystroke that isn't Enter, Ctrl+C or an escape sequence sets it, Backspace (`\x7f`) included. So typing a character and erasing it, or pressing Backspace in an empty box, holds a review as "typing" until Enter or Ctrl+C. Ctrl+C is a trap here: a second one on an empty prompt exits Claude Code. Listed under "Terminal-path gaps" in draft-design.md.
