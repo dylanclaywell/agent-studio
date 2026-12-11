@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.6.0...agent-studio-v0.7.0) (2026-12-11)
+
+
+### Features
+
+* add "Send anyway" for a review held by input the outbox can't follow ([66d78c6](https://github.com/dylanclaywell/agent-studio/commit/66d78c61343e1ba95fccedb846e33ecb7d7329a3))
+* block a terminal that /resume took into another session's conversation ([193a285](https://github.com/dylanclaywell/agent-studio/commit/193a285052827fdf61693af4180c602e4632e57d))
+* show slice progress from the session's spec on its dashboard card ([#32](https://github.com/dylanclaywell/agent-studio/issues/32)) ([7807064](https://github.com/dylanclaywell/agent-studio/commit/78070641d7cb4d5bd59972dac8dabaca477bb772))
+
+
+### Bug Fixes
+
+* count typed and erased characters so Backspace doesn't hold a review ([b851669](https://github.com/dylanclaywell/agent-studio/commit/b851669bf40162eb95b3eae5c47d68a56b54082d))
+* follow the terminal's conversation and transcript after /clear and /resume ([2ee6634](https://github.com/dylanclaywell/agent-studio/commit/2ee663485a60c86ef77756a95dfd4222bc9063a3))
+* resume the conversation the terminal was last in ([9caa3e9](https://github.com/dylanclaywell/agent-studio/commit/9caa3e92565ae0f9cb02ffe29f76ecfe8d5d7bbc))
+
 ## [0.6.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.5.0...agent-studio-v0.6.0) (2026-12-11)
 
 
