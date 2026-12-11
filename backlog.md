@@ -241,12 +241,14 @@ Decided (2026-12-11):
 - **Editing:** Settings has a "Planning skills" entry that opens the plugin's skill files (in-app editor or the user's editor) with "Reset to default", which restores the copies shipped with the app. Edits live in app data, never in a repository, and apply to every repository.
 - **New-session dialog** pre-fills the first message with `/agent-studio:plan` (plus the task number when started from a backlog item), matching §5.1's "the initial prompt is typically a planning skill invocation".
 - Not for the project manager session: it plans in the backlog, not in specs.
+- **An app update keeps the user's edits** (decided 2026-12-11, after the spike). On install the app records a hash of each default file it writes, in a manifest in app data. When a new app version ships different defaults, a file that still matches its recorded hash is replaced (and its hash updated); an edited file is left alone, and Settings shows "a newer default is available" for it, with a diff and Reset to default. A file the user deleted stays deleted until Reset.
+- **The scratchpad sentence says plans don't go there**: it gets a clause pointing plans to `.claude/specs/` instead (`scratchpad.rs`).
 Slices:
 1. **Verify the CLI first** (2.1.346 lists `--plugin-dir` in `--help`; nothing else confirmed). With a hand-made plugin and a real interactive launch, confirm: the manifest format and folder layout; that plugin skills are named `agent-studio:<skill>`; that the model invokes `plan` on its own from its description; whether an edited skill takes effect in a running session or only after relaunch; that the path survives the npm `.cmd` shim. Record findings in the design doc before building.
-2. Ship the default plugin with the app, install it into app data on first run, pass `--plugin-dir` on feature-session launches, and add the one-line specs sentence to the system prompt.
-3. Settings editor with Reset to default.
+   Status: findings recorded in the design doc ("Planning plugin spike"). Confirmed: layout, `agent-studio:<skill>` naming, `--plugin-dir` through a `.cmd` shim. The model invokes `plan` on its own only with the system-prompt sentence, and shim launches don't get `--append-system-prompt` today (`launch::interactive_command`), so slice 2 must cover that. Headless sessions read a skill once. Interactive check pending: edits during a running session (with and without `/reload-plugins`), and auto-invocation in the real interface.
+2. Ship the default plugin with the app, install it into app data on first run (and update untouched files on app updates, per the hash manifest above), pass `--plugin-dir` on feature-session launches, and add the specs sentence to the system prompt (including for shim launches) and the plans clause to the scratchpad sentence.
+3. Settings editor with Reset to default, and the "newer default available" diff.
 4. New-session dialog pre-fill.
-Open: whether a plugin update shipped with a new app version overwrites a user's edited skills (probably keep edits and offer a diff or reset); whether the scratchpad sentence should say plans don't belong there.
 
 <a id="task-24"></a>
 ### #24: Don't leave a stuck "Interrupted" error after closing the app

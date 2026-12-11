@@ -456,6 +456,22 @@ The road to starting feature sessions from the backlog (§5.8).
 5. Done: a PM terminal agent per repository in the main checkout (§5.9).
 6. The PM agent starting feature sessions.
 
+### Planning plugin spike (Dec 2026)
+Question (backlog #23, slice 1): can the app ship its planning skills as a plugin passed with `--plugin-dir`? Verified on Windows against CLI 2.1.346 (native `claude.exe`) with a hand-made plugin holding two skills (`plan`, `build-slice`) whose bodies only print a marker. Runs were `claude -p` with `--output-format stream-json` on Haiku, Sonnet and Opus, from a folder inside this repository.
+
+1. **Layout:** `<dir>/.claude-plugin/plugin.json` with `name`, `version` and `description`, plus `<dir>/skills/<skill>/SKILL.md` (frontmatter `name`, `description`). `claude plugin validate <dir>` passes, with a warning for the missing `author`. It lists what the plugin provides and fails under `--strict` only on that warning. The license and icon checks are for directory submissions and don't apply here.
+2. **Naming:** skills are `agent-studio:plan` and `agent-studio:build-slice`, taken from the manifest's `name`. `system/init` lists them under both `skills` and `slash_commands`, and the plugin under `plugins` with `source: "agent-studio@inline"` and its real path. The CLI reads the folder in place and doesn't copy it to its plugin cache, so the files in app data are the ones that run.
+3. **`--plugin-dir` forms:** a plugin folder, a folder holding plugin folders (each child loads), and a path containing a space all worked. Through a `.cmd` shim (`cmd /D /C shim.cmd … --plugin-dir "<path with space>"`) it also worked, so the existing `CMD_SPECIAL` guard on paths is enough. **But** `launch::interactive_command` doesn't pass `--append-system-prompt` to a shim at all, so a shim install gets the skills without the sentence that points the model at them (finding 5).
+4. **Explicit invocation:** `/agent-studio:plan` as the prompt runs the skill (marker returned, Haiku, $0.006).
+5. **The model invokes `plan` on its own only with the system-prompt sentence.** With `--append-system-prompt "Plans go in .claude/specs/<task#>-<slug>.md. Use the agent-studio:plan skill unless this repository defines its own planning flow."`, a first message of "I want to add a dark mode toggle…" or "Let's start on backlog task #7" led Sonnet and Opus to call `Skill` with `agent-studio:plan`. Given a task number, Sonnet first read the task from drbacklog and then called `plan`. Without the sentence, Opus started exploring the code instead. The skill's description alone isn't enough, so the sentence is required, and shim installs need another route for it (finding 3).
+6. **Editing a skill during a session:** in a `-p --input-format stream-json` session, `SKILL.md` was edited between two `/agent-studio:plan` invocations. The transcript shows the old text injected both times, so headless sessions read a skill once. The interactive CLI has `/reload-plugins` and `/reload-skills` (listed in `slash_commands`). *Interactive check pending:* whether an edit takes effect by itself, after `/reload-plugins`, or only after a relaunch.
+
+Not checked: what happens when the user also has a plugin named `agent-studio` installed.
+
+**Decided (2026-12-11):**
+- **An app update keeps the user's edits.** On install, the app records a hash of each default file it writes, in a manifest in app data. When a new app version ships different defaults, each file that still matches its recorded hash is replaced, and its hash updated. An edited file is left alone, and Settings shows "a newer default is available" for it, with a diff and Reset to default. A file the user deleted stays deleted until Reset.
+- **The scratchpad sentence says plans don't go there.** It gets a clause sending plans to `.claude/specs/` instead, so "working notes" doesn't draw specs away from the Plan panel.
+
 ### Phase 1: Foundation
 1. Scaffold Tauri 2 + Vue 3 + Tailwind; SQLite store.
 2. Repository registration; worktree create/list/remove through the git CLI.
