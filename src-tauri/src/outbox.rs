@@ -588,6 +588,44 @@ mod tests {
     }
 
     #[test]
+    fn messages_survive_the_terminal_switching_conversations() {
+        use crate::hooks::HookTracker;
+        // Recorded: start in A, `/clear` into B, `/resume` back to A, `/exit`.
+        let inputs: Vec<Value> = include_str!("../tests/fixtures/hooks/clear-and-resume.jsonl")
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let at = |event: &str, n: usize| {
+            inputs.iter().enumerate().filter(|(_, i)| i["hook_event_name"] == event).nth(n).unwrap().0
+        };
+        let (clear_end, clear_start, prompt_in_b) = (at("SessionEnd", 0), at("SessionStart", 1), at("UserPromptSubmit", 1));
+        let mut t = HookTracker::for_conversation(inputs[0]["session_id"].as_str().unwrap());
+        let mut o = Outbox::default();
+        let now = Instant::now();
+        let mut feed = |o: &mut Outbox, range: std::ops::Range<usize>| {
+            for input in &inputs[range] {
+                t.on_hook(input, &|| false);
+                o.set_agent(t.ready(), t.in_turn());
+            }
+        };
+
+        feed(&mut o, 0..clear_end);
+        o.push(msg("r1", "say hi again"));
+        o.push(msg("r2", "queued"));
+        // In flight when the user types `/clear`.
+        let sent = o.take_next(now).unwrap();
+        feed(&mut o, clear_end..clear_start);
+        assert_eq!(o.waiting().len(), 2, "kept while the terminal switches");
+        feed(&mut o, clear_start..prompt_in_b);
+        assert!(o.hold() == Some(Hold::Sending), "the new conversation can take it");
+        // Its prompt shows up in the new conversation and confirms it.
+        assert_eq!(o.on_prompt(inputs[prompt_in_b]["prompt"].as_str().unwrap()), Some(sent));
+        feed(&mut o, prompt_in_b..inputs.len());
+        assert_eq!(o.waiting().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["r2"]);
+    }
+
+    #[test]
     fn the_user_can_take_a_waiting_message() {
         let mut o = Outbox::default();
         o.push(msg("r1", "a"));

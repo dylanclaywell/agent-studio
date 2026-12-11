@@ -422,6 +422,33 @@ impl Store {
         self.update_session(id, "conversation_started = 1", params![id])
     }
 
+    /// Points the session at the conversation its terminal switched to (`/clear`,
+    /// `/resume`), so the next launch resumes that one. A conversation another session
+    /// owns isn't taken over: the session keeps its own, and that session is returned.
+    /// Whether the new conversation can be resumed is left to the next launch to check.
+    pub fn switch_conversation(&self, id: &str, claude_session_id: &str) -> AppResult<Option<Session>> {
+        let owner: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM sessions WHERE claude_session_id = ?1",
+                params![claude_session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match owner {
+            Some(owner) if owner == id => Ok(None),
+            Some(owner) => Ok(Some(self.get_session(&owner)?)),
+            None => {
+                self.update_session(
+                    id,
+                    "claude_session_id = ?2, conversation_started = 0",
+                    params![id, claude_session_id],
+                )?;
+                Ok(None)
+            }
+        }
+    }
+
     /// Marks sessions that were live when the app last stopped as `ERROR`, and returns
     /// their ids. Run at startup: their processes are gone, and any permission request
     /// they were waiting on went with them. The next message resumes the conversation.
@@ -1089,6 +1116,31 @@ mod tests {
 
         store.delete_session(&s.id).unwrap();
         assert!(store.list_sessions(Some(&a.id)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_session_follows_its_terminal_to_a_new_conversation_but_not_into_anothers() {
+        let store = Store::open_in_memory().unwrap();
+        let r = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let s = store.insert_session(&new_session(&r.id, "C:\\a\\wt1", &[])).unwrap();
+        let other = store.insert_session(&new_session(&r.id, "C:\\a\\wt2", &[])).unwrap();
+        store.mark_conversation_started(&s.id).unwrap();
+
+        // Back in its own conversation: nothing changes.
+        assert!(store.switch_conversation(&s.id, &s.claude_session_id).unwrap().is_none());
+        assert!(store.get_session(&s.id).unwrap().conversation_started);
+
+        // `/clear`: the next launch resumes the new one, if it was ever written.
+        assert!(store.switch_conversation(&s.id, "new-conversation").unwrap().is_none());
+        let after = store.get_session(&s.id).unwrap();
+        assert_eq!(after.claude_session_id, "new-conversation");
+        assert!(!after.conversation_started);
+
+        // `/resume` into another session's conversation: it isn't taken over.
+        let owner = store.switch_conversation(&s.id, &other.claude_session_id).unwrap();
+        assert_eq!(owner.map(|o| o.id), Some(other.id.clone()));
+        assert_eq!(store.get_session(&s.id).unwrap().claude_session_id, "new-conversation");
+        assert_eq!(store.get_session(&other.id).unwrap(), other);
     }
 
     #[test]

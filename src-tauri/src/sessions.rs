@@ -96,7 +96,13 @@ pub fn recorder(store: Arc<Mutex<Store>>, emit: Emitter, session_id: &str) -> im
             }
             // Reported as attention items (below).
             Update::PermissionPending(_) | Update::PermissionResolved { .. } | Update::TurnFailed(_) => Ok(()),
-            Update::ConversationChanged(_) => Ok(()),
+            Update::ConversationChanged(claude_id) => {
+                with_store(&store, |st| st.switch_conversation(&id, &claude_id)).map(|owner| {
+                    if let Some(owner) = owner {
+                        eprintln!("[session {id}] the terminal opened {}'s conversation", owner.id);
+                    }
+                })
+            }
             // Review comments carried by this turn's message are what it should answer.
             Update::TurnStarted { text } => with_store(&store, |st| reviews::turn_started(st, &id, &text)),
             Update::TurnEnded { reply } => {
@@ -168,6 +174,14 @@ mod tests {
         assert_eq!(events[0].payload, json!({ "status": "RUNNING", "sessionId": id }));
         assert_eq!(events[1].name, "session-mode");
         assert_eq!(events[1].payload["mode"], "plan");
+    }
+
+    #[test]
+    fn a_new_conversation_is_saved_for_the_next_launch() {
+        let (store, id, emit, _rx) = setup();
+        let mut record = recorder(store.clone(), emit, &id);
+        record(Update::ConversationChanged("after-clear".into()));
+        assert_eq!(store.lock().unwrap().get_session(&id).unwrap().claude_session_id, "after-clear");
     }
 
     #[test]

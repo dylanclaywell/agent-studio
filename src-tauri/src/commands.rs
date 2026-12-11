@@ -725,13 +725,15 @@ pub fn open_terminal(
     let receiver = hooks.inner().clone();
     let relay_last = relay.clone();
     let alive = Arc::new(AtomicBool::new(true));
-    let (id, claude_id) = (session.id.clone(), session.claude_session_id.clone());
+    let id = session.id.clone();
     let (tracker_last, has_changes_last, alive_last) = (tracker.clone(), has_changes.clone(), alive.clone());
     let opened = terminals.open(&session_id, cmd, cols, rows, move || {
         alive_last.store(false, Ordering::Relaxed);
         receiver.unregister(&id);
-        // A conversation started in the terminal is resumed by the next launch.
-        if has_conversation(&claude_id)
+        // A conversation started in the terminal is resumed by the next launch. It's
+        // looked up again: `/clear` or `/resume` may have moved the session to another.
+        let claude_id = store.lock().ok().and_then(|s| s.get_session(&id).ok()).map(|s| s.claude_session_id);
+        if claude_id.is_some_and(|c| has_conversation(&c))
             && let Ok(s) = store.lock()
         {
             let _ = s.mark_conversation_started(&id);
