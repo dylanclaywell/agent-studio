@@ -25,7 +25,6 @@
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
-- [ ] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 - [ ] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 
 ## DONE
@@ -35,6 +34,7 @@
 - [x] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
 - [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
+- [x] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 
 ## CLOSED
 
@@ -353,7 +353,7 @@ Rejected: reading the rendered terminal screen to see whether the prompt row is 
 
 <a id="task-31"></a>
 ### #31: Resume the conversation the terminal was last in, not the one the session started with
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-11
 * **Epic:** #3
 * **Description:** The app picks a session's `claude_session_id` once, at creation (`store.rs`), and every launch runs `--resume <that id>` (`commands.rs`, `resume:`). Inside the terminal, `/clear` and `/resume` switch Claude Code to a different conversation with a new session ID. Hooks carry that new `session_id`, but the app routes hooks by its own session ID in the URL and ignores it. The transcript path does follow, since it's re-read from each hook. So after a `/clear`, stopping and restarting the session brings back the conversation it started with, possibly days old. This is most noticeable on the PM session, which is long-lived and cleared often, but it affects feature sessions too.
@@ -362,6 +362,7 @@ Fix: when a hook's `session_id` differs from the stored `claude_session_id`, upd
 - Don't take over another session's conversation. If the new ID belongs to another app session, `/resume` was used to open that session's conversation, and adopting it would put two writers on one conversation. `claude_session_id` is UNIQUE, so the update would fail anyway. Keep the stored ID and create an attention item; don't fail silently.
 - Outbox and in-flight messages are keyed by the app's session ID; add a test that they survive the switch.
 Rejected: always starting the PM agent in a fresh conversation. That would lose the PM agent's context on every app restart or crash, not only by choice. A "New conversation" button on the PM session could come later as a separate task.
+* **Resolution:** The app follows /clear and /resume: it reads the new transcript and saves the new conversation ID, so the next launch resumes the conversation the terminal was last in. A /resume into another session's conversation keeps the session's own ID, opens a FOREIGN_CONVERSATION item, drops the terminal's input, holds its outbox, and covers the terminal with a panel whose only action is "Restart this session". Hook capture in tests/fixtures/hooks/clear-and-resume.jsonl.
 
 <a id="task-32"></a>
 ### #32: Show slice progress from the session's spec on its dashboard card
