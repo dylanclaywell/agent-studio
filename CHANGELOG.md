@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.6.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.5.0...agent-studio-v0.6.0) (2026-12-11)
+
+
+### Features
+
+* add a Conversation view of a session's reviews and threads, replacing the outdated comments list ([d51e948](https://github.com/dylanclaywell/agent-studio/commit/d51e9485199579d611fe6344c7d57b2bfe01ad01))
+* add Stop all to the Run panel, stopping every running command of the session ([29744a3](https://github.com/dylanclaywell/agent-studio/commit/29744a37fc2806acbc1d319d2663f0576c37f3eb))
+* filter resolved threads, reopen them, and count unanswered ones in the Conversation view ([6209233](https://github.com/dylanclaywell/agent-studio/commit/620923325ff9d2b79c86ba6a6d3d5768804a8375))
+* go back to the session list after ending the agent ([1d21638](https://github.com/dylanclaywell/agent-studio/commit/1d21638315d07832771e74e14f74a3781826e3d8))
+* list a repository's running commands on its page, with Stop per command and Stop all across sessions ([12c3f71](https://github.com/dylanclaywell/agent-studio/commit/12c3f71314d6703af572d8b87c3a002a815f3913))
+* list a session's reviews and reopen resolved comments ([dabf702](https://github.com/dylanclaywell/agent-studio/commit/dabf702ec7060f321c4bae226a2934263d72f7bf))
+* record whether a submitted review was an approval ([b07885b](https://github.com/dylanclaywell/agent-studio/commit/b07885b3c51a4ba4df26f91e1823b08ddea3cd5b))
+
+
+### Bug Fixes
+
+* don't hold the store lock while placing review comments ([61dbdab](https://github.com/dylanclaywell/agent-studio/commit/61dbdab2989cd6f9a2d7e7fc5736d67105a0754a))
+* don't hold the store lock while the comment commands run git ([af857b0](https://github.com/dylanclaywell/agent-studio/commit/af857b09e4fd12d6c9acffcb9dc921c382e77846))
+* keep a session's status when ending an agent that's at rest ([fe1fae1](https://github.com/dylanclaywell/agent-studio/commit/fe1fae1694c4719a5f2d8cd6cb4661d14842eb0e))
+* let git handle paths over 260 characters on Windows ([2010676](https://github.com/dylanclaywell/agent-studio/commit/2010676de09d3f79b77fba27d643d53b6fffd449))
+* run the repository and session commands off the main thread, without the store locked during git ([6200f81](https://github.com/dylanclaywell/agent-studio/commit/6200f8188ad4aa4872f59539d4edbe3e27983ee2))
+* show that a picked file is loading instead of leaving the last diff up ([d499bd0](https://github.com/dylanclaywell/agent-studio/commit/d499bd035368f7f434fbace22d5b5cbc098d5dd2))
+* show the diff view's error, binary and too-large messages instead of the last file's diff ([33f03e4](https://github.com/dylanclaywell/agent-studio/commit/33f03e47512857cafc8e2ec314dde4218ccd7561))
+
+
+### Performance
+
+* read each change set and file once when placing review comments ([3725a7a](https://github.com/dylanclaywell/agent-studio/commit/3725a7a0aae0ebd6d4a34855d9dc9296a1d94d63))
+
+
+### Refactors
+
+* move the review thread card out of DiffView so other views can use it ([007e620](https://github.com/dylanclaywell/agent-studio/commit/007e620dbffcfed561286fff481433a91a4390ed))
+
 ## [0.5.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.4.0...agent-studio-v0.5.0) (2026-12-10)
 
 
