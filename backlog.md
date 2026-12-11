@@ -21,12 +21,13 @@
 - [ ] [#19: Run tests and type-checks in CI](#task-19)
 - [ ] [#20: Confirm auto-update from 0.3.0](#task-20)
 - [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
-- [ ] [#23: Tell feature sessions how to plan, with an editable default plan prompt](#task-23)
+- [ ] [#23: Ship a generic, editable planning flow to feature sessions as an app plugin](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
 - [ ] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
 - [ ] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
+- [ ] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 
 ## DONE
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
@@ -220,22 +221,32 @@ Built (2026-12-09): each tab runs its command in PowerShell (`-NoExit -EncodedCo
 Later, if needed: suggest commands from `package.json` scripts, `launchSettings.json` or `.vscode/tasks.json`; run tabs inside the app with stop and restart, stopped automatically before teardown (now #27).
 
 <a id="task-23"></a>
-### #23: Tell feature sessions how to plan, with an editable default plan prompt
+### #23: Ship a generic, editable planning flow to feature sessions as an app plugin
 * **Status:** TODO
 * **Created:** 2026-12-09
 * **Epic:** #3
-* **Description:** The Plan panel shows specs from `.claude/specs/`, but nothing the app sends tells the agent to write one: a feature session's appended system prompt is only the review protocol (`reviews::SYSTEM_PROMPT`). Only repositories whose own CLAUDE.md or commands say so (ResearchFunding's `/start-task`) produce a plan the panel can show. Ship a default plan prompt, appended to every feature session's system prompt, and let the user edit it from the Settings dialog.
-Default prompt, modeled on ResearchFunding's `current-feature.md` flow:
-- Before writing code, write the plan to `.claude/specs/current-feature.md` in the worktree: objective and acceptance criteria, then small slices that each build, test and commit on their own, each with its verification steps, as `- [ ]` checkboxes.
-- Present the plan and wait for the user's approval before the first slice.
-- Work one slice at a time, mark it `[x]` when committed, and stop for approval before the next.
-- Where the repository's CLAUDE.md or commands define their own planning flow, follow those instead.
-Decided:
-- Settings has a "Plan prompt" entry that opens an editor (in-app text area, or the file in the user's editor) with a "Reset to default" action. The edited text is stored in the app's data, not in any repository.
-- Pass it, together with the review protocol, through `--append-system-prompt-file` rather than `--append-system-prompt`: user-written text can hold quotes, percent signs and newlines, which today's one-line rule forbids, and a file path also goes through an npm `.cmd` shim, where the inline prompt is currently dropped (#18).
+* **Description:** The Plan panel shows specs from `.claude/specs/`, but nothing the app sends tells the agent to write one: a feature session's appended system prompt is only the review protocol (`reviews::SYSTEM_PROMPT`) plus the scratchpad sentence, and the scratchpad sentence ("working notes") may even pull plans away from the panel. Only repositories whose own CLAUDE.md or commands say so (ResearchFunding's `/start-task`) produce a plan the panel can show.
+Ship an opinionated but generic planning flow, a generalization of ResearchFunding's `.claude/commands` (`start-task`, `build-chunk`, `review-chunk`, `ship-chunk`), as skills in a plugin the app owns, and let the user edit it.
+Decided (2026-12-11):
+- **Delivery: a plugin passed with `--plugin-dir`, not the system prompt and not files in the worktree.** The app keeps the plugin in its app data folder (e.g. `%APPDATA%\com.agentstudio.desktop\plugin\`) and passes `--plugin-dir <path>` on every feature-session launch. Skills cost only their name and description in context until invoked, which keeps the always-on prompt short. Copying into worktrees was rejected: untracked files would show in the review diff and could be committed, clash with a repo's own `.claude/commands`, and go stale after an edit.
+- **The system prompt gets one or two sentences only**, roughly: "Plans go in `.claude/specs/<task#>-<slug>.md`. Use the `agent-studio:plan` skill unless this repository defines its own planning flow." Short and fixed, so it stays inline (`--append-system-prompt`); the earlier idea of `--append-system-prompt-file` is no longer needed for this.
+- **Four skills:** `plan`, `build-slice`, `review-slice`, `ship-slice`. `complete-feature` is dropped: the app's Merge action (§5.7) does that, and drift sweeps stay repository-specific.
+  - `plan`: gather context, write the spec, present it, and wait for approval. Spec shape: Objective, Out of scope, Acceptance criteria, Design decisions to confirm, Slices as `### [ ] Slice N — title` each with its own Verify steps, Risks.
+  - `build-slice`: implement the first unchecked slice, run the repository's gate (commands come from its CLAUDE.md, never assumed), fix failures a bounded number of times, run `review-slice`, then hand off.
+  - `review-slice`: **kept** (it catches real issues): read-only review of the uncommitted diff against the spec's current slice (scope creep, half-finished later slices) and the repository's CLAUDE.md, read rather than recalled; findings as Critical / Warning / Passed with `file:line — problem — fix`; ask before folding fixes in.
+  - Handoff format (from `build-chunk`): one opening line; anything recorded (backlog items, spec changes); the gate as actual numbers; files "in order of interest", one sentence each, pointing the user to Agent Studio's review screen; manual check steps, or a plain statement that the slice has no user-visible behavior.
+  - `ship-slice`: whole-changeset `git status`/`git diff`, a Conventional Commit message drafted, commit only after explicit approval, mark the slice `[x]`, stop before the next slice. Never push.
+- **Spec files are named per feature** (`<task#>-<slug>.md`), not a single `current-feature.md` slot: a worktree holds one feature, and the Plan panel already shows the newest.
+- **The repository's own flow wins.** Where its CLAUDE.md or commands define planning (ResearchFunding), follow those; both sets are available. So no per-repository override is needed for this (#14 stays separate).
+- **Editing:** Settings has a "Planning skills" entry that opens the plugin's skill files (in-app editor or the user's editor) with "Reset to default", which restores the copies shipped with the app. Edits live in app data, never in a repository, and apply to every repository.
+- **New-session dialog** pre-fills the first message with `/agent-studio:plan` (plus the task number when started from a backlog item), matching §5.1's "the initial prompt is typically a planning skill invocation".
 - Not for the project manager session: it plans in the backlog, not in specs.
-To verify first: CLI 2.1.341's `--help` names `--append-system-prompt[-file]` only inside the `--bare` description, not as its own flag; confirm with a real launch that the file variant works in an interactive session.
-Open: a per-repository override (relates to #14); whether resumed sessions get the edited prompt or keep the one they started with.
+Slices:
+1. **Verify the CLI first** (2.1.346 lists `--plugin-dir` in `--help`; nothing else confirmed). With a hand-made plugin and a real interactive launch, confirm: the manifest format and folder layout; that plugin skills are named `agent-studio:<skill>`; that the model invokes `plan` on its own from its description; whether an edited skill takes effect in a running session or only after relaunch; that the path survives the npm `.cmd` shim. Record findings in the design doc before building.
+2. Ship the default plugin with the app, install it into app data on first run, pass `--plugin-dir` on feature-session launches, and add the one-line specs sentence to the system prompt.
+3. Settings editor with Reset to default.
+4. New-session dialog pre-fill.
+Open: whether a plugin update shipped with a new app version overwrites a user's edited skills (probably keep edits and offer a diff or reset); whether the scratchpad sentence should say plans don't belong there.
 
 <a id="task-24"></a>
 ### #24: Don't leave a stuck "Interrupted" error after closing the app
@@ -351,6 +362,19 @@ Fix: when a hook's `session_id` differs from the stored `claude_session_id`, upd
 - Don't take over another session's conversation. If the new ID belongs to another app session, `/resume` was used to open that session's conversation, and adopting it would put two writers on one conversation. `claude_session_id` is UNIQUE, so the update would fail anyway. Keep the stored ID and create an attention item; don't fail silently.
 - Outbox and in-flight messages are keyed by the app's session ID; add a test that they survive the switch.
 Rejected: always starting the PM agent in a fresh conversation. That would lose the PM agent's context on every app restart or crash, not only by choice. A "New conversation" button on the PM session could come later as a separate task.
+
+<a id="task-32"></a>
+### #32: Show slice progress from the session's spec on its dashboard card
+* **Status:** TODO
+* **Created:** 2026-12-11
+* **Epic:** #3
+* **Description:** Each session's dashboard card shows a progress line read from its spec, e.g. "Slice 3 of 5 · Lexical search on the same filter", so the user sees how far each agent has got without opening its Plan panel.
+- Source: the newest spec in the worktree's `.claude/specs/`, the same file the Plan panel shows (`specs::list_specs`).
+- Parsing: each `### [ ] Slice …` / `### [x] Slice …` heading is one slice; checked ones are done, the first unchecked one is current, and its title is shown. Headings without a checkbox (ResearchFunding's "Slice 4 background") don't count. Parse defensively: no spec, no checkbox headings or anything unexpected means no progress line, never an error.
+- Refresh when the session's status changes, the trigger the Plan panel already reloads on; no file watcher.
+- Shape: a Rust parser with unit tests against sample specs (including ResearchFunding's #356 layout), a progress field on the session summary, one line on the card.
+- Not for the project manager session.
+Builds on #23, which makes this spec format the default everywhere. It works without #23 for repositories that already write `### [x] Slice` headings (ResearchFunding).
 
 ## Epics
 
