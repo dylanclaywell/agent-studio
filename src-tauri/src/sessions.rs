@@ -65,6 +65,9 @@ pub enum Update {
     },
     /// A turn ended in an error the user should see (an attention item).
     TurnFailed(String),
+    /// The terminal switched to another conversation (`/clear` or `/resume`), with this
+    /// Claude session ID.
+    ConversationChanged(String),
 }
 
 /// Saves each update for the session to the store and passes it on to the frontend.
@@ -93,6 +96,7 @@ pub fn recorder(store: Arc<Mutex<Store>>, emit: Emitter, session_id: &str) -> im
             }
             // Reported as attention items (below).
             Update::PermissionPending(_) | Update::PermissionResolved { .. } | Update::TurnFailed(_) => Ok(()),
+            Update::ConversationChanged(_) => Ok(()),
             // Review comments carried by this turn's message are what it should answer.
             Update::TurnStarted { text } => with_store(&store, |st| reviews::turn_started(st, &id, &text)),
             Update::TurnEnded { reply } => {

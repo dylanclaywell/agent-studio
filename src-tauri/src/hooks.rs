@@ -185,9 +185,16 @@ pub struct HookTracker {
     /// The agent has started and can take input (`SessionStart`, after any trust dialog).
     ready: bool,
     transcript: Option<PathBuf>,
+    /// The Claude session ID of the conversation the terminal is in.
+    conversation: Option<String>,
 }
 
 impl HookTracker {
+    /// A tracker for a terminal launched into this conversation (its Claude session ID).
+    pub fn for_conversation(claude_session_id: &str) -> HookTracker {
+        HookTracker { conversation: Some(claude_session_id.to_string()), ..HookTracker::default() }
+    }
+
     /// The updates a hook input means. `has_changes` decides, when a turn ends, between
     /// ready for review and idle.
     pub fn on_hook(&mut self, input: &Value, has_changes: &dyn Fn() -> bool) -> Vec<Update> {
@@ -199,8 +206,18 @@ impl HookTracker {
             self.mode = Some(mode.to_string());
             updates.push(Update::Mode(mode.to_string()));
         }
-        if self.transcript.is_none() {
-            self.transcript = field("transcript_path").map(PathBuf::from);
+        // `/clear` and `/resume` switch the terminal to another conversation; its
+        // `SessionStart` (and every hook after it) carries the new ID and transcript.
+        if let Some(path) = field("transcript_path") {
+            self.transcript = Some(PathBuf::from(path));
+        }
+        if let Some(id) = field("session_id")
+            && self.conversation.as_deref() != Some(id)
+        {
+            if self.conversation.is_some() {
+                updates.push(Update::ConversationChanged(id.to_string()));
+            }
+            self.conversation = Some(id.to_string());
         }
         match field("hook_event_name").unwrap_or("") {
             "SessionStart" => self.ready = true,
@@ -425,6 +442,7 @@ mod tests {
             Update::PermissionResolved { request_id } => format!("resolved {request_id}"),
             Update::TurnFailed(m) => format!("failed {m}"),
             Update::TurnStarted { text } => format!("started {}", text.len()),
+            Update::ConversationChanged(id) => format!("conversation {id}"),
             Update::TurnEnded { reply } => match reply {
                 Some(r) => format!("ended {}", r.len()),
                 None => "ended -".into(),
@@ -673,6 +691,38 @@ x
             "a x b"
         );
         assert_eq!(unwrap_pasted("<pasted_content id=\"1\">unclosed"), "<pasted_content id=\"1\">unclosed");
+    }
+
+    const CLEAR_AND_RESUME: &str = include_str!("../tests/fixtures/hooks/clear-and-resume.jsonl");
+
+    #[test]
+    fn clear_and_resume_switch_the_conversation_and_its_transcript() {
+        // Recorded: start in A, `/clear` into B, `/resume` back to A, `/exit`.
+        let (a, b) = ("11111111-2222-4333-8444-555555555503", "11111111-2222-4333-8444-555555555504");
+        let transcript = |id: &str| format!("C:\\Users\\USER\\.claude\\projects\\C--work-sandbox\\{id}.jsonl");
+        let mut t = HookTracker::for_conversation(a);
+        let mut seen = Vec::new();
+        for line in CLEAR_AND_RESUME.lines().filter(|l| !l.trim().is_empty()) {
+            let input: Value = serde_json::from_str(line).unwrap();
+            let out = run(&mut t, &input, false);
+            let event = input["hook_event_name"].as_str().unwrap();
+            let id = input["session_id"].as_str().unwrap();
+            seen.extend(out.into_iter().filter(|u| u.starts_with("conversation")));
+            if event != "SessionEnd" {
+                assert!(t.ready(), "{event}: ready again at once");
+                assert_eq!(t.transcript_path(), Some(Path::new(&transcript(id))), "{event} in {id}");
+            }
+        }
+        assert_eq!(seen, [format!("conversation {b}"), format!("conversation {a}")]);
+    }
+
+    #[test]
+    fn the_first_conversation_seen_is_the_one_launched() {
+        let mut t = HookTracker::default();
+        let start = json!({ "hook_event_name": "SessionStart", "session_id": "x" });
+        assert!(run(&mut t, &start, false).is_empty());
+        let other = json!({ "hook_event_name": "SessionStart", "session_id": "y" });
+        assert_eq!(run(&mut t, &other, false), ["conversation y"]);
     }
 
     #[test]

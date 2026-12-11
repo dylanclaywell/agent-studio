@@ -680,7 +680,7 @@ pub fn open_terminal(
     let (worktree, base, is_pm) = (session.worktree_path.clone(), session.base_branch.clone(), pm::is_pm(&session));
     let has_changes =
         Arc::new(move || !is_pm && git::has_changes(Path::new(&worktree), &base).unwrap_or(false));
-    let tracker = Arc::new(Mutex::new(HookTracker::default()));
+    let tracker = Arc::new(Mutex::new(HookTracker::for_conversation(&session.claude_session_id)));
     let apply = Arc::new(Mutex::new(sessions::recorder(
         store.inner().clone(),
         emitter.inner().clone(),
