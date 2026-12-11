@@ -20,7 +20,7 @@ use crate::review::{self, BranchCommit, ChangeSet, FileDiff, Range};
 use crate::reviews::{self, Review, Submitted, ThreadReplySent};
 use crate::scratchpad;
 use crate::settings::{self, SettingsFile, SettingsKind};
-use crate::specs::{self, SpecFile};
+use crate::specs::{self, SliceProgress, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
 use crate::{backlog, git, intake, launch, modes, pm, run};
@@ -250,6 +250,19 @@ pub fn list_sessions(
 pub fn list_specs(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<SpecFile>> {
     let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
     specs::list_specs(Path::new(&worktree))
+}
+
+/// How far the session has got through the slices of its newest spec, for its dashboard
+/// card. None for the project manager, and whenever there's no spec with checkbox slices.
+#[tauri::command(async)]
+pub fn spec_progress(store: State<'_, StoreState>, session_id: String) -> AppResult<Option<SliceProgress>> {
+    spec_progress_impl(&store, &session_id)
+}
+
+/// Reads the spec without the store locked.
+pub fn spec_progress_impl(store: &Mutex<Store>, session_id: &str) -> AppResult<Option<SliceProgress>> {
+    let session = guard(store)?.get_session(session_id)?;
+    Ok(if pm::is_pm(&session) { None } else { specs::progress(Path::new(&session.worktree_path)) })
 }
 
 /// One spec file's text, by file name.
@@ -1077,6 +1090,25 @@ mod tests {
         assert!(create_session_impl(&store, &r.id, "feat/x", None, Some("plan"), None, None).is_err());
         assert!(!repo.path().join(".claude").exists());
         assert!(store.lock().unwrap().list_sessions(None).unwrap().iter().all(pm::is_pm));
+    }
+
+    #[test]
+    fn spec_progress_reads_a_feature_spec_but_not_the_project_managers() {
+        let store = new_store();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+        let s = create_session_impl(&store, &r.id, "feat/x", None, None, None, None).unwrap();
+        let spec = "### [x] Slice 1 — A\n### [ ] Slice 2 — B\n";
+        for dir in [Path::new(&s.worktree_path), repo.path()] {
+            std::fs::create_dir_all(dir.join(specs::SPECS_DIR)).unwrap();
+            std::fs::write(dir.join(specs::SPECS_DIR).join("plan.md"), spec).unwrap();
+        }
+
+        let progress = spec_progress_impl(&store, &s.id).unwrap().unwrap();
+        assert_eq!((progress.total, progress.current.unwrap().number), (2, 2));
+        let sessions = store.lock().unwrap().list_sessions(None).unwrap();
+        let pm = sessions.iter().find(|s| pm::is_pm(s)).unwrap();
+        assert_eq!(spec_progress_impl(&store, &pm.id).unwrap(), None);
     }
 
     #[test]

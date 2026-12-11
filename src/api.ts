@@ -22,6 +22,7 @@ import type {
   Session,
   SettingsFile,
   SettingsKind,
+  SliceProgress,
   SpecFile,
   WorktreePlan,
 } from "./types";
@@ -67,6 +68,10 @@ export const api = {
   listSpecs: (sessionId: string) => invoke<SpecFile[]>("list_specs", { sessionId }),
 
   readSpec: (sessionId: string, name: string) => invoke<string>("read_spec", { sessionId, name }),
+
+  /** How far the session is through its newest spec's slices; null for the project
+   *  manager or when there is no spec with checkbox slices. */
+  specProgress: (sessionId: string) => invoke<SliceProgress | null>("spec_progress", { sessionId }),
 
   /** The session's changes against the merge base with its base branch, or a range of them. */
   listChanges: (sessionId: string, range?: ReviewRange) =>

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { modeLabel, sessionName, type Session } from "../types";
+import { api } from "../api";
+import { progressLine, progressPercent } from "../plan";
+import { modeLabel, sessionName, type Session, type SliceProgress } from "../types";
 import type { AttentionItem, AttentionKind } from "../events";
 import { Bot, FolderOpen, GitCompare, Trash2 } from "@lucide/vue";
 
@@ -38,6 +40,21 @@ const KINDS: Record<AttentionKind, { label: string; edge: string; text: string }
 };
 
 const isPm = computed(() => props.session.kind === "pm");
+
+// The slice the agent is on, from its newest spec. Reloaded when the status changes,
+// the same trigger as the Plan panel; only the latest load may set it.
+const progress = ref<SliceProgress | null>(null);
+let latestLoad = 0;
+watch(
+  () => [props.session.id, props.session.status] as const,
+  async ([id]) => {
+    if (isPm.value) return;
+    const run = ++latestLoad;
+    const p = await api.specProgress(id).catch(() => null);
+    if (run === latestLoad) progress.value = p;
+  },
+  { immediate: true },
+);
 /** Items arrive most urgent first, so the first one colours the card. */
 const urgent = computed(() => (props.items.length ? KINDS[props.items[0].kind] : null));
 const reviewReady = computed(() => props.items.some((i) => i.kind === "REVIEW_READY"));
@@ -86,6 +103,25 @@ const action =
             from {{ session.baseBranch }} · {{ modeLabel(session.workingMode) }} ·
             {{ session.copiedFiles.length }} file{{ session.copiedFiles.length === 1 ? "" : "s" }} copied
           </template>
+        </div>
+        <div v-if="progress" class="mt-1">
+          <div class="truncate text-sm" :title="progressLine(progress)">{{ progressLine(progress) }}</div>
+          <div
+            class="mt-1 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-ink-200 dark:bg-ink-700"
+            role="progressbar"
+            :aria-valuenow="progress.done"
+            aria-valuemin="0"
+            :aria-valuemax="progress.total"
+            :aria-label="`${progress.done} of ${progress.total} slices done`"
+          >
+            <!-- Not the accent: a user's accent (orange, red) can read as a warning. Done is
+                 the same green as "Ready". -->
+            <div
+              class="h-full rounded-full"
+              :class="progress.current ? 'bg-ink-500 dark:bg-ink-400' : 'bg-emerald-500'"
+              :style="{ width: `${progressPercent(progress)}%` }"
+            />
+          </div>
         </div>
         <div class="mt-0.5 truncate font-mono text-xs text-ink-500" :title="session.worktreePath">
           {{ session.worktreePath }}

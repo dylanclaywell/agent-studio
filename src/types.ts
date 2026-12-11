@@ -84,6 +84,16 @@ export interface SpecFile {
   size: number;
 }
 
+/** How far a session is through the slices of its newest spec (specs.rs). */
+export interface SliceProgress {
+  /** Slice headings with a checkbox, checked or not. */
+  total: number;
+  /** The checked ones, wherever they are. */
+  done: number;
+  /** The first unchecked slice, numbered from 1 by its place; null when all are checked. */
+  current: { number: number; title: string } | null;
+}
+
 /** A Claude settings file that applies to a session (settings.rs). */
 export type SettingsKind = "user" | "project" | "local" | "mcp";
 

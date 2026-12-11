@@ -131,6 +131,7 @@ pub fn run() {
             commands::list_sessions,
             commands::list_attention,
             commands::list_specs,
+            commands::spec_progress,
             commands::read_spec,
             commands::list_changes,
             commands::list_commits,
