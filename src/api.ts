@@ -181,6 +181,8 @@ export const api = {
 
   /** Ends the terminal's agent process; `terminal-exited` follows. */
   closeTerminal: (sessionId: string) => invoke<void>("close_terminal", { sessionId }),
+  /** Ends the terminal's agent process and resolves once it has, so it can start again. */
+  endTerminal: (sessionId: string) => invoke<void>("end_terminal", { sessionId }),
 };
 
 /** Backend errors arrive as plain strings; anything else is stringified. */

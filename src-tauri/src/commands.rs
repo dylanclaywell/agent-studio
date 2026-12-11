@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use tauri::State;
 
-use crate::attention::AttentionItem;
+use crate::attention::{self, AttentionItem};
 use crate::hooks::{HookReceiver, HookTracker, TranscriptTail};
 use crate::outbox::{Courier, Outgoing};
 use crate::error::{AppError, AppResult};
-use crate::sessions::{self, Update, status};
+use crate::sessions::{self, AppEvent, Update, status};
 use crate::run::RunManager;
 use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
@@ -696,14 +696,25 @@ pub fn open_terminal(
     };
     // Updates go to the session; the outbox hears what the agent is doing, so it knows
     // when a review can be sent.
+    // A terminal in another session's conversation (an open item, made as the switch
+    // was saved) takes nothing from the app or the user until it restarts.
     let relay = {
         let (send, courier, id) = (send.clone(), courier.inner().clone(), session_id.clone());
+        let store = store.inner().clone();
         move |updates: Vec<Update>, ready: bool, busy: bool| {
             let prompt = updates.iter().find_map(|u| match u {
                 Update::TurnStarted { text } => Some(text.clone()),
                 _ => None,
             });
+            let switched = updates.iter().any(|u| matches!(u, Update::ConversationChanged(_)));
             send(updates);
+            if switched {
+                let foreign = store
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.open_attention_of_kind(&id, attention::kind::FOREIGN_CONVERSATION).ok().flatten());
+                courier.set_blocked(&id, foreign.is_some());
+            }
             if let Some(prompt) = prompt {
                 courier.on_prompt(&id, &prompt);
             }
@@ -723,6 +734,7 @@ pub fn open_terminal(
 
     let store = store.inner().clone();
     let receiver = hooks.inner().clone();
+    let (courier_last, emit_last) = (courier.inner().clone(), emitter.inner().clone());
     let relay_last = relay.clone();
     let alive = Arc::new(AtomicBool::new(true));
     let id = session.id.clone();
@@ -737,6 +749,12 @@ pub fn open_terminal(
             && let Ok(s) = store.lock()
         {
             let _ = s.mark_conversation_started(&id);
+        }
+        // It's no longer in another session's conversation.
+        courier_last.set_blocked(&id, false);
+        let resolved = store.lock().ok().and_then(|s| attention::conversation_switched(&s, &id, None).ok());
+        for item in resolved.unwrap_or_default() {
+            emit_last(AppEvent { name: "attention-changed", payload: serde_json::json!({ "item": item, "sessionId": id }) });
         }
         let updates = tracker_last.lock().map(|mut t| t.on_exit(&*has_changes_last));
         relay_last(updates.unwrap_or_default(), false, false);
@@ -788,6 +806,10 @@ pub fn write_terminal(
     session_id: String,
     data: String,
 ) -> AppResult<()> {
+    // In another session's conversation: kept out of it (the view says so).
+    if courier.is_blocked(&session_id) {
+        return Ok(());
+    }
     courier.on_input(&session_id, &data);
     terminals.write(&session_id, data.as_bytes())
 }
@@ -824,6 +846,13 @@ pub fn resize_terminal(
 #[tauri::command]
 pub fn close_terminal(terminals: State<'_, TerminalManager>, session_id: String) -> AppResult<()> {
     terminals.close(&session_id)
+}
+
+/// Ends the session's terminal process and returns once it has, its exit handled, so
+/// the agent can be started again at once. Runs off the main thread.
+#[tauri::command(async)]
+pub fn end_terminal(terminals: State<'_, TerminalManager>, session_id: String) -> AppResult<()> {
+    terminals.close_and_wait(&session_id, Duration::from_secs(10))
 }
 
 fn lock<'a>(store: &'a State<'_, StoreState>) -> AppResult<std::sync::MutexGuard<'a, Store>> {

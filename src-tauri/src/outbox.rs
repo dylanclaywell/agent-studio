@@ -48,6 +48,8 @@ pub enum Hold {
     Typing,
     /// A message was just sent and hasn't shown up yet.
     Sending,
+    /// The terminal is in another session's conversation.
+    Blocked,
 }
 
 /// One session's outgoing messages and what the app knows about its input box.
@@ -59,6 +61,8 @@ pub struct Outbox {
     typed: usize,
     /// The input changed in a way `typed` can't follow, until Enter or Ctrl+C.
     unknown: bool,
+    /// The terminal is in another session's conversation: nothing goes in.
+    blocked: bool,
     queue: VecDeque<Outgoing>,
     in_flight: Option<(Outgoing, Instant)>,
 }
@@ -66,6 +70,15 @@ pub struct Outbox {
 impl Outbox {
     pub fn push(&mut self, message: Outgoing) {
         self.queue.push_back(message);
+    }
+
+    /// Whether the terminal is in another session's conversation.
+    pub fn set_blocked(&mut self, blocked: bool) {
+        self.blocked = blocked;
+    }
+
+    pub fn is_blocked(&self) -> bool {
+        self.blocked
     }
 
     /// The agent's state, from its hooks: started, and whether a turn is running.
@@ -130,6 +143,8 @@ impl Outbox {
             Some(Hold::Sending)
         } else if self.queue.is_empty() {
             None
+        } else if self.blocked {
+            Some(Hold::Blocked)
         } else if !self.ready {
             Some(Hold::Starting)
         } else if self.busy {
@@ -144,7 +159,7 @@ impl Outbox {
     /// Puts the message in flight back at the front of the queue, if the agent or the
     /// input changed before it was pasted. Returns whether one was put back.
     pub fn requeue_if_held(&mut self) -> bool {
-        let clear = self.ready && !self.busy && !self.is_dirty();
+        let clear = self.ready && !self.busy && !self.is_dirty() && !self.blocked;
         if clear {
             return false;
         }
@@ -293,6 +308,17 @@ impl Courier {
         self.pump(session_id);
     }
 
+    /// The terminal is in (or has left) another session's conversation: while it is,
+    /// nothing is sent to it.
+    pub fn set_blocked(&self, session_id: &str, blocked: bool) {
+        self.with(session_id, |o| o.set_blocked(blocked));
+        self.pump(session_id);
+    }
+
+    pub fn is_blocked(&self, session_id: &str) -> bool {
+        self.with(session_id, |o| o.is_blocked()).unwrap_or(false)
+    }
+
     pub fn on_input(&self, session_id: &str, data: &str) {
         self.with(session_id, |o| o.on_input(data));
         self.pump(session_id);
@@ -312,6 +338,9 @@ impl Courier {
 
     /// Puts a waiting message in the input box for the user to send (no Enter).
     pub fn put_in_input(&self, session_id: &str, id: &str) -> AppResult<()> {
+        if self.is_blocked(session_id) {
+            return Err(AppError::Invalid("the terminal is in another session's conversation".into()));
+        }
         let message = self
             .with(session_id, |o| o.take(id))
             .flatten()
@@ -623,6 +652,21 @@ mod tests {
         assert_eq!(o.on_prompt(inputs[prompt_in_b]["prompt"].as_str().unwrap()), Some(sent));
         feed(&mut o, prompt_in_b..inputs.len());
         assert_eq!(o.waiting().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["r2"]);
+    }
+
+    #[test]
+    fn nothing_goes_while_the_terminal_is_in_another_sessions_conversation() {
+        let now = Instant::now();
+        let mut o = Outbox::default();
+        o.set_agent(true, false);
+        o.push(msg("r1", "a"));
+        o.take_next(now).unwrap();
+        o.set_blocked(true);
+        assert!(o.requeue_if_held(), "in flight when it switched");
+        assert_eq!(o.hold(), Some(Hold::Blocked));
+        assert!(o.take_next(now).is_none());
+        o.set_blocked(false);
+        assert_eq!(o.take_next(now).map(|m| m.id), Some("r1".into()));
     }
 
     #[test]

@@ -11,7 +11,7 @@ export interface PermissionRequest {
   toolUseId: string | null;
 }
 
-export type AttentionKind = "PERMISSION" | "QUESTION" | "ERROR" | "REVIEW_READY";
+export type AttentionKind = "PERMISSION" | "QUESTION" | "ERROR" | "FOREIGN_CONVERSATION" | "REVIEW_READY";
 
 /** Something waiting on the user (src-tauri/src/attention.rs). */
 export interface AttentionItem {

@@ -49,7 +49,7 @@ async function sendNow() {
       {{ sendAnyway.label }}
     </button>
     <button
-      v-if="outbox?.hold !== 'sending'"
+      v-if="outbox?.hold !== 'sending' && outbox?.hold !== 'blocked'"
       class="rounded border border-ink-300 px-2 py-0.5 hover:bg-white dark:border-ink-700 dark:hover:bg-ink-900"
       title="Paste it into the terminal's input box without sending, so you can send it yourself"
       @click="putInInput"

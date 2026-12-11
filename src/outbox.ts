@@ -5,7 +5,7 @@ import { reactive } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 
-export type Hold = "starting" | "busy" | "typing" | "sending";
+export type Hold = "starting" | "busy" | "typing" | "sending" | "blocked";
 
 export interface Outbox {
   waiting: { id: string; kind: "review" | "approval" | "reply" | "note" }[];
@@ -59,6 +59,7 @@ export function describeOutbox(o: Outbox | undefined): string | null {
     busy: "will go into the terminal when the agent finishes its turn",
     typing: "is waiting because you have unsent text in the terminal; send or clear it",
     sending: "is being sent into the terminal",
+    blocked: "is held while the terminal is in another session's conversation",
   };
   return `${first}${more} ${o.hold ? when[o.hold] : "is about to go into the terminal"}.`;
 }

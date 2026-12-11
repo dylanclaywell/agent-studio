@@ -7,7 +7,7 @@ import { applyAttentionChange, attention, dropSession, itemsFor, startAttention 
 import { dispatch } from "./sessionEvents";
 import type { AttentionItem, AttentionKind } from "./events";
 
-const PRIORITY: Record<AttentionKind, number> = { PERMISSION: 1, QUESTION: 2, ERROR: 3, REVIEW_READY: 4 };
+const PRIORITY: Record<AttentionKind, number> = { PERMISSION: 1, QUESTION: 2, ERROR: 3, FOREIGN_CONVERSATION: 3, REVIEW_READY: 4 };
 
 function item(id: string, kind: AttentionKind, createdAt: string, sessionId = "s1"): AttentionItem {
   return {

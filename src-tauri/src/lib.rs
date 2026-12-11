@@ -169,6 +169,7 @@ pub fn run() {
             commands::write_terminal,
             commands::resize_terminal,
             commands::close_terminal,
+            commands::end_terminal,
             commands::terminal_outbox,
             commands::put_in_terminal_input,
             commands::send_terminal_outbox_anyway,

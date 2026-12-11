@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::error::AppResult;
 use crate::sessions::{PermissionRequest, Update, status};
-use crate::store::Store;
+use crate::store::{Session, Store};
 
 pub mod kind {
     /// The agent is blocked on a tool permission (including plan approval).
@@ -17,6 +17,9 @@ pub mod kind {
     pub const ERROR: &str = "ERROR";
     /// A turn ended with changes in the worktree.
     pub const REVIEW_READY: &str = "REVIEW_READY";
+    /// The terminal opened (`/resume`) a conversation another session owns. Its input
+    /// is blocked until it restarts on its own.
+    pub const FOREIGN_CONVERSATION: &str = "FOREIGN_CONVERSATION";
 }
 
 /// Lower is more urgent.
@@ -24,7 +27,7 @@ pub fn priority(kind: &str) -> i64 {
     match kind {
         kind::PERMISSION => 1,
         kind::QUESTION => 2,
-        kind::ERROR => 3,
+        kind::ERROR | kind::FOREIGN_CONVERSATION => 3,
         _ => 4,
     }
 }
@@ -180,10 +183,37 @@ pub fn error(store: &Store, session_id: &str, summary: &str) -> AppResult<Vec<At
     Ok(changed)
 }
 
+/// The terminal switched conversations: if it's in one `owner` owns, that's an item;
+/// otherwise an earlier one is resolved.
+pub fn conversation_switched(store: &Store, session_id: &str, owner: Option<&Session>) -> AppResult<Vec<AttentionItem>> {
+    let mut changed = store.resolve_attention_of_kinds(session_id, &[kind::FOREIGN_CONVERSATION])?;
+    if let Some(owner) = owner {
+        let name = owner_name(store, session_id, owner)?;
+        let item = NewItem {
+            payload: serde_json::json!({ "owner": name }),
+            ..NewItem::simple(kind::FOREIGN_CONVERSATION, format!("/resume opened {name}'s conversation"))
+        };
+        changed.push(store.insert_attention(session_id, &item)?);
+    }
+    Ok(changed)
+}
+
+/// The other session, named so it can't be mistaken for this one: every project
+/// manager has the same title, and branch names repeat across repositories.
+fn owner_name(store: &Store, session_id: &str, owner: &Session) -> AppResult<String> {
+    let repo = store.get_repository(&owner.repo_id)?.name;
+    if crate::pm::is_pm(owner) {
+        return Ok(format!("the {repo} project manager"));
+    }
+    let same_repo = store.get_session(session_id)?.repo_id == owner.repo_id;
+    Ok(if same_repo { owner.branch_name.clone() } else { format!("{} in {repo}", owner.branch_name) })
+}
+
 /// Run at startup. No agent survived, so open permissions and questions can't be
-/// answered any more, and sessions that were live get an error item.
+/// answered any more, no terminal is in another session's conversation, and sessions
+/// that were live get an error item.
 pub fn recover(store: &Store) -> AppResult<()> {
-    store.resolve_all_attention_of_kinds(&[kind::PERMISSION, kind::QUESTION])?;
+    store.resolve_all_attention_of_kinds(&[kind::PERMISSION, kind::QUESTION, kind::FOREIGN_CONVERSATION])?;
     for id in store.recover_interrupted_sessions()? {
         error(
             store,
@@ -313,6 +343,34 @@ mod tests {
         assert_eq!(open[0].summary, "The agent's turn failed: rate_limit");
 
         apply(&store, &id, &Update::Status(status::RUNNING)).unwrap();
+        assert!(open_kinds(&store).is_empty());
+    }
+
+    #[test]
+    fn the_other_session_is_named_so_it_cant_be_mistaken_for_this_one() {
+        let (store, id) = store_with_session(status::IDLE);
+        let this_repo = store.get_session(&id).unwrap().repo_id;
+        let other = store.insert_repository("C:\\other", "other", "main").unwrap();
+        let new = |repo_id, branch_name, worktree_path| NewSession {
+            repo_id,
+            title: "t",
+            branch_name,
+            base_branch: "main",
+            worktree_path,
+            status: status::IDLE,
+            working_mode: "default",
+            copied_files: &[],
+        };
+        let pm = store.insert_pm_session(&new(&this_repo, "main", "C:\\repo")).unwrap();
+        let elsewhere = store.insert_session(&new(&other.id, "feat/1", "C:\\other\\wt")).unwrap();
+        let summary = |owner: &Session| {
+            let items = conversation_switched(&store, &id, Some(owner)).unwrap();
+            items.last().unwrap().summary.clone()
+        };
+        assert_eq!(summary(&pm), "/resume opened the repo project manager's conversation");
+        assert_eq!(summary(&elsewhere), "/resume opened feat/1 in other's conversation");
+        assert_eq!(open_kinds(&store), [kind::FOREIGN_CONVERSATION], "one at a time");
+        conversation_switched(&store, &id, None).unwrap();
         assert!(open_kinds(&store).is_empty());
     }
 

@@ -37,5 +37,8 @@ describe("describeOutbox", () => {
     ).toBe(
       "Your reply (and 1 more) is waiting because you have unsent text in the terminal; send or clear it.",
     );
+    expect(describeOutbox({ waiting: [{ id: "n", kind: "note" }], hold: "blocked" })).toBe(
+      "A note from the app is held while the terminal is in another session's conversation.",
+    );
   });
 });

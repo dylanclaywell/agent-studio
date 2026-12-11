@@ -15,6 +15,7 @@ import SessionTabs from "./SessionTabs.vue";
 import OpenMenu, { type OpenItem } from "./OpenMenu.vue";
 import { runButtonTitle } from "../runCommands";
 import { loadRuns, runStates } from "../runs";
+import { attention } from "../attention";
 import type { RunCommand } from "../types";
 
 const props = defineProps<{ session: Session }>();
@@ -157,6 +158,31 @@ async function start() {
   }
 }
 
+// `/resume` in the terminal opened another session's conversation (an attention item).
+// The backend takes no input for it, so the terminal is covered until the agent
+// restarts, which brings back this session's own conversation.
+const foreign = computed(() =>
+  attention.items.find((i) => i.sessionId === props.session.id && i.kind === "FOREIGN_CONVERSATION"),
+);
+watch(foreign, (item) => {
+  if (item) sessionTerminal(props.session.id).term.blur();
+});
+/** The session whose conversation it is, as the backend named it. */
+const owner = computed(() => (foreign.value?.payload as { owner?: string } | null)?.owner ?? "another session");
+const restarting = ref(false);
+async function restartOwn() {
+  error.value = null;
+  restarting.value = true;
+  try {
+    await api.endTerminal(props.session.id);
+    await startTerminal(props.session.id);
+  } catch (e) {
+    error.value = errorMessage(e);
+  } finally {
+    restarting.value = false;
+  }
+}
+
 // Ending the agent is usually the last thing done with a session, so it goes back to
 // the list. On failure it stays here to show the error.
 async function stop() {
@@ -254,8 +280,32 @@ onUnmounted(() => {
     <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <OutboxBanner :session-id="session.id" />
     <div class="relative flex min-h-0 flex-1">
-      <div class="min-h-0 min-w-0 flex-1 bg-[#15202c] p-2">
+      <div class="relative min-h-0 min-w-0 flex-1 bg-[#15202c] p-2">
         <div ref="container" class="h-full w-full" />
+        <div
+          v-if="foreign"
+          class="absolute inset-0 z-30 flex items-center justify-center bg-ink-950/80 p-6"
+          role="alertdialog"
+          aria-labelledby="foreign-title"
+        >
+          <div class="max-w-md rounded border border-red-300 bg-white p-4 text-sm dark:border-red-800 dark:bg-ink-900">
+            <h2 id="foreign-title" class="font-semibold text-red-700 dark:text-red-400">
+              This terminal is in another session's conversation
+            </h2>
+            <p class="mt-2">
+              /resume here opened the conversation that belongs to {{ owner }}. Two sessions writing to one
+              conversation can corrupt it, so this terminal takes no input. Restarting this session brings back its
+              own conversation. The other session isn't affected.
+            </p>
+            <button
+              class="mt-3 rounded bg-accent px-3 py-1 text-xs font-medium text-accent-ink hover:bg-accent-strong disabled:opacity-40"
+              :disabled="restarting"
+              @click="restartOwn"
+            >
+              {{ restarting ? "Restarting…" : "Restart this session" }}
+            </button>
+          </div>
+        </div>
       </div>
       <!-- Full size lays the plan over the terminal; this keeps the terminal's size, so the agent isn't resized. -->
       <div v-if="panel === 'plan' && planFull" class="shrink-0" :style="sidePanelStyle(planWidth.width.value)" />

@@ -96,13 +96,16 @@ pub fn recorder(store: Arc<Mutex<Store>>, emit: Emitter, session_id: &str) -> im
             }
             // Reported as attention items (below).
             Update::PermissionPending(_) | Update::PermissionResolved { .. } | Update::TurnFailed(_) => Ok(()),
-            Update::ConversationChanged(claude_id) => {
-                with_store(&store, |st| st.switch_conversation(&id, &claude_id)).map(|owner| {
-                    if let Some(owner) = owner {
-                        eprintln!("[session {id}] the terminal opened {}'s conversation", owner.id);
-                    }
-                })
-            }
+            // Saved for the next launch, unless another session owns it (an item).
+            Update::ConversationChanged(claude_id) => with_store(&store, |st| {
+                let owner = st.switch_conversation(&id, &claude_id)?;
+                attention::conversation_switched(st, &id, owner.as_ref())
+            })
+            .map(|items| {
+                for item in items {
+                    send("attention-changed", json!({ "item": item }));
+                }
+            }),
             // Review comments carried by this turn's message are what it should answer.
             Update::TurnStarted { text } => with_store(&store, |st| reviews::turn_started(st, &id, &text)),
             Update::TurnEnded { reply } => {
@@ -182,6 +185,41 @@ mod tests {
         let mut record = recorder(store.clone(), emit, &id);
         record(Update::ConversationChanged("after-clear".into()));
         assert_eq!(store.lock().unwrap().get_session(&id).unwrap().claude_session_id, "after-clear");
+    }
+
+    #[test]
+    fn another_sessions_conversation_is_an_item_until_the_terminal_leaves_it() {
+        let (store, id, emit, rx) = setup();
+        let other = {
+            let st = store.lock().unwrap();
+            let s = st.get_session(&id).unwrap();
+            st.insert_session(&crate::store::NewSession {
+                repo_id: &s.repo_id,
+                title: "login-fix",
+                branch_name: "login-fix",
+                base_branch: "main",
+                worktree_path: "C:\\repo\\.claude\\worktrees\\login-fix",
+                status: status::IDLE,
+                working_mode: "default",
+                copied_files: &[],
+            })
+            .unwrap()
+        };
+        let mut record = recorder(store.clone(), emit, &id);
+        record(Update::ConversationChanged(other.claude_session_id.clone()));
+        let open = store.lock().unwrap().open_attention().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].kind, attention::kind::FOREIGN_CONVERSATION);
+        assert_eq!(open[0].summary, "/resume opened login-fix's conversation");
+        assert_eq!(open[0].payload, json!({ "owner": "login-fix" }));
+        assert!(attention::is_blocking(&open[0].kind));
+        assert_ne!(store.lock().unwrap().get_session(&id).unwrap().claude_session_id, other.claude_session_id);
+
+        // `/resume` back to a conversation of its own.
+        record(Update::ConversationChanged("its-own".into()));
+        assert!(store.lock().unwrap().open_attention().unwrap().is_empty());
+        let changes = rx.try_iter().filter(|e| e.name == "attention-changed").count();
+        assert_eq!(changes, 2, "opened, then resolved");
     }
 
     #[test]

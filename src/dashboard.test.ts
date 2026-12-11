@@ -33,7 +33,7 @@ function session(
   };
 }
 
-const PRIORITY: Record<AttentionKind, number> = { PERMISSION: 1, QUESTION: 2, ERROR: 3, REVIEW_READY: 4 };
+const PRIORITY: Record<AttentionKind, number> = { PERMISSION: 1, QUESTION: 2, ERROR: 3, FOREIGN_CONVERSATION: 3, REVIEW_READY: 4 };
 function item(id: string, sessionId: string, kind: AttentionKind, createdAt: string): AttentionItem {
   return {
     id,

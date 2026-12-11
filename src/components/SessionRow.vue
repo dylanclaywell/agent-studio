@@ -25,6 +25,11 @@ const KINDS: Record<AttentionKind, { label: string; edge: string; text: string }
     edge: "border-l-red-500 dark:border-l-red-500",
     text: "text-red-700 dark:text-red-400",
   },
+  FOREIGN_CONVERSATION: {
+    label: "Blocked",
+    edge: "border-l-red-500 dark:border-l-red-500",
+    text: "text-red-700 dark:text-red-400",
+  },
   REVIEW_READY: {
     label: "Ready",
     edge: "border-l-emerald-500 dark:border-l-emerald-500",
