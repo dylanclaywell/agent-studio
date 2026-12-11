@@ -25,16 +25,16 @@
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
-- [ ] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 
 ## DONE
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
 - [x] [#22: Run a repository's dev commands from a session](#task-22)
 - [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
-- [x] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
 - [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
+- [x] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
 - [x] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
+- [x] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 
 ## CLOSED
 
@@ -366,7 +366,7 @@ Rejected: always starting the PM agent in a fresh conversation. That would lose 
 
 <a id="task-32"></a>
 ### #32: Show slice progress from the session's spec on its dashboard card
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-11
 * **Epic:** #3
 * **Description:** Each session's dashboard card shows a progress line read from its spec, e.g. "Slice 3 of 5 · Lexical search on the same filter", so the user sees how far each agent has got without opening its Plan panel.
@@ -376,6 +376,7 @@ Rejected: always starting the PM agent in a fresh conversation. That would lose 
 - Shape: a Rust parser with unit tests against sample specs (including ResearchFunding's #356 layout), a progress field on the session summary, one line on the card.
 - Not for the project manager session.
 Builds on #23, which makes this spec format the default everywhere. It works without #23 for repositories that already write `### [x] Slice` headings (ResearchFunding).
+* **Resolution:** Each feature session's dashboard card reads the newest spec (by modification time, as the Plan panel does) and shows "Slice N of M · Title", or "All M slices done", with a bar filled by the share of slices checked: grey while in progress, green when done, never the accent color. Only `### [ ] Slice` / `### [x] Slice` headings count; checkbox list items don't, which #23's skill wording covers. It reloads on status changes; the project manager gets none.
 
 ## Epics
 
