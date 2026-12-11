@@ -284,18 +284,19 @@ pub fn list_comments(
     session_id: String,
     range: Option<Range>,
 ) -> AppResult<Vec<ReviewComment>> {
-    // Placing the comments runs git for each file, so it's done after letting go of the
-    // store: every other command (opening a file's diff, say) waits on its lock.
+    list_comments_impl(&store, &session_id, &range.unwrap_or_default())
+}
+
+// The comment commands below run git, which takes tens of milliseconds a run on Windows,
+// and every other command (opening a file's diff, say) waits on the store's lock. So the
+// store is read, let go of, and taken again to write: git never runs with it held.
+
+pub fn list_comments_impl(store: &Mutex<Store>, session_id: &str, range: &Range) -> AppResult<Vec<ReviewComment>> {
     let (session, stored) = {
-        let store = lock(&store)?;
-        (store.get_session(&session_id)?, store.list_comments(&session_id)?)
+        let store = guard(store)?;
+        (store.get_session(session_id)?, store.list_comments(session_id)?)
     };
-    Ok(comments::place(
-        stored,
-        Path::new(&session.worktree_path),
-        &session.base_branch,
-        Some(&range.unwrap_or_default()),
-    ))
+    Ok(comments::place(stored, Path::new(&session.worktree_path), &session.base_branch, Some(range)))
 }
 
 /// Saves a draft comment on a line range of a changed file, in the diff of the range
@@ -307,16 +308,18 @@ pub fn add_comment(
     comment: NewComment,
     range: Option<Range>,
 ) -> AppResult<ReviewComment> {
-    let store = lock(&store)?;
-    let session = store.get_session(&session_id)?;
-    comments::add(
-        &store,
-        &session_id,
-        Path::new(&session.worktree_path),
-        &session.base_branch,
-        &comment,
-        &range.unwrap_or_default(),
-    )
+    add_comment_impl(&store, &session_id, &comment, &range.unwrap_or_default())
+}
+
+pub fn add_comment_impl(
+    store: &Mutex<Store>,
+    session_id: &str,
+    comment: &NewComment,
+    range: &Range,
+) -> AppResult<ReviewComment> {
+    let session = guard(store)?.get_session(session_id)?;
+    let d = comments::draft(Path::new(&session.worktree_path), &session.base_branch, comment, range)?;
+    guard(store)?.insert_comment(session_id, comment, &d.anchor, d.text_ref.as_ref(), &d.body)
 }
 
 /// Changes a draft comment's text.
@@ -800,6 +803,10 @@ pub fn close_terminal(terminals: State<'_, TerminalManager>, session_id: String)
 }
 
 fn lock<'a>(store: &'a State<'_, StoreState>) -> AppResult<std::sync::MutexGuard<'a, Store>> {
+    guard(store)
+}
+
+fn guard(store: &Mutex<Store>) -> AppResult<std::sync::MutexGuard<'_, Store>> {
     store
         .lock()
         .map_err(|_| AppError::Invalid("store lock poisoned".into()))
@@ -915,6 +922,37 @@ mod tests {
         assert!(pm::is_pm(&left[0]));
     }
 
+    /// Every command waits on the store's lock, so the comment commands, which run on each
+    /// reload of the review, let go of it while git runs.
+    #[test]
+    fn comment_commands_run_git_without_the_store_locked() {
+        use crate::comments::Side;
+        use crate::git::test_support::assert_unlocked_during_git as unlocked;
+        let store = Store::open_in_memory().unwrap();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+        let s = create_session_impl(&store, &r.id, "feat/x", None, None, None, None).unwrap();
+        std::fs::write(Path::new(&s.worktree_path).join("README.md"), "changed\n").unwrap();
+        let store = Arc::new(Mutex::new(store));
+
+        let new = NewComment {
+            file_path: "README.md".into(),
+            side: Side::Modified,
+            start_line: 1,
+            end_line: 1,
+            body: "why?".into(),
+        };
+        let c = unlocked(&store, || add_comment_impl(&store, &s.id, &new, &Range::All).unwrap());
+        let listed = unlocked(&store, || list_comments_impl(&store, &s.id, &Range::All).unwrap());
+        assert_eq!(listed.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [c.id.as_str()]);
+        let sent = unlocked(&store, || submit_review_impl(&store, &s.id, None, false).unwrap());
+        assert_eq!(sent.review.comment_ids, [c.id.clone()]);
+        // The drafts went with the first; a second has none to send.
+        assert!(submit_review_impl(&store, &s.id, None, false).is_err());
+        let replied = unlocked(&store, || reply_to_comment_impl(&store, &s.id, &c.id, "and?").unwrap());
+        assert_eq!(replied.comment.id, c.id);
+    }
+
     #[test]
     fn the_project_manager_is_never_removed_or_renamed() {
         let store = Store::open_in_memory().unwrap();
@@ -997,26 +1035,40 @@ pub fn submit_review(
     summary: Option<String>,
     approve: bool,
 ) -> AppResult<Submitted> {
-    let prepared = {
-        let store = lock(&store)?;
-        let session = store.get_session(&session_id)?;
-        let prepared = reviews::prepare(
-            &store,
-            &session_id,
-            Path::new(&session.worktree_path),
-            (&session.branch_name, &session.base_branch),
-            summary.as_deref(),
-            approve,
-        )?;
-        reviews::mark_sent(&store, &prepared)?;
-        prepared
-    };
+    let submitted = submit_review_impl(&store, &session_id, summary.as_deref(), approve)?;
     // Typed into the session's terminal when it can't mix with the user's own input
     // (and once the agent is started, if it isn't running).
-    let review = reviews::record(&*lock(&store)?, &session_id, &prepared)?;
     let kind = if approve { "approval" } else { "review" };
-    let message = Outgoing { id: review.id.clone(), kind, text: prepared.text.clone() };
+    let message = Outgoing { id: submitted.review.id.clone(), kind, text: submitted.text.clone() };
     courier.push(&session_id, message);
+    Ok(submitted)
+}
+
+/// Records the session's drafts as a submitted review; the caller sends its text. Two
+/// submits at once can't both send the same drafts: recording one takes them out of
+/// draft, and the other's recording then fails.
+pub fn submit_review_impl(
+    store: &Mutex<Store>,
+    session_id: &str,
+    summary: Option<&str>,
+    approve: bool,
+) -> AppResult<Submitted> {
+    let (session, stored, last_label) = {
+        let store = guard(store)?;
+        (store.get_session(session_id)?, store.list_comments(session_id)?, store.last_label_number(session_id)?)
+    };
+    let prepared = reviews::prepare_from(
+        stored,
+        last_label,
+        Path::new(&session.worktree_path),
+        (&session.branch_name, &session.base_branch),
+        summary,
+        approve,
+    )?;
+    // Recorded first, so a submit that lost the race leaves the winner's comments alone.
+    let store = guard(store)?;
+    let review = reviews::record(&store, session_id, &prepared)?;
+    reviews::mark_sent(&store, &prepared)?;
     Ok(Submitted { review, text: prepared.text })
 }
 
@@ -1048,22 +1100,32 @@ pub fn reply_to_comment(
     comment_id: String,
     body: String,
 ) -> AppResult<ThreadReplySent> {
-    let reply = {
-        let store = lock(&store)?;
-        let session = store.get_session(&session_id)?;
-        let reply = reviews::prepare_thread_reply(
-            &store,
-            &session_id,
-            Path::new(&session.worktree_path),
-            &session.base_branch,
-            &comment_id,
-            &body,
-        )?;
-        reviews::mark_thread_reply_sent(&store, &reply)?;
-        reply
-    };
-    let comment = reviews::record_thread_reply(&*lock(&store)?, &reply)?;
+    let sent = reply_to_comment_impl(&store, &session_id, &comment_id, &body)?;
     let id = uuid::Uuid::new_v4().to_string();
-    courier.push(&session_id, Outgoing { id, kind: "reply", text: reply.text.clone() });
+    courier.push(&session_id, Outgoing { id, kind: "reply", text: sent.text.clone() });
+    Ok(sent)
+}
+
+/// Adds the user's reply to a comment's thread; the caller sends its text.
+pub fn reply_to_comment_impl(
+    store: &Mutex<Store>,
+    session_id: &str,
+    comment_id: &str,
+    body: &str,
+) -> AppResult<ThreadReplySent> {
+    let (session, stored) = {
+        let store = guard(store)?;
+        (store.get_session(session_id)?, store.list_comments(session_id)?)
+    };
+    let reply = reviews::thread_reply_from(
+        stored,
+        Path::new(&session.worktree_path),
+        &session.base_branch,
+        comment_id,
+        body,
+    )?;
+    let store = guard(store)?;
+    reviews::mark_thread_reply_sent(&store, &reply)?;
+    let comment = reviews::record_thread_reply(&store, &reply)?;
     Ok(ThreadReplySent { comment, text: reply.text })
 }

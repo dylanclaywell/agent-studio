@@ -17,7 +17,10 @@ pub fn run(dir: &Path, args: &[&str]) -> AppResult<String> {
 /// Like `run`, but returns stdout as it came: for file contents and `-z` output.
 pub fn run_raw(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
     #[cfg(test)]
-    test_support::RUNS.with(|n| n.set(n.get() + 1));
+    {
+        test_support::RUNS.with(|n| n.set(n.get() + 1));
+        test_support::ON_RUN.with(|f| f.borrow().as_ref().map(|f| f()));
+    }
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir);
     // Worktrees sit deep inside the repository, so paths in them can pass Windows' 260
@@ -105,6 +108,8 @@ pub mod test_support {
     thread_local! {
         /// How many times this thread has run git.
         pub static RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// Called each time this thread runs git, if set.
+        pub static ON_RUN: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
     }
 
     /// Runs `f` and says how many times it ran git.
@@ -112,6 +117,29 @@ pub mod test_support {
         let before = RUNS.with(|n| n.get());
         let out = f();
         (out, RUNS.with(|n| n.get()) - before)
+    }
+
+    /// Runs `f`, which must run git, and fails if it does so while `lock` is held. Git
+    /// takes tens of milliseconds a run on Windows, and every command waits on the
+    /// store's lock, so the lock is let go of first.
+    pub fn assert_unlocked_during_git<S: 'static, T>(
+        lock: &std::sync::Arc<std::sync::Mutex<S>>,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        let held = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (l, h) = (lock.clone(), held.clone());
+        ON_RUN.with(|r| {
+            *r.borrow_mut() = Some(Box::new(move || {
+                if l.try_lock().is_err() {
+                    h.set(h.get() + 1);
+                }
+            }))
+        });
+        let (out, runs) = git_runs(f);
+        ON_RUN.with(|r| *r.borrow_mut() = None);
+        assert!(runs > 0, "ran no git");
+        assert_eq!(held.get(), 0, "ran git with the lock held, {} of {runs} times", held.get());
+        out
     }
 
     /// Creates a throwaway repository with one commit on `branch`.

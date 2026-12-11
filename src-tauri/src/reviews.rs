@@ -57,6 +57,8 @@ pub struct Prepared {
 /// Puts the session's drafts in a review message, or an approval (`approve`, which
 /// needs no drafts). Outdated drafts are left out (their code isn't in the file to point
 /// at) and stay drafts.
+/// In tests; the commands read the store and run git separately, to let go of the lock.
+#[cfg(test)]
 pub fn prepare(
     store: &Store,
     session_id: &str,
@@ -65,9 +67,24 @@ pub fn prepare(
     summary: Option<&str>,
     approve: bool,
 ) -> AppResult<Prepared> {
+    let stored = store.list_comments(session_id)?;
+    let last_label = store.last_label_number(session_id)?;
+    prepare_from(stored, last_label, worktree, reviewed, summary, approve)
+}
+
+/// `prepare` for the session's comments as stored, and the last label number its
+/// reviews used. It only runs git, so the store's lock needn't be held meanwhile.
+pub fn prepare_from(
+    stored: Vec<ReviewComment>,
+    last_label: u32,
+    worktree: &Path,
+    reviewed: (&str, &str),
+    summary: Option<&str>,
+    approve: bool,
+) -> AppResult<Prepared> {
     let (branch, base_branch) = reviewed;
     let summary = summary.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    let mut drafts: Vec<ReviewComment> = comments::list(store, session_id, worktree, base_branch, None)?
+    let mut drafts: Vec<ReviewComment> = comments::place(stored, worktree, base_branch, None)
         .into_iter()
         .filter(|c| c.status == "draft" && !c.outdated)
         .collect();
@@ -80,7 +97,7 @@ pub fn prepare(
         (&a.file_path, a.start_line, a.side.as_str()).cmp(&(&b.file_path, b.start_line, b.side.as_str()))
     });
     // IDs carry on from the session's earlier reviews, so each names one comment.
-    let first = store.last_label_number(session_id)? + 1;
+    let first = last_label + 1;
     let mut submitted = Vec::with_capacity(drafts.len());
     for (i, c) in drafts.iter().enumerate() {
         // Placed on this text by `list`, so it's readable (it isn't outdated).
@@ -234,9 +251,23 @@ pub struct ThreadReply {
 
 /// Puts the user's reply in a comment's thread in a message of its own: the comment,
 /// the thread so far, the reply, and the block to answer in.
+/// In tests; the commands read the store and run git separately, to let go of the lock.
+#[cfg(test)]
 pub fn prepare_thread_reply(
     store: &Store,
     session_id: &str,
+    worktree: &Path,
+    base_branch: &str,
+    comment_id: &str,
+    body: &str,
+) -> AppResult<ThreadReply> {
+    thread_reply_from(store.list_comments(session_id)?, worktree, base_branch, comment_id, body)
+}
+
+/// `prepare_thread_reply` for the session's comments as stored. It only runs git, so the
+/// store's lock needn't be held meanwhile.
+pub fn thread_reply_from(
+    stored: Vec<ReviewComment>,
     worktree: &Path,
     base_branch: &str,
     comment_id: &str,
@@ -246,7 +277,7 @@ pub fn prepare_thread_reply(
     if body.is_empty() {
         return Err(AppError::Invalid("a reply needs some text".into()));
     }
-    let comment = comments::list(store, session_id, worktree, base_branch, None)?
+    let comment = comments::place(stored, worktree, base_branch, None)
         .into_iter()
         .find(|c| c.id == comment_id)
         .ok_or_else(|| AppError::Invalid(format!("no comment with id {comment_id} in this session")))?;

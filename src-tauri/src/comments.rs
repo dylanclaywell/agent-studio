@@ -170,6 +170,8 @@ fn check_body(body: &str) -> AppResult<String> {
 }
 
 /// Saves a draft comment on a changed file, on the lines the diff of `range` shows.
+/// In tests; the commands read the store and run git separately, to let go of the lock.
+#[cfg(test)]
 pub fn add(
     store: &Store,
     session_id: &str,
@@ -178,6 +180,19 @@ pub fn add(
     new: &NewComment,
     range: &Range,
 ) -> AppResult<ReviewComment> {
+    let d = draft(worktree, base_branch, new, range)?;
+    store.insert_comment(session_id, new, &d.anchor, d.text_ref.as_ref(), &d.body)
+}
+
+/// What a new draft is saved with: its checked text, and where its lines are.
+pub struct Draft {
+    pub body: String,
+    pub anchor: Anchor,
+    pub text_ref: Option<TextRef>,
+}
+
+/// The part of `add` that reads the file (it runs git, so it needs no store).
+pub fn draft(worktree: &Path, base_branch: &str, new: &NewComment, range: &Range) -> AppResult<Draft> {
     let body = check_body(&new.body)?;
     let diff = review::file_diff(worktree, base_branch, &new.file_path, range)?;
     // Pinned to a commit unless the side shows the same text as all the changes do.
@@ -201,7 +216,7 @@ pub fn add(
         ))
     })?;
     let anchor = anchor(&text, new.start_line, new.end_line)?;
-    store.insert_comment(session_id, new, &anchor, text_ref.as_ref(), &body)
+    Ok(Draft { body, anchor, text_ref })
 }
 
 /// The text a comment is placed on to tell whether it's outdated, and whose line numbers
@@ -321,6 +336,8 @@ pub fn relocate(text: &str, c: &ReviewComment) -> Option<(u32, u32)> {
 /// marked outdated. With a `view`, each is also placed on the diff of that range
 /// (`view_lines`), if its code is there. Each text is read once. A file that can't be
 /// read (it's no longer in the change set, say) leaves its comments outdated.
+/// In tests; the commands read the store and run git separately, to let go of the lock.
+#[cfg(test)]
 pub fn list(
     store: &Store,
     session_id: &str,
