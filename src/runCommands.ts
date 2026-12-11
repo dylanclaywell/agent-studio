@@ -1,7 +1,7 @@
 // The Run button, its panel (backlog #27) and the commands editor (backlog #22). The
 // backend validates and stores the commands and runs them; these are the bits of UI
 // logic worth testing on their own.
-import type { RunCommand, RunState } from "./types";
+import type { RunCommand, RunState, Session } from "./types";
 
 export function blankCommand(): RunCommand {
   return { name: "", folder: "", command: "" };
@@ -63,6 +63,22 @@ export function runStatusLabel(state: RunState | null): string {
 /** The names of the tabs whose command is running: what Stop all stops. */
 export function runningNames(tabs: RunTab[]): string[] {
   return tabs.filter((t) => t.state?.status === "running").map((t) => t.name);
+}
+
+/** One running command on the repository's page: the command and the session running it. */
+export interface RepoRun {
+  session: Session;
+  name: string;
+}
+
+/** The commands running in any of `sessions`, session by session in their order, each
+ *  session's in the order it started them: what the repository's page lists and its
+ *  Stop all stops. States of sessions not in the list (another repository's, or removed
+ *  ones) are left out. */
+export function repoRuns(sessions: Session[], states: ReadonlyMap<string, RunState[]>): RepoRun[] {
+  return sessions.flatMap((session) =>
+    (states.get(session.id) ?? []).filter((s) => s.status === "running").map((s) => ({ session, name: s.name })),
+  );
 }
 
 /** Whether a tab's run ended badly: it exited on its own with a non-zero code. */

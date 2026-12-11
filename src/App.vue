@@ -13,6 +13,7 @@ import BacklogView from "./components/BacklogView.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import RunCommandsDialog from "./components/RunCommandsDialog.vue";
+import RepoRuns from "./components/RepoRuns.vue";
 import { Rocket } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
@@ -242,6 +243,7 @@ onMounted(async () => {
         <BacklogView :key="selectedRepo.id" :repo="selectedRepo" @start="startTask" />
       </section>
       <section v-else class="flex-1 overflow-y-auto px-6 py-2">
+        <RepoRuns v-if="selectedRepo" :key="selectedRepo.id" :sessions="sessions" @open="openTerminal" />
         <p v-if="loadError" class="py-4 text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
         <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-ink-500">
           Add a repository to get started.

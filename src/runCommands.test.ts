@@ -3,6 +3,7 @@ import {
   blankCommand,
   moved,
   relativeFolder,
+  repoRuns,
   runButtonTitle,
   runFailed,
   runningNames,
@@ -10,6 +11,7 @@ import {
   runTabs,
   withoutBlankRows,
 } from "./runCommands";
+import type { Session } from "./types";
 
 const api = { name: "API", folder: "src/Server", command: "dotnet watch run" };
 const client = { name: "Client", folder: "", command: "pnpm dev" };
@@ -59,6 +61,25 @@ describe("run commands", () => {
     expect(runningNames(runTabs([api, client], [running("API"), stopped, running("Docs")]))).toEqual(["API", "Docs"]);
     expect(runningNames(runTabs([api, client], [stopped]))).toEqual([]);
     expect(runningNames(runTabs([api, client], []))).toEqual([]);
+  });
+
+  it("list the repository's running commands with the session running each", () => {
+    const session = (id: string) => ({ id, branchName: id }) as Session;
+    const [a, b, c] = [session("a"), session("b"), session("c")];
+    const at = (name: string, status: "running" | "stopped" | "exited") => ({ name, status, code: null });
+    const states = new Map([
+      ["a", [at("API", "running"), at("Client", "stopped")]],
+      ["b", [at("Client", "running"), at("API", "running")]],
+      ["c", [at("API", "exited")]],
+      ["other-repo", [at("API", "running")]],
+    ]);
+    expect(repoRuns([a, b, c], states)).toEqual([
+      { session: a, name: "API" },
+      { session: b, name: "Client" },
+      { session: b, name: "API" },
+    ]);
+    expect(repoRuns([c], states)).toEqual([]);
+    expect(repoRuns([a], new Map())).toEqual([]);
   });
 
   it("label a tab's status, and only a non-zero exit of its own as a failure", () => {
