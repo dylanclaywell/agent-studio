@@ -88,6 +88,16 @@ impl Outbox {
         }
     }
 
+    /// The user says the input is empty after all, for a message held as `Typing`: covers
+    /// the edits the count gives up on. Returns whether it was held for that.
+    pub fn send_anyway(&mut self) -> bool {
+        let typing = self.hold() == Some(Hold::Typing);
+        if typing {
+            self.clear_input();
+        }
+        typing
+    }
+
     fn clear_input(&mut self) {
         self.typed = 0;
         self.unknown = false;
@@ -292,6 +302,12 @@ impl Courier {
     pub fn on_prompt(&self, session_id: &str, prompt: &str) {
         self.with(session_id, |o| o.on_prompt(prompt));
         self.report(session_id);
+    }
+
+    /// Sends a message held as `Typing`, on the user's word that the input is empty.
+    pub fn send_anyway(&self, session_id: &str) {
+        self.with(session_id, |o| o.send_anyway());
+        self.pump(session_id);
     }
 
     /// Puts a waiting message in the input box for the user to send (no Enter).
@@ -526,6 +542,21 @@ mod tests {
             o.on_input("\r");
             assert_eq!(o.hold(), None, "{edit:?}");
         }
+    }
+
+    #[test]
+    fn send_anyway_lets_a_message_held_for_typing_go() {
+        let now = Instant::now();
+        let mut o = Outbox::default();
+        o.push(msg("r1", "a"));
+        o.set_agent(true, true);
+        o.on_input("\x1b[H");
+        assert!(!o.send_anyway(), "held because a turn is running");
+        o.set_agent(true, false);
+        assert_eq!(o.hold(), Some(Hold::Typing));
+        assert!(o.send_anyway());
+        assert_eq!(o.take_next(now).map(|m| m.id), Some("r1".into()));
+        assert!(!o.send_anyway(), "held for sending");
     }
 
     #[test]

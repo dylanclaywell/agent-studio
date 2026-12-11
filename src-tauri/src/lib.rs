@@ -171,6 +171,7 @@ pub fn run() {
             commands::close_terminal,
             commands::terminal_outbox,
             commands::put_in_terminal_input,
+            commands::send_terminal_outbox_anyway,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

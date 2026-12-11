@@ -177,6 +177,7 @@ export const api = {
   /** Pastes a waiting message into the terminal's input box without sending it. */
   putInTerminalInput: (sessionId: string, id: string) =>
     invoke<void>("put_in_terminal_input", { sessionId, id }),
+  sendTerminalOutboxAnyway: (sessionId: string) => invoke<void>("send_terminal_outbox_anyway", { sessionId }),
 
   /** Ends the terminal's agent process; `terminal-exited` follows. */
   closeTerminal: (sessionId: string) => invoke<void>("close_terminal", { sessionId }),

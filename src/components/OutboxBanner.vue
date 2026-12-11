@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, errorMessage } from "../api";
-import { describeOutbox, outboxFor, watchOutbox } from "../outbox";
+import { canSendAnyway, describeOutbox, outboxFor, sendAnyway, watchOutbox } from "../outbox";
 
 const props = defineProps<{ sessionId: string }>();
 watchOutbox(props.sessionId);
@@ -21,6 +21,16 @@ async function putInInput() {
     error.value = errorMessage(e);
   }
 }
+
+/** The user says the input box is empty: the message held for it goes now. */
+async function sendNow() {
+  error.value = null;
+  try {
+    await api.sendTerminalOutboxAnyway(props.sessionId);
+  } catch (e) {
+    error.value = errorMessage(e);
+  }
+}
 </script>
 
 <template>
@@ -30,6 +40,14 @@ async function putInInput() {
   >
     <span class="flex-1">{{ line }}</span>
     <span v-if="error" class="text-red-600 dark:text-red-400">{{ error }}</span>
+    <button
+      v-if="canSendAnyway(outbox)"
+      class="rounded border border-ink-300 px-2 py-0.5 hover:bg-white dark:border-ink-700 dark:hover:bg-ink-900"
+      :title="sendAnyway.title"
+      @click="sendNow"
+    >
+      {{ sendAnyway.label }}
+    </button>
     <button
       v-if="outbox?.hold !== 'sending'"
       class="rounded border border-ink-300 px-2 py-0.5 hover:bg-white dark:border-ink-700 dark:hover:bg-ink-900"

@@ -802,6 +802,12 @@ pub fn put_in_terminal_input(courier: State<'_, Courier>, session_id: String, id
     courier.put_in_input(&session_id, &id)
 }
 
+/// Sends a message held because the input looked unsent, on the user's word that it's empty.
+#[tauri::command]
+pub fn send_terminal_outbox_anyway(courier: State<'_, Courier>, session_id: String) {
+    courier.send_anyway(&session_id);
+}
+
 #[tauri::command]
 pub fn resize_terminal(
     terminals: State<'_, TerminalManager>,

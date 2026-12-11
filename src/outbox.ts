@@ -35,6 +35,20 @@ export function outboxFor(sessionId: string): Outbox | undefined {
   return outboxes.get(sessionId);
 }
 
+/** The "Send anyway" button, offered while a message waits only because the input box
+ * looks unsent. The app can't always tell (after a cursor move, a paste or history
+ * recall), so the user, who can see the box, says it's empty. */
+export const sendAnyway = {
+  label: "Send anyway",
+  title:
+    "The input box is empty, send it now. If there's text in the box, it's sent along with the message.",
+};
+
+/** Whether to offer "Send anyway". */
+export function canSendAnyway(o: Outbox | undefined): boolean {
+  return !!o && o.waiting.length > 0 && o.hold === "typing";
+}
+
 /** One line on what's waiting and when it'll go, or null if nothing waits. */
 export function describeOutbox(o: Outbox | undefined): string | null {
   if (!o || o.waiting.length === 0) return null;

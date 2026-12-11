@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { describeOutbox } from "./outbox";
+import { canSendAnyway, describeOutbox } from "./outbox";
+
+describe("canSendAnyway", () => {
+  it("is offered only for a message held because the input looks unsent", () => {
+    const waiting = [{ id: "r", kind: "review" as const }];
+    expect(canSendAnyway({ waiting, hold: "typing" })).toBe(true);
+    expect(canSendAnyway({ waiting, hold: "busy" })).toBe(false);
+    expect(canSendAnyway({ waiting, hold: "starting" })).toBe(false);
+    expect(canSendAnyway({ waiting, hold: "sending" })).toBe(false);
+    expect(canSendAnyway({ waiting: [], hold: "typing" })).toBe(false);
+    expect(canSendAnyway(undefined)).toBe(false);
+  });
+});
 
 describe("describeOutbox", () => {
   it("is silent when nothing waits", () => {
