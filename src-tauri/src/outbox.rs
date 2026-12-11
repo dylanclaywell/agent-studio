@@ -55,7 +55,10 @@ pub enum Hold {
 pub struct Outbox {
     ready: bool,
     busy: bool,
-    dirty: bool,
+    /// Characters typed into the input box and not sent or erased.
+    typed: usize,
+    /// The input changed in a way `typed` can't follow, until Enter or Ctrl+C.
+    unknown: bool,
     queue: VecDeque<Outgoing>,
     in_flight: Option<(Outgoing, Instant)>,
 }
@@ -74,18 +77,25 @@ impl Outbox {
     /// The user's keystrokes on their way to the terminal.
     pub fn on_input(&mut self, data: &str) {
         match classify(data) {
-            Input::Text => self.dirty = true,
-            Input::Submit => self.dirty = false,
+            Input::Type(n) => self.typed += n,
+            Input::Erase(n) => self.typed = self.typed.saturating_sub(n),
+            Input::Unknown => self.unknown = true,
+            Input::Submit => self.clear_input(),
             // Ctrl+C empties the input when no turn is running (and interrupts one when
             // it is, which may leave text behind).
-            Input::Clear if !self.busy => self.dirty = false,
+            Input::Clear if !self.busy => self.clear_input(),
             Input::Clear | Input::Other => {}
         }
     }
 
+    fn clear_input(&mut self) {
+        self.typed = 0;
+        self.unknown = false;
+    }
+
     /// A prompt was submitted (the user's or one of ours). Returns ours if this is it.
     pub fn on_prompt(&mut self, prompt: &str) -> Option<Outgoing> {
-        self.dirty = false;
+        self.clear_input();
         let ours = self
             .in_flight
             .as_ref()
@@ -114,7 +124,7 @@ impl Outbox {
             Some(Hold::Starting)
         } else if self.busy {
             Some(Hold::Busy)
-        } else if self.dirty {
+        } else if self.is_dirty() {
             Some(Hold::Typing)
         } else {
             None
@@ -124,7 +134,7 @@ impl Outbox {
     /// Puts the message in flight back at the front of the queue, if the agent or the
     /// input changed before it was pasted. Returns whether one was put back.
     pub fn requeue_if_held(&mut self) -> bool {
-        let clear = self.ready && !self.busy && !self.dirty;
+        let clear = self.ready && !self.busy && !self.is_dirty();
         if clear {
             return false;
         }
@@ -140,7 +150,7 @@ impl Outbox {
     /// The user's typing reached the input between pasting and Enter: pressing Enter
     /// would send their text with it.
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.unknown || self.typed > 0
     }
 
     /// The message in flight, if its prompt hasn't shown up in time; it's dropped.
@@ -169,32 +179,67 @@ impl Outbox {
 
 #[derive(Debug, PartialEq)]
 enum Input {
-    /// Puts text in the input box: typing, a paste, history recall (up/down).
-    Text,
+    /// Types this many characters.
+    Type(usize),
+    /// Backspace, this many times.
+    Erase(usize),
+    /// Changes the input in a way the count can't follow: a paste, history recall,
+    /// Tab completion, a cursor move (after which Backspace may erase nothing), a word
+    /// or line delete.
+    Unknown,
     /// Enter.
     Submit,
     /// Ctrl+C.
     Clear,
-    /// Moves the cursor or reports something (focus, mouse, the terminal's replies).
+    /// Doesn't change the input: focus, mouse, the terminal's replies, Escape.
     Other,
 }
 
-/// What a chunk of input from the terminal does to the input box. Unknown escape
-/// sequences count as harmless; anything else that isn't Enter counts as text, so the
-/// app errs towards waiting.
+/// What a chunk of input from the terminal does to the input box. Where it can't
+/// tell, it says `Unknown`, so the app errs towards waiting. A count too high only
+/// makes a message wait; a count too low would paste onto the user's text.
 fn classify(data: &str) -> Input {
-    const UP_DOWN: &[&str] = &["\x1b[A", "\x1b[B", "\x1bOA", "\x1bOB"];
-    if data.starts_with("\x1b[200~") || UP_DOWN.contains(&data) {
-        Input::Text
-    } else if data.starts_with('\x1b') {
-        Input::Other
-    } else if data == "\x03" {
+    if let Some(rest) = data.strip_prefix('\x1b') {
+        return classify_escape(rest);
+    }
+    if data == "\x03" {
         Input::Clear
     } else if data.ends_with('\r') {
         // Enter, perhaps after text typed in the same chunk.
         Input::Submit
+    } else if !data.is_empty() && data.chars().all(|c| c == '\x7f') {
+        Input::Erase(data.chars().count())
+    } else if !data.is_empty() && data.chars().all(|c| !c.is_control()) {
+        Input::Type(data.chars().count())
     } else {
-        Input::Text
+        // Tab, Ctrl+A/E/W/U/K, Ctrl+H, a line feed, or a mix of typing and erasing.
+        Input::Unknown
+    }
+}
+
+/// An escape sequence, without its leading Escape.
+fn classify_escape(rest: &str) -> Input {
+    // A key sent as CSI (`[`) or SS3 (`O`): arrows, Home/End, Delete, Page Up/Down and
+    // the like, with or without modifiers. The final byte says which key.
+    let key = rest.strip_prefix('[').or_else(|| rest.strip_prefix('O').filter(|k| !k.is_empty()));
+    match key {
+        // Bracketed paste.
+        Some(k) if k.starts_with("200~") => Input::Unknown,
+        // Mouse reports and terminal replies (cursor position, device attributes).
+        Some(k) if k.starts_with('<') || k.starts_with('?') || k.starts_with('>') || k.starts_with('M') => {
+            Input::Other
+        }
+        Some(k) => match k.chars().last() {
+            Some('A' | 'B' | 'C' | 'D' | 'H' | 'F' | '~') => Input::Unknown,
+            // Focus in/out, Shift+Tab, function keys and the rest.
+            _ => Input::Other,
+        },
+        // Escape on its own, OSC and DCS replies.
+        None if rest.is_empty() || (rest.len() > 1 && (rest.starts_with(']') || rest.starts_with('P'))) => {
+            Input::Other
+        }
+        // Alt with a key: Alt+Backspace, word moves, Alt+Enter.
+        None => Input::Unknown,
     }
 }
 
@@ -390,11 +435,19 @@ mod tests {
     }
 
     #[test]
-    fn keystrokes_are_sorted_into_text_submit_and_harmless() {
-        for text in ["a", "hello", "\x7f", "\x1b[200~pasted\x1b[201~", "\x1b[A", "\x1bOB"] {
-            assert_eq!(classify(text), Input::Text, "{text:?}");
+    fn keystrokes_are_sorted_into_typing_erasing_unknown_submit_and_harmless() {
+        assert_eq!(classify("a"), Input::Type(1));
+        assert_eq!(classify("héllo"), Input::Type(5), "characters, not bytes");
+        assert_eq!(classify("\x7f"), Input::Erase(1));
+        assert_eq!(classify("\x7f\x7f"), Input::Erase(2));
+        for unknown in ["\x1b[200~pasted\x1b[201~", "\x1b[A", "\x1bOB", "\x1b[C", "\x1b[D", "\t", "a\x7f", "", "\x1bP"] {
+            assert_eq!(classify(unknown), Input::Unknown, "{unknown:?}");
         }
-        for other in ["\x1b[C", "\x1b[D", "\x1b[I", "\x1b[O", "\x1b", "\x1b[<0;10;5M", "\x1b]11;rgb:0/0/0\x1b\\"] {
+        let others = [
+            "\x1b[I", "\x1b[O", "\x1b", "\x1b[Z", "\x1b[<0;10;5M", "\x1b[12;40R", "\x1b[?62;22c",
+            "\x1b]11;rgb:0/0/0\x1b\\",
+        ];
+        for other in others {
             assert_eq!(classify(other), Input::Other, "{other:?}");
         }
         assert_eq!(classify("\r"), Input::Submit);
@@ -412,6 +465,67 @@ mod tests {
         o.set_agent(true, false);
         o.on_input("\x03");
         assert!(!o.is_dirty());
+    }
+
+    #[test]
+    fn typing_then_erasing_it_leaves_the_input_clean() {
+        let mut o = Outbox::default();
+        o.set_agent(true, false);
+        o.push(msg("r1", "a"));
+        o.on_input("h");
+        o.on_input("é");
+        assert_eq!(o.hold(), Some(Hold::Typing));
+        o.on_input("\x7f");
+        assert_eq!(o.hold(), Some(Hold::Typing), "one character left");
+        o.on_input("\x7f");
+        assert_eq!(o.hold(), None);
+    }
+
+    #[test]
+    fn backspace_on_an_empty_input_leaves_it_clean() {
+        let mut o = Outbox::default();
+        o.set_agent(true, false);
+        o.push(msg("r1", "a"));
+        o.on_input("\x7f");
+        o.on_input("\x7f");
+        assert_eq!(o.hold(), None);
+        // The count doesn't go below zero, so the next character still holds.
+        o.on_input("x");
+        assert_eq!(o.hold(), Some(Hold::Typing));
+    }
+
+    #[test]
+    fn backspace_after_a_cursor_move_still_holds() {
+        let mut o = Outbox::default();
+        o.set_agent(true, false);
+        o.push(msg("r1", "a"));
+        o.on_input("x");
+        // Home: Backspace at the start of the line erases nothing.
+        o.on_input("\x1b[H");
+        o.on_input("\x7f");
+        assert_eq!(o.hold(), Some(Hold::Typing));
+        o.on_input("\x03");
+        assert_eq!(o.hold(), None, "Ctrl+C between turns empties it");
+    }
+
+    #[test]
+    fn edits_the_count_cant_follow_hold_until_enter() {
+        let edits = [
+            "\x1b[200~pasted\x1b[201~",
+            "\x1b[A", "\x1bOB", "\t",
+            "\x1b[D", "\x1bOC", "\x1b[1;5D", "\x1b[H", "\x1b[F", "\x1b[1~", "\x1b[4~", "\x1b[3~",
+            "\x01", "\x05", "\x17", "\x15", "\x0b", "\x08", "\x1b\x7f", "\x1bb", "\x1b\r", "\n",
+        ];
+        for edit in edits {
+            let mut o = Outbox::default();
+            o.set_agent(true, false);
+            o.push(msg("r1", "a"));
+            o.on_input(edit);
+            o.on_input("\x7f");
+            assert_eq!(o.hold(), Some(Hold::Typing), "{edit:?}");
+            o.on_input("\r");
+            assert_eq!(o.hold(), None, "{edit:?}");
+        }
     }
 
     #[test]
