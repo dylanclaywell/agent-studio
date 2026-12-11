@@ -25,13 +25,15 @@
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 - [ ] [#28: Open a file from the review screen in VS Code](#task-28)
+- [ ] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
+- [ ] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 
 ## DONE
-- [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
-- [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
-- [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
-- [x] [#22: Run a repository's dev commands from a session](#task-22)
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
+- [x] [#22: Run a repository's dev commands from a session](#task-22)
+- [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
+- [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
+- [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
 
 ## CLOSED
 
@@ -327,6 +329,28 @@ Notes:
 Fix: close only when the press also started on the backdrop (record the `mousedown` target and check it in the click handler). Esc still closes. Add a Vitest test for both cases: a drag from inside to outside keeps the dialog open, and a click on the backdrop closes it.
 Proposed, beyond the drag fix: a backdrop click closes a dialog only while it holds no work. The New feature form counts as holding work once anything is typed or Claude has drafted the branch name and first message (a draft costs tokens to redo); then only Esc and Cancel close it. Remove session and Settings keep closing on a backdrop click. The backdrop click isn't what makes a dialog accessible: Esc and a visible Cancel or Close button are, and those stay.
 Alternative: keep the New feature form's contents per task when it closes, and restore them when it reopens, so closing never loses a draft.
+
+<a id="task-30"></a>
+### #30: Don't hold reviews for input that was erased with Backspace
+* **Status:** TODO
+* **Created:** 2026-12-11
+* **Epic:** #3
+* **Description:** The outbox keeps a single `dirty` flag for the terminal's input box (`src-tauri/src/outbox.rs`, `classify`). Any keystroke that isn't Enter, Ctrl+C or an escape sequence sets it, Backspace (`\x7f`) included. So typing a character and erasing it, or pressing Backspace in an empty box, holds a review as "typing" until Enter or Ctrl+C. Ctrl+C is a trap here: a second one on an empty prompt exits Claude Code. Listed under "Terminal-path gaps" in draft-design.md.
+Slice 1, count characters: replace the flag with a character count plus an "unknown" state. Printable characters add their character count (not bytes). Backspace subtracts one, floored at 0. The box counts as clean when the count is 0. Anything the count can't follow sets "unknown", which acts like today's dirty flag until Enter or Ctrl+C: a bracketed paste, Up/Down history, Tab completion, cursor moves (Left/Right/Home/End, Ctrl+A/E) and word or line deletes (Ctrl+W, Ctrl+U, Alt+Backspace). Cursor moves must give "unknown", because Backspace at the start of a line deletes nothing and the count would go too low, which risks pasting onto the user's text. Tests: typing then erasing is clean; Backspace on an empty box is clean; a cursor move followed by Backspace still holds.
+Slice 2, "Send anyway": on a review held as "typing", the outbox panel offers a button (wording in `src/outbox.ts`) that clears the state and sends. This covers the cases slice 1 gives up on. The user triggers it on purpose, so the app isn't acting as the user. Then update the Terminal-path gaps line in the design doc.
+Rejected: reading the rendered terminal screen to see whether the prompt row is empty. It ties the app to how Claude Code draws its screen.
+
+<a id="task-31"></a>
+### #31: Resume the conversation the terminal was last in, not the one the session started with
+* **Status:** TODO
+* **Created:** 2026-12-11
+* **Epic:** #3
+* **Description:** The app picks a session's `claude_session_id` once, at creation (`store.rs`), and every launch runs `--resume <that id>` (`commands.rs`, `resume:`). Inside the terminal, `/clear` and `/resume` switch Claude Code to a different conversation with a new session ID. Hooks carry that new `session_id`, but the app routes hooks by its own session ID in the URL and ignores it. The transcript path does follow, since it's re-read from each hook. So after a `/clear`, stopping and restarting the session brings back the conversation it started with, possibly days old. This is most noticeable on the PM session, which is long-lived and cleared often, but it affects feature sessions too.
+Fix: when a hook's `session_id` differs from the stored `claude_session_id`, update the stored ID (and set `conversation_started`), so the next launch resumes the conversation the terminal was last in.
+- Verify first against the installed CLI, and capture fixtures: what `/clear` and an in-terminal `/resume` send (the `SessionStart` `source` value, and whether `session_id` and `transcript_path` change immediately). The existing fixtures only have `startup` and `resume`.
+- Don't take over another session's conversation. If the new ID belongs to another app session, `/resume` was used to open that session's conversation, and adopting it would put two writers on one conversation. `claude_session_id` is UNIQUE, so the update would fail anyway. Keep the stored ID and create an attention item; don't fail silently.
+- Outbox and in-flight messages are keyed by the app's session ID; add a test that they survive the switch.
+Rejected: always starting the PM agent in a fresh conversation. That would lose the PM agent's context on every app restart or crash, not only by choice. A "New conversation" button on the PM session could come later as a separate task.
 
 ## Epics
 
