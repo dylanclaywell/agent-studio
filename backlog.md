@@ -23,6 +23,12 @@
 - [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
+- [ ] [#33: macOS: build on a Mac, and give the app the login shell's PATH](#task-33)
+- [ ] [#34: macOS: run commands in the user's shell, stopped as a process group](#task-34)
+- [ ] [#35: macOS: Shell button opens Terminal (or a chosen terminal app)](#task-35)
+- [ ] [#36: macOS: Cmd keys, Edit menu and copy that names Windows](#task-36)
+- [ ] [#37: macOS: list installed fonts with Core Text, with Mac monospace fallbacks](#task-37)
+- [ ] [#38: macOS: bundle a .app/.dmg and build it in the release workflow](#task-38)
 
 ## DONE
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
@@ -381,6 +387,82 @@ Rejected: always starting the PM agent in a fresh conversation. That would lose 
 Builds on #23, which makes this spec format the default everywhere. It works without #23 for repositories that already write `### [x] Slice` headings (ResearchFunding).
 * **Resolution:** Each feature session's dashboard card reads the newest spec (by modification time, as the Plan panel does) and shows "Slice N of M · Title", or "All M slices done", with a bar filled by the share of slices checked: grey while in progress, green when done, never the accent color. Only `### [ ] Slice` / `### [x] Slice` headings count; checkbox list items don't, which #23's skill wording covers. It reloads on status changes; the project manager gets none.
 
+<a id="task-33"></a>
+### #33: macOS: build on a Mac, and give the app the login shell's PATH
+* **Status:** TODO
+* **Created:** 2026-12-14
+* **Epic:** #7
+* **Description:** First macOS slice. Get `pnpm tauri dev` and `cargo test` working on the user's Mac. Fix whatever doesn't compile under `#[cfg(not(windows))]`, and skip or port the Windows-only tests.
+Main fix: a Mac app opened from Finder or the Dock gets PATH=/usr/bin:/bin:/usr/sbin:/sbin, not the user's shell PATH. So `find_claude` (launch.rs), `code` (vscode.rs), Homebrew `git` and anything a run command calls can't be found, and the agent's terminal inherits the short PATH. At startup on macOS, run `$SHELL -ilc env` once (with a timeout; if it fails, keep the current PATH) and use its PATH for the app and every process it starts. `pnpm tauri dev` from a terminal hides this, so check it in a built .app opened from Finder.
+Also check on the Mac:
+- `find_claude` finds ~/.local/bin/claude.
+- The app data folder is ~/Library/Application Support/com.agentstudio.desktop (dev subfolder in dev).
+- Hooks reach the app, and the dashboard and attention items work.
+- Notifications show. They may need a bundled build.
+Note what's broken for the later slices rather than fixing it here.
+
+<a id="task-34"></a>
+### #34: macOS: run commands in the user's shell, stopped as a process group
+* **Status:** TODO
+* **Created:** 2026-12-14
+* **Epic:** #7
+* **Description:** run.rs `shell()` hardcodes `powershell -EncodedCommand`. On macOS (and Unix in general), run the command with `$SHELL -lc` (zsh by default; fall back to /bin/sh), passing the command as one argument. Keep the exit code of the last program. Windows behaviour stays as it is.
+Job Objects (job.rs, Windows only) become process groups. The pty child is already a session leader (setsid), so to stop a run: Ctrl+C (`\x03`, which the pty turns into SIGINT), then after GRACE send SIGTERM to the whole group with `killpg`, then SIGKILL after END_TIMEOUT. `allow_ctrl_c` isn't needed outside Windows.
+Known gap: macOS has nothing like KILL_ON_JOB_CLOSE. If the app crashes, a run's processes keep running. A normal quit must still end every group. Record the gap in the code comment rather than building a watchdog.
+Tests: Unix equivalents of the `#[cfg(windows)]` run tests in run.rs. For example, a command that starts a child (`sh -c 'sleep 60 & wait'`), then check that stopping ends both. Run commands are stored per machine, so commands already written in PowerShell syntax aren't a concern.
+
+<a id="task-35"></a>
+### #35: macOS: Shell button opens Terminal (or a chosen terminal app)
+* **Status:** TODO
+* **Created:** 2026-12-14
+* **Epic:** #7
+* **Description:** `shell_command` (commands.rs) runs `wt -d <worktree>`, which doesn't exist on macOS. On macOS, open the worktree in Terminal.app with `open -a Terminal <dir>`.
+Overlaps #16 (let the Shell button use PowerShell or cmd, for Windows teammates). Consider one "terminal for the Shell button" setting with per-platform choices:
+- Windows: Windows Terminal, PowerShell, cmd
+- macOS: Terminal, iTerm, Ghostty, as `open -a <App> <dir>`
+If both are picked up, do this one with #16 or right after it.
+Change the copy that names Windows Terminal: TerminalView.vue's Shell button title, and api.ts's doc comment. RunCommandsDialog.vue's text is covered by the copy task.
+
+<a id="task-36"></a>
+### #36: macOS: Cmd keys, Edit menu and copy that names Windows
+* **Status:** TODO
+* **Created:** 2026-12-14
+* **Epic:** #7
+* **Description:** Keys:
+- On macOS, Cmd+C copies and Cmd+V pastes in the terminals; Ctrl+C always interrupts (it doesn't copy a selection). terminalKeys.ts `isPasteKey` / the copy check and terminals.ts follow the platform. Windows behaviour is unchanged.
+- Ctrl+Enter in InlineComposer and SubmitReview already accepts metaKey. Show the labels per platform ("⌘Enter" on macOS) through one small platform helper, used for every shortcut label (InlineComposer.vue, SubmitReview.vue, the "Ctrl+C, then end…" titles in RepoRuns.vue and RunPanel.vue).
+- Check that the app has a macOS Edit menu. Without one, Cmd+C/V/X/A do nothing in text inputs in a Tauri webview. Tauri 2 normally adds a default menu on macOS; confirm it's there and not replaced.
+Copy that names Windows, made platform-neutral or per platform:
+- SettingsDialog.vue: "System follows Windows' light or dark setting"
+- SettingsDialog.vue: "Windows doesn't mark … as monospaced"
+- RunCommandsDialog.vue: "Run opens Windows Terminal … in PowerShell". This is already out of date, since run commands now run inside the app (#27).
+- Doc comments in settings.ts and types.ts
+WebKit check: macOS uses WKWebView, not WebView2. Look over clipboard access (navigator.clipboard needs a user gesture), scrollbar styling, and xterm's renderer in the running app.
+Tests: Vitest for the platform key checks and labels.
+
+<a id="task-37"></a>
+### #37: macOS: list installed fonts with Core Text, with Mac monospace fallbacks
+* **Status:** TODO
+* **Created:** 2026-12-14
+* **Epic:** #7
+* **Description:** On non-Windows, fonts.rs `installed()` returns an empty list, so the terminal font picker is empty on macOS. Add a macOS version that lists font families and whether each is monospaced, through Core Text. Look up the current crate first (e.g. `core-text`, or `font-kit` if it covers monospace detection); keep it behind `#[cfg(target_os = "macos")]`.
+settings.ts `terminalFontStack` falls back to Consolas. Make the fallback per platform: Menlo / SF Mono on macOS, Consolas on Windows, then `monospace`. Also choose a default terminal font that exists on a Mac.
+Tests: a macOS test like the Windows Consolas one, e.g. that Menlo is listed as monospaced. Vitest for the font stack.
+
+<a id="task-38"></a>
+### #38: macOS: bundle a .app/.dmg and build it in the release workflow
+* **Status:** TODO
+* **Created:** 2026-12-14
+* **Epic:** #7
+* **Description:** So teammates on Macs can install it and get updates.
+- tauri.conf.json: add the `app` and `dmg` bundle targets next to `nsis`. Check the macOS bundle settings (icon.icns is already listed; minimum system version).
+- release.yml: add a `macos-latest` build job next to the Windows one, aarch64 (Apple Silicon), plus x86_64 or universal if a teammate needs it. The updater's latest.json must gain `darwin-aarch64` entries for the .app.tar.gz; check how the current tauri-action version merges platforms into one latest.json. Look up current action versions first.
+Signing (decided 2026-12-14): ad-hoc signing (`signingIdentity: "-"`), with no Apple Developer Program account. The user won't pay $99/yr for it, and can't rely on an employer's account for a personal project. An ad-hoc signed app on Apple Silicon shows "can't be verified" rather than "damaged".
+- Write a short install note, in the README or the release notes. Each Mac user approves the app once: System Settings → Privacy & Security → Open Anyway after the first launch is refused (Control-click → Open no longer works on macOS 15+), or `xattr -cr "/Applications/Agent Studio.app"`.
+- Verify on the first real update, not assumed: the Tauri updater is expected to install updates without a Gatekeeper prompt, because they don't get the quarantine mark a browser download does.
+- Expect possible re-prompts for folder access (e.g. Documents) after each update, since the ad-hoc signature changes with every build. Note it in the install note if it happens.
+The user does all releases and owns CI: this task changes the workflow only when the user picks it up and asks. Never publish a build.
+
 ## Epics
 
 <a id="epic-1"></a>
@@ -406,3 +488,7 @@ Builds on #23, which makes this spec format the default everywhere. It works wit
 <a id="epic-6"></a>
 ### Epic #6: Releases and quality
 * **Description:** Builds, releases, auto-update and checks (design doc §11).
+
+<a id="epic-7"></a>
+### Epic #7: macOS
+* **Description:** A macOS build of Agent Studio, first for the user's own Mac, then for teammates on Macs. Most Windows-only code already has #[cfg(windows)]/#[cfg(not(windows))] splits, so the work is mostly filling in what the non-Windows paths do or assume: PATH when opened from Finder or the Dock, run commands on Unix, the Shell button, Cmd keys, fonts, and bundling. Tauri can't cross-compile to macOS from Windows: build and check each slice on the user's Mac (the in-app UI check is required). Windows stays the primary platform; every slice must leave the Windows behaviour unchanged.
