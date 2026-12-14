@@ -1,0 +1,6 @@
+{
+  "name": "agent-studio",
+  "version": "1.0.0",
+  "description": "Agent Studio's planning flow: plan a feature as a spec of small slices, then build, review and ship one slice at a time.",
+  "author": { "name": "Agent Studio" }
+}
