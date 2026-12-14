@@ -123,16 +123,28 @@ pub fn inspect_folder(path: &Path) -> AppResult<FolderState> {
 pub fn set_up(path: &Path, commit_files: bool) -> AppResult<PathBuf> {
     let folder = inspect_folder(path)?;
     let dir = PathBuf::from(&folder.path);
-    if folder.kind == "notGit" {
-        run(&dir, &["init", "-q", "-b", "main"])?;
-    }
-    if folder.kind != "ready" {
-        if commit_files {
-            run(&dir, &["add", "-A"])?;
-        }
-        run(&dir, &["commit", "-q", "--allow-empty", "-m", "Initial commit"])?;
+    match folder.kind {
+        "notGit" => init(&dir, commit_files)?,
+        "noCommits" => first_commit(&dir, commit_files)?,
+        _ => {}
     }
     Ok(dir)
+}
+
+/// `git init` on `main` in `dir`, then its first commit (see `set_up`). Unlike `set_up`,
+/// this doesn't look for a repository `dir` is already inside: a new project in a
+/// folder under some other repository gets its own.
+pub fn init(dir: &Path, commit_files: bool) -> AppResult<()> {
+    run(dir, &["init", "-q", "-b", "main"])?;
+    first_commit(dir, commit_files)
+}
+
+fn first_commit(dir: &Path, commit_files: bool) -> AppResult<()> {
+    if commit_files {
+        run(dir, &["add", "-A"])?;
+    }
+    run(dir, &["commit", "-q", "--allow-empty", "-m", "Initial commit"])?;
+    Ok(())
 }
 
 /// Picks the branch new worktrees should start from: `main`, then `master`,

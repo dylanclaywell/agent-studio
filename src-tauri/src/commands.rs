@@ -213,6 +213,54 @@ pub fn set_up_repository_impl(store: &Mutex<Store>, path: &Path, commit_files: b
     add_repository_impl(store, &top)
 }
 
+/// Checks that `name` can be a folder's name on Windows (and so everywhere else).
+fn check_project_name(name: &str) -> AppResult<()> {
+    let invalid = |why: &str| Err(AppError::Invalid(format!("The project name {why}")));
+    if name.trim().is_empty() {
+        return invalid("is empty");
+    }
+    if name != name.trim() || name.ends_with('.') {
+        return invalid("can't start or end with a space, or end with a dot");
+    }
+    if name.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c)) {
+        return invalid(r#"can't contain < > : " / \ | ? *"#);
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        return invalid("is a name Windows reserves");
+    }
+    Ok(())
+}
+
+/// Creates the folder `name` in `parent`, makes it a repository with an empty first
+/// commit, and registers it. If any step fails, the folder is removed again: it held
+/// nothing but what this made.
+pub fn create_project_impl(store: &Mutex<Store>, parent: &Path, name: &str) -> AppResult<Repository> {
+    check_project_name(name)?;
+    if !parent.is_dir() {
+        return Err(AppError::Invalid(format!("{} is not a folder", parent.display())));
+    }
+    let dir = parent.join(name);
+    if dir.exists() {
+        return Err(AppError::Invalid(format!("{} already exists", dir.display())));
+    }
+    std::fs::create_dir(&dir)?;
+    let made = git::init(&dir, false).and_then(|()| add_repository_impl(store, &dir));
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    made
+}
+
+#[tauri::command(async)]
+pub fn create_project(store: State<'_, StoreState>, parent: String, name: String) -> AppResult<Repository> {
+    create_project_impl(&store, Path::new(&parent), &name)
+}
+
 #[tauri::command(async)]
 pub fn set_up_repository(store: State<'_, StoreState>, path: String, commit_files: bool) -> AppResult<Repository> {
     set_up_repository_impl(&store, Path::new(&path), commit_files)
@@ -952,6 +1000,7 @@ mod tests {
             "add_repository",
             "inspect_folder",
             "set_up_repository",
+            "create_project",
             "preview_worktree",
             "create_session",
             "rename_branch",
@@ -1086,6 +1135,55 @@ mod tests {
 
         assert_eq!(r.default_base, "trunk");
         assert_eq!(git::run(dir.path(), &["rev-list", "--count", "HEAD"]).unwrap(), "1");
+    }
+
+    #[test]
+    fn a_new_project_is_its_own_repository_with_a_first_commit() {
+        let store = new_store();
+        // The parent is inside another repository, which the project must not join.
+        let outer = temp_repo("main");
+
+        let r = create_project_impl(&store, outer.path(), "my-app").unwrap();
+
+        let dir = outer.path().join("my-app");
+        assert_eq!(Path::new(&r.path).canonicalize().unwrap(), dir.canonicalize().unwrap());
+        assert_eq!(r.name, "my-app");
+        assert_eq!(r.default_base, "main");
+        assert_eq!(git::run(&dir, &["rev-list", "--count", "HEAD"]).unwrap(), "1");
+        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto"), None, None).unwrap();
+        assert!(Path::new(&s.worktree_path).is_dir());
+    }
+
+    #[test]
+    fn a_new_project_needs_a_free_valid_name_in_a_folder_that_exists() {
+        let store = new_store();
+        let parent = tempfile::tempdir().unwrap();
+        std::fs::create_dir(parent.path().join("taken")).unwrap();
+        for name in ["", " x", "x.", "a/b", "a\\b", "what?", "con", "COM1.txt", "taken"] {
+            assert!(create_project_impl(&store, parent.path(), name).is_err(), "{name:?}");
+        }
+        assert!(create_project_impl(&store, &parent.path().join("gone"), "x").is_err());
+        assert!(!parent.path().join("x").exists());
+        assert!(store.lock().unwrap().list_repositories().unwrap().is_empty());
+        // Close to a reserved name isn't one.
+        create_project_impl(&store, parent.path(), "console").unwrap();
+    }
+
+    #[test]
+    fn a_new_project_that_fails_leaves_no_folder_behind() {
+        let store = new_store();
+        let parent = tempfile::tempdir().unwrap();
+        // A repository registered at the path the project gets (as git reports it) makes
+        // registering the project fail after its folder and repository exist.
+        let dir = parent.path().join("app");
+        std::fs::create_dir(&dir).unwrap();
+        git::run(&dir, &["init", "-q"]).unwrap();
+        let top = git::toplevel(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        store.lock().unwrap().insert_repository(&top.display().to_string(), "app", "main").unwrap();
+
+        assert!(create_project_impl(&store, parent.path(), "app").is_err());
+        assert!(!dir.exists());
     }
 
     #[test]

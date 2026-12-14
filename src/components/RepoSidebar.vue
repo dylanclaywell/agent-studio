@@ -17,7 +17,13 @@ const props = defineProps<{
   waiting: Map<string, AttentionKind>;
   error: string | null;
 }>();
-const emit = defineEmits<{ select: [id: string | null]; add: []; collapse: []; settings: [] }>();
+const emit = defineEmits<{
+  select: [id: string | null];
+  add: [];
+  newProject: [];
+  collapse: [];
+  settings: [];
+}>();
 
 function dot(repoId: string) {
   const kind = props.waiting.get(repoId);
@@ -86,6 +92,12 @@ function itemClass(active: boolean) {
           <Settings class="size-4" />
         </button>
       </div>
+      <button
+        class="mt-2 w-full rounded border border-ink-300 px-2 py-1.5 text-sm hover:bg-ink-200 dark:border-ink-700 dark:hover:bg-ink-800"
+        @click="emit('newProject')"
+      >
+        New project…
+      </button>
     </div>
   </aside>
 </template>

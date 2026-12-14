@@ -38,6 +38,9 @@ export const api = {
   setUpRepository: (path: string, commitFiles: boolean) =>
     invoke<Repository>("set_up_repository", { path, commitFiles }),
 
+  createProject: (parent: string, name: string) =>
+    invoke<Repository>("create_project", { parent, name }),
+
   listRepositories: () => invoke<Repository[]>("list_repositories"),
 
   listFonts: () => invoke<FontFamily[]>("list_fonts"),

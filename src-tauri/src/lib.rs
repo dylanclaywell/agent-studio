@@ -128,6 +128,7 @@ pub fn run() {
             commands::add_repository,
             commands::inspect_folder,
             commands::set_up_repository,
+            commands::create_project,
             commands::list_repositories,
             commands::preview_worktree,
             commands::create_session,

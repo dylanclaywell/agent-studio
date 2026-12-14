@@ -5,6 +5,7 @@ import { api, errorMessage } from "./api";
 import type { BacklogTask, FolderState, Repository, Session } from "./types";
 import { needsSetUp } from "./setUpGit";
 import SetUpGitDialog from "./components/SetUpGitDialog.vue";
+import NewProjectDialog from "./components/NewProjectDialog.vue";
 import RepoSidebar from "./components/RepoSidebar.vue";
 import Dashboard from "./components/Dashboard.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
@@ -123,8 +124,11 @@ async function addRepository() {
   }
 }
 
+const showNewProject = ref(false);
+
 async function onAdded(repo: Repository) {
   settingUp.value = null;
+  showNewProject.value = false;
   await loadRepos();
   selectedRepoId.value = repo.id;
 }
@@ -181,6 +185,7 @@ onMounted(async () => {
       :error="repoError"
       @select="selectedRepoId = $event"
       @add="addRepository"
+      @new-project="repoError = null; showNewProject = true"
       @collapse="setSidebarCollapsed(true)"
       @settings="showSettings = true"
     />
@@ -285,6 +290,12 @@ onMounted(async () => {
       v-if="settingUp"
       :folder="settingUp"
       @close="settingUp = null"
+      @added="onAdded"
+    />
+    <NewProjectDialog
+      v-if="showNewProject"
+      :repos="repos"
+      @close="showNewProject = false"
       @added="onAdded"
     />
     <RunCommandsDialog
