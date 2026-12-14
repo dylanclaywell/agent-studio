@@ -8,7 +8,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
-import { isPasteKey } from "./terminalKeys";
+import { isCopyKey, isPasteKey } from "./terminalKeys";
 import { accentColors, settings, terminalFontStack } from "./settings";
 
 export interface SessionTerminal {
@@ -71,8 +71,9 @@ function startListening(): Promise<void> {
   return listening;
 }
 
-/** A terminal in the app's theme and font, not yet attached to anything. Ctrl+V pastes
- *  and the webview's context menu stays off it. */
+/** A terminal in the app's theme and font, not yet attached to anything. Ctrl+V pastes,
+ *  Ctrl+C copies what's selected (and interrupts when nothing is), and the webview's
+ *  context menu stays off it. */
 export function newTerminal(): SessionTerminal {
   const term = new Terminal({
     fontFamily: terminalFontStack(settings.terminalFont),
@@ -85,9 +86,19 @@ export function newTerminal(): SessionTerminal {
   const element = document.createElement("div");
   element.style.width = "100%";
   element.style.height = "100%";
-  // Ctrl+V pastes (the browser's paste reaches xterm), and right-click doesn't open the
-  // webview's context menu over the terminal.
-  term.attachCustomKeyEventHandler((e) => !isPasteKey(e));
+  // Ctrl+V pastes (the browser's paste reaches xterm); Ctrl+C with text selected copies
+  // it and clears the selection, so the next Ctrl+C interrupts; and right-click doesn't
+  // open the webview's context menu over the terminal.
+  term.attachCustomKeyEventHandler((e) => {
+    if (isPasteKey(e)) return false;
+    if (isCopyKey(e, term.hasSelection())) {
+      e.preventDefault();
+      navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+      term.clearSelection();
+      return false;
+    }
+    return true;
+  });
   element.addEventListener("contextmenu", (e) => e.preventDefault());
   const t = { term, fit, element, opened: false };
   all.add(t);
