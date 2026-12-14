@@ -36,7 +36,6 @@ pub struct Install {
 }
 
 /// A default file's state on disk.
-#[allow(dead_code)] // Used by Settings → Planning skills (#23, slice 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FileState {
@@ -48,6 +47,17 @@ pub enum FileState {
     EditedNewerDefault,
     /// Deleted by the user.
     Deleted,
+}
+
+/// One of the plugin's skills, as Settings lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Skill {
+    /// The file's path in the plugin folder, what the other calls take.
+    pub path: String,
+    /// The skill's name, as in `agent-studio:<name>`.
+    pub name: String,
+    pub state: FileState,
 }
 
 /// What the manifest records: each file's hash as last installed from the defaults.
@@ -112,7 +122,6 @@ impl Install {
     }
 
     /// Each default file's state, in the order the app ships them.
-    #[allow(dead_code)] // Used by Settings → Planning skills (#23, slice 5).
     pub fn states(&self, defaults: &[(&str, &str)]) -> AppResult<Vec<(String, FileState)>> {
         let manifest = self.read_manifest();
         defaults
@@ -132,20 +141,50 @@ impl Install {
             .collect()
     }
 
+    /// The skills (`skills/<name>/SKILL.md`) with their states, in the order shipped.
+    pub fn skills(&self, defaults: &[(&str, &str)]) -> AppResult<Vec<Skill>> {
+        Ok(self
+            .states(defaults)?
+            .into_iter()
+            .filter_map(|(path, state)| {
+                let name = path.strip_prefix("skills/")?.strip_suffix("/SKILL.md")?.to_string();
+                Some(Skill { path, name, state })
+            })
+            .collect())
+    }
+
+    /// A shipped file's text on disk (`None` if the user deleted it) and its default.
+    pub fn read_file(&self, defaults: &[(&str, &str)], rel: &str) -> AppResult<(Option<String>, String)> {
+        let (rel, content) = shipped(defaults, rel)?;
+        Ok((read(&self.path(rel)?)?, content.to_string()))
+    }
+
+    /// Saves the user's text for a shipped file. The manifest keeps the default the edit
+    /// came from, so an update still knows not to overwrite it.
+    pub fn save(&self, defaults: &[(&str, &str)], rel: &str, text: &str) -> AppResult<()> {
+        let path = self.file_path(defaults, rel)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, text)?;
+        Ok(())
+    }
+
+    /// A shipped file's path on disk, whether or not it exists.
+    pub fn file_path(&self, defaults: &[(&str, &str)], rel: &str) -> AppResult<PathBuf> {
+        let (rel, _) = shipped(defaults, rel)?;
+        self.path(rel)
+    }
+
     /// Puts one file back to its shipped default.
-    #[allow(dead_code)] // Used by Settings → Planning skills (#23, slice 5).
     pub fn reset(&self, defaults: &[(&str, &str)], rel: &str) -> AppResult<()> {
-        let &(rel, content) = defaults
-            .iter()
-            .find(|&&(r, _)| r == rel)
-            .ok_or_else(|| AppError::Invalid(format!("\"{rel}\" isn't one of the plugin's files")))?;
+        let (rel, content) = shipped(defaults, rel)?;
         let mut manifest = self.read_manifest();
         self.write_default(&mut manifest, rel, content)?;
         self.write_manifest(&manifest)
     }
 
     /// Puts every file back to its shipped default.
-    #[allow(dead_code)] // Used by Settings → Planning skills (#23, slice 5).
     pub fn reset_all(&self, defaults: &[(&str, &str)]) -> AppResult<()> {
         let mut manifest = self.read_manifest();
         for &(rel, content) in defaults {
@@ -191,6 +230,15 @@ impl Install {
         std::fs::write(&self.manifest, text)?;
         Ok(())
     }
+}
+
+/// One of the files the app ships, by its path in the plugin folder.
+fn shipped<'a>(defaults: &[(&'a str, &'a str)], rel: &str) -> AppResult<(&'a str, &'a str)> {
+    defaults
+        .iter()
+        .copied()
+        .find(|&(r, _)| r == rel)
+        .ok_or_else(|| AppError::Invalid(format!("\"{rel}\" isn't one of the plugin's files")))
 }
 
 /// A file's text, or `None` when it doesn't exist.
@@ -300,11 +348,46 @@ mod tests {
     }
 
     #[test]
-    fn reset_refuses_a_file_the_app_does_not_ship() {
+    fn files_the_app_does_not_ship_are_refused() {
         let (_data, install) = setup();
         install.install(V1).unwrap();
-        assert!(install.reset(V1, "skills/other/SKILL.md").is_err());
-        assert!(install.reset(V1, "../outside.md").is_err());
+        for rel in ["skills/other/SKILL.md", "../outside.md", "skills/plan/../../x.md"] {
+            assert!(install.reset(V1, rel).is_err(), "{rel}");
+            assert!(install.read_file(V1, rel).is_err(), "{rel}");
+            assert!(install.save(V1, rel, "x").is_err(), "{rel}");
+            assert!(install.file_path(V1, rel).is_err(), "{rel}");
+        }
+    }
+
+    #[test]
+    fn skills_are_listed_by_name_without_the_manifest_file() {
+        let (_data, install) = setup();
+        let defaults = &[(".claude-plugin/plugin.json", "{}"), ("skills/plan/SKILL.md", "plan"), ("skills/ship-slice/SKILL.md", "ship")];
+        install.install(defaults).unwrap();
+        let skills = install.skills(defaults).unwrap();
+        let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["plan", "ship-slice"]);
+        assert_eq!(skills[1].path, "skills/ship-slice/SKILL.md");
+        assert!(skills.iter().all(|s| s.state == FileState::Default));
+    }
+
+    #[test]
+    fn a_saved_edit_is_kept_by_the_next_update() {
+        let (_data, install) = setup();
+        install.install(V1).unwrap();
+        install.save(V1, "skills/plan/SKILL.md", "my plan").unwrap();
+        assert_eq!(install.read_file(V1, "skills/plan/SKILL.md").unwrap(), (Some("my plan".to_string()), "plan v1".to_string()));
+        assert_eq!(state(&install, V1, "skills/plan/SKILL.md"), FileState::Edited);
+
+        install.install(V2).unwrap();
+        assert_eq!(text(&install, "skills/plan/SKILL.md").as_deref(), Some("my plan"));
+        assert_eq!(state(&install, V2, "skills/plan/SKILL.md"), FileState::EditedNewerDefault);
+
+        // Saving a deleted file brings it back.
+        std::fs::remove_file(install.path("skills/ship/SKILL.md").unwrap()).unwrap();
+        assert_eq!(install.read_file(V2, "skills/ship/SKILL.md").unwrap().0, None);
+        install.save(V2, "skills/ship/SKILL.md", "ship again").unwrap();
+        assert_eq!(text(&install, "skills/ship/SKILL.md").as_deref(), Some("ship again"));
     }
 
     #[test]

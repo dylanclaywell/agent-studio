@@ -318,3 +318,20 @@ export interface RunCommand {
   /** Run in PowerShell, e.g. "dotnet watch run". */
   command: string;
 }
+
+/** A planning skill file's state: see plugin.rs's FileState. */
+export type PlanningSkillState = "default" | "edited" | "editedNewerDefault" | "deleted";
+
+export interface PlanningSkill {
+  /** The file's path in the plugin folder, what the other calls take. */
+  path: string;
+  /** As in `agent-studio:<name>`. */
+  name: string;
+  state: PlanningSkillState;
+}
+
+export interface PlanningSkillText {
+  /** What's on disk; null if the user deleted the file. */
+  text: string | null;
+  defaultText: string;
+}

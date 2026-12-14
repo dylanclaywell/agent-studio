@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::Serialize;
 use tauri::State;
 
 use crate::attention::{self, AttentionItem};
@@ -23,7 +24,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SliceProgress, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, intake, launch, modes, pm, run, vscode};
+use crate::{backlog, git, intake, launch, modes, plugin, pm, run, vscode};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -740,6 +741,56 @@ pub fn remove_session(
     Ok(())
 }
 
+/// The planning skills feature sessions load, for Settings → Planning skills.
+#[tauri::command]
+pub fn list_planning_skills(plugin: State<'_, plugin::Install>) -> AppResult<Vec<plugin::Skill>> {
+    plugin.skills(plugin::DEFAULTS)
+}
+
+/// A planning skill's text and the default the app ships for it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanningSkillText {
+    /// What's on disk; `None` if the user deleted the file.
+    pub text: Option<String>,
+    pub default_text: String,
+}
+
+#[tauri::command]
+pub fn read_planning_skill(plugin: State<'_, plugin::Install>, path: String) -> AppResult<PlanningSkillText> {
+    let (text, default_text) = plugin.read_file(plugin::DEFAULTS, &path)?;
+    Ok(PlanningSkillText { text, default_text })
+}
+
+/// Saves the user's edit. Open sessions pick it up after `/reload-plugins`.
+#[tauri::command]
+pub fn save_planning_skill(plugin: State<'_, plugin::Install>, path: String, text: String) -> AppResult<()> {
+    plugin.save(plugin::DEFAULTS, &path, &text)
+}
+
+#[tauri::command]
+pub fn reset_planning_skill(plugin: State<'_, plugin::Install>, path: String) -> AppResult<()> {
+    plugin.reset(plugin::DEFAULTS, &path)
+}
+
+#[tauri::command]
+pub fn reset_planning_skills(plugin: State<'_, plugin::Install>) -> AppResult<()> {
+    plugin.reset_all(plugin::DEFAULTS)
+}
+
+/// Opens a planning skill in the user's default editor.
+#[tauri::command]
+pub fn open_planning_skill(app: tauri::AppHandle, plugin: State<'_, plugin::Install>, path: String) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let file = plugin.file_path(plugin::DEFAULTS, &path)?;
+    if !file.is_file() {
+        return Err(AppError::Invalid(format!("{} doesn't exist; reset it to get the default back", file.display())));
+    }
+    app.opener()
+        .open_path(file.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::Invalid(format!("could not open {}: {e}", file.display())))
+}
+
 /// The text appended to a session's system prompt. Feature sessions get the review
 /// protocol and where plans go; the project manager gets its role. Both get the scratchpad.
 fn system_prompt(is_pm: bool, scratch: &Path) -> String {
@@ -760,7 +811,7 @@ pub fn open_terminal(
     hooks: State<'_, HookReceiver>,
     courier: State<'_, Courier>,
     emitter: State<'_, sessions::Emitter>,
-    plugin: State<'_, crate::plugin::Install>,
+    plugin: State<'_, plugin::Install>,
     session_id: String,
     cols: u16,
     rows: u16,

@@ -12,6 +12,8 @@ import type {
   FontFamily,
   NewComment,
   PermissionMode,
+  PlanningSkill,
+  PlanningSkillText,
   Repository,
   Review,
   ReviewComment,
@@ -202,6 +204,17 @@ export const api = {
   closeTerminal: (sessionId: string) => invoke<void>("close_terminal", { sessionId }),
   /** Ends the terminal's agent process and resolves once it has, so it can start again. */
   endTerminal: (sessionId: string) => invoke<void>("end_terminal", { sessionId }),
+
+  /** The planning skills feature sessions load, and whether each is edited. */
+  listPlanningSkills: () => invoke<PlanningSkill[]>("list_planning_skills"),
+  /** A planning skill's text (null if deleted) and the app's default for it. */
+  readPlanningSkill: (path: string) => invoke<PlanningSkillText>("read_planning_skill", { path }),
+  savePlanningSkill: (path: string, text: string) =>
+    invoke<void>("save_planning_skill", { path, text }),
+  resetPlanningSkill: (path: string) => invoke<void>("reset_planning_skill", { path }),
+  resetPlanningSkills: () => invoke<void>("reset_planning_skills"),
+  /** Opens a planning skill in the user's default editor. */
+  openPlanningSkill: (path: string) => invoke<void>("open_planning_skill", { path }),
 };
 
 /** Backend errors arrive as plain strings; anything else is stringified. */
