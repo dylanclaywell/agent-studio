@@ -1,7 +1,8 @@
 //! Drafting a feature session from a backlog task: a one-shot `claude -p` proposes the
 //! branch name and a few notes for the agent, and a template stands in when it can't.
-//! The first message is "Start backlog task #N." and the notes; the agent reads the task
-//! from the backlog itself. The user edits both before the session is created.
+//! The first message is "/agent-studio:plan #N" and the notes, so the session starts by
+//! planning with the app's skill (which defers to a repository's own planning flow); the
+//! agent reads the task from the backlog itself. The user edits both before the session is created.
 
 use std::io::Read;
 use std::path::Path;
@@ -78,9 +79,10 @@ fn slug(title: &str, max: usize) -> String {
     out
 }
 
-/// The first message's opening line; the agent looks the task up in the backlog.
+/// The first message's opening line: the planning skill, given the task number. The
+/// notes after it reach the skill too, as the rest of its request.
 fn start_line(task: &Task) -> String {
-    format!("Start backlog task #{}.", task.id)
+    format!("/{}:plan #{}", crate::plugin::NAME, task.id)
 }
 
 /// The first message: the opening line, then Claude's notes when there are any.
@@ -115,8 +117,9 @@ fn prompt(task: &Task, epic: Option<&str>) -> String {
          branchName: the git branch for the work, in lowercase kebab-case, prefixed feat/ for \
          new behavior or fix/ for a bug, then the task number, at most 50 characters. \
          Example: feat/12-export-reviews.\n\n\
-         notes: the agent's first message will be \"{}\" and it reads the task from the \
-         backlog itself. Add at most a few sentences after that line: where to begin, or what \
+         notes: the agent's first message will be \"{}\", which starts it planning the work, \
+         and it reads the task from the backlog itself. Add at most a few sentences after that \
+         line for the plan to take into account: where to begin, or what \
          is ambiguous and should be settled with the user first. Don't restate the task, \
          don't invent requirements, and don't restate the repository's conventions: the agent \
          already has its CLAUDE.md. Leave it empty when there's nothing useful to add.\n\n\
@@ -253,7 +256,7 @@ mod tests {
     fn the_template_names_the_branch_after_the_task() {
         let d = template(&task(), Some("why".into()));
         assert_eq!(d.branch_name, "feat/12-export-reviews-as-markdown");
-        assert_eq!(d.first_message, "Start backlog task #12.");
+        assert_eq!(d.first_message, "/agent-studio:plan #12");
         assert_eq!(d.fallback_reason.as_deref(), Some("why"));
 
         let odd = Task { title: "Ünïcode — only?!".into(), ..task() };
@@ -276,7 +279,7 @@ mod tests {
         let tools = a.iter().position(|x| x == "--tools").unwrap();
         assert_eq!(a[tools + 1], "");
         let p = prompt(&task(), Some("Review studio"));
-        assert!(p.contains("Start backlog task #12."), "{p}");
+        assert!(p.contains("\"/agent-studio:plan #12\""), "{p}");
         assert!(p.contains("Backlog task #12: Export reviews as markdown\n\nEpic: Review studio"), "{p}");
     }
 
@@ -290,8 +293,8 @@ mod tests {
 
     #[test]
     fn the_first_message_is_the_opening_line_and_the_notes() {
-        assert_eq!(first_message(&task(), " Check the review screen first.\n"), "Start backlog task #12.\n\nCheck the review screen first.");
-        assert_eq!(first_message(&task(), "  "), "Start backlog task #12.");
+        assert_eq!(first_message(&task(), " Check the review screen first.\n"), "/agent-studio:plan #12\n\nCheck the review screen first.");
+        assert_eq!(first_message(&task(), "  "), "/agent-studio:plan #12");
     }
 
     /// Records the fixture: runs the real CLI (it costs a little), so it's ignored.

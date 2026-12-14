@@ -6,6 +6,15 @@ export function draftNote(draft: FeatureDraft): string | null {
   return draft.fallbackReason ? `Filled from the task: Claude couldn't draft it (${draft.fallbackReason}).` : null;
 }
 
+/**
+ * The planning skill's command. A new feature's first message starts with it, so the
+ * session plans before it builds; a backlog task's draft adds the task number.
+ */
+export const PLAN_COMMAND = "/agent-studio:plan";
+
+/** The first message a new feature without a backlog task starts with, to finish typing. */
+export const BLANK_FIRST_MESSAGE = `${PLAN_COMMAND} `;
+
 /** A session created with a first message starts at once, with that message. */
 export function startsOnCreate(firstMessage: string): boolean {
   return firstMessage.trim() !== "";
@@ -24,13 +33,14 @@ export interface FormWork {
 /**
  * Whether the form holds work a stray backdrop click would throw away: anything typed, or
  * Claude's draft (which costs tokens to redo), including one still being drafted. While it
- * does, only Esc and Cancel close the form.
+ * does, only Esc and Cancel close the form. The pre-filled plan command alone isn't work.
  */
 export function holdsWork(f: FormWork): boolean {
+  const message = f.firstMessage.trim();
   return (
     f.drafting ||
     f.branchName.trim() !== "" ||
-    f.firstMessage.trim() !== "" ||
+    (message !== "" && message !== PLAN_COMMAND) ||
     f.baseBranch.trim() !== f.defaultBase
   );
 }

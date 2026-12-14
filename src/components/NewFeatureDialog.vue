@@ -9,7 +9,7 @@ import {
   type Session,
   type WorktreePlan,
 } from "../types";
-import { draftNote, holdsWork, startsOnCreate } from "../intake";
+import { BLANK_FIRST_MESSAGE, draftNote, holdsWork, startsOnCreate } from "../intake";
 import ModalShell from "./ModalShell.vue";
 
 // With a backlog task, the form is the intake (design doc §5.8): Claude drafts the branch
@@ -27,7 +27,8 @@ const repoId = ref(props.initialRepoId ?? props.repos[0]?.id ?? "");
 const branchName = ref("");
 const baseBranch = ref("");
 const mode = ref<PermissionMode>("default");
-const firstMessage = ref("");
+// Starts with the planning command; a backlog task's draft replaces it with its own.
+const firstMessage = ref(props.task ? "" : BLANK_FIRST_MESSAGE);
 
 const drafting = ref(false);
 const note = ref<string | null>(null);

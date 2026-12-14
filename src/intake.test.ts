@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { draftNote, holdsWork, startsOnCreate } from "./intake";
+import { BLANK_FIRST_MESSAGE, PLAN_COMMAND, draftNote, holdsWork, startsOnCreate } from "./intake";
 
-const draft = { branchName: "feat/12-export", firstMessage: "Start backlog task #12.", fallbackReason: null };
+const draft = { branchName: "feat/12-export", firstMessage: "/agent-studio:plan #12", fallbackReason: null };
 
 describe("draftNote", () => {
   it("explains a draft filled from the task", () => {
@@ -31,6 +31,13 @@ describe("holdsWork", () => {
     expect(holdsWork({ ...empty, branchName: "feat/x" })).toBe(true);
     expect(holdsWork({ ...empty, firstMessage: "Do x" })).toBe(true);
     expect(holdsWork({ ...empty, baseBranch: "develop" })).toBe(true);
+  });
+
+  it("doesn't count the pre-filled plan command as work", () => {
+    expect(BLANK_FIRST_MESSAGE.startsWith(PLAN_COMMAND)).toBe(true);
+    expect(PLAN_COMMAND).toBe("/agent-studio:plan");
+    expect(holdsWork({ ...empty, firstMessage: BLANK_FIRST_MESSAGE })).toBe(false);
+    expect(holdsWork({ ...empty, firstMessage: `${BLANK_FIRST_MESSAGE}add dark mode` })).toBe(true);
   });
 
   it("holds Claude's draft, and one still being drafted", () => {
