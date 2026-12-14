@@ -180,6 +180,7 @@ pub fn run() {
             commands::draft_feature,
             commands::default_working_mode,
             commands::remove_session,
+            commands::remove_repository,
             commands::list_planning_skills,
             commands::read_planning_skill,
             commands::save_planning_skill,

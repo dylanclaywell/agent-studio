@@ -741,6 +741,36 @@ pub fn remove_session(
     Ok(())
 }
 
+/// Stops tracking a repository: ends its project manager's agent and dev commands, then
+/// forgets the repository and what was recorded for it. Nothing in the repository's
+/// folder changes. Refused while it has feature sessions, before anything is ended.
+/// Runs off the main thread: it may wait for the agent to end.
+#[tauri::command(async)]
+pub fn remove_repository(
+    app: tauri::AppHandle,
+    store: State<'_, StoreState>,
+    terminals: State<'_, TerminalManager>,
+    runs: State<'_, RunManager>,
+    repo_id: String,
+) -> AppResult<()> {
+    let manager = {
+        let store = lock(&store)?;
+        store.check_repository_removable(&repo_id)?;
+        store.pm_session(&repo_id)?
+    };
+    if let Some(pm) = &manager {
+        runs.stop_session(&pm.id)?;
+        terminals.close_and_wait(&pm.id, Duration::from_secs(10))?;
+    }
+    lock(&store)?.delete_repository(&repo_id)?;
+    if let Some(pm) = &manager {
+        runs.forget_session(&pm.id);
+    }
+    // The manager's attention items went with it.
+    crate::refresh_window_title(&app);
+    Ok(())
+}
+
 /// The planning skills feature sessions load, for Settings → Planning skills.
 #[tauri::command]
 pub fn list_planning_skills(plugin: State<'_, plugin::Install>) -> AppResult<Vec<plugin::Skill>> {
@@ -1084,6 +1114,7 @@ mod tests {
             "create_session",
             "rename_branch",
             "remove_session",
+            "remove_repository",
             "start_runs",
             "restart_run",
             "stop_run",

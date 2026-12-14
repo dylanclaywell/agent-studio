@@ -289,6 +289,37 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Refuses removing a repository that still has feature sessions: their worktrees
+    /// and branches are on disk, and each is removed with its session first.
+    pub fn check_repository_removable(&self, id: &str) -> AppResult<Repository> {
+        let repo = self.get_repository(id)?;
+        let mut stmt = self.conn.prepare(
+            "SELECT title FROM sessions WHERE repo_id = ?1 AND kind = 'feature'
+             ORDER BY title COLLATE NOCASE",
+        )?;
+        let titles: Vec<String> = stmt
+            .query_map([id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        if !titles.is_empty() {
+            return Err(AppError::Invalid(format!(
+                "{} still has sessions; remove them first: {}",
+                repo.name,
+                titles.join(", ")
+            )));
+        }
+        Ok(repo)
+    }
+
+    /// Forgets a repository and, through the schema's cascades, its project manager
+    /// session (with that session's attention items and reviews) and its run commands.
+    /// Nothing on disk changes. Refused while it has feature sessions.
+    pub fn delete_repository(&self, id: &str) -> AppResult<()> {
+        self.check_repository_removable(id)?;
+        self.conn
+            .execute("DELETE FROM repositories WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     /// The repository's dev commands, in the order they were saved.
     pub fn run_commands(&self, repo_id: &str) -> AppResult<Vec<RunCommand>> {
         let mut stmt = self.conn.prepare(
@@ -1257,5 +1288,54 @@ mod tests {
         assert_eq!(store.run_commands(&b.id).unwrap(), [rc("Other")]);
 
         assert!(store.set_run_commands("missing", &[rc("x")]).is_err());
+    }
+
+    #[test]
+    fn deleting_a_repository_forgets_its_manager_and_commands_but_not_other_repositories() {
+        let mut store = Store::open_in_memory().unwrap();
+        let a = store.insert_repository("C:\\a", "a", "main").unwrap();
+        let b = store.insert_repository("C:\\b", "b", "main").unwrap();
+        let rc = RunCommand { name: "API".into(), folder: "src".into(), command: "pnpm dev".into() };
+        let pm_a = store.insert_pm_session(&new_session(&a.id, "C:\\a", &[])).unwrap();
+        let pm_b = store.insert_pm_session(&new_session(&b.id, "C:\\b", &[])).unwrap();
+        for (repo, pm) in [(&a, &pm_a), (&b, &pm_b)] {
+            store.set_run_commands(&repo.id, &[rc.clone()]).unwrap();
+            let item = NewItem {
+                kind: attention::kind::QUESTION,
+                summary: "waiting".into(),
+                payload: serde_json::Value::Null,
+                request_id: None,
+            };
+            store.insert_attention(&pm.id, &item).unwrap();
+        }
+
+        store.delete_repository(&a.id).unwrap();
+
+        assert_eq!(store.list_repositories().unwrap(), [b.clone()]);
+        assert!(store.get_session(&pm_a.id).is_err());
+        assert!(store.run_commands(&a.id).unwrap().is_empty());
+        let open = store.open_attention().unwrap();
+        assert_eq!(open.iter().map(|i| &i.session_id).collect::<Vec<_>>(), [&pm_b.id]);
+        assert_eq!(store.pm_session(&b.id).unwrap(), Some(pm_b));
+        assert_eq!(store.run_commands(&b.id).unwrap(), [rc]);
+        assert!(store.delete_repository(&a.id).is_err(), "already gone");
+    }
+
+    #[test]
+    fn a_repository_with_feature_sessions_is_not_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        let r = store.insert_repository("C:\\a", "a", "main").unwrap();
+        store.insert_pm_session(&new_session(&r.id, "C:\\a", &[])).unwrap();
+        let feature = store
+            .insert_session(&NewSession { title: "Login page", ..new_session(&r.id, "C:\\a\\wt1", &[]) })
+            .unwrap();
+
+        let err = store.delete_repository(&r.id).unwrap_err();
+        assert!(err.to_string().contains("Login page"), "got {err}");
+        assert_eq!(store.list_sessions(Some(&r.id)).unwrap().len(), 2);
+
+        store.delete_session(&feature.id).unwrap();
+        store.delete_repository(&r.id).unwrap();
+        assert!(store.list_repositories().unwrap().is_empty());
     }
 }
