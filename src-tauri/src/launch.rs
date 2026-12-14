@@ -70,8 +70,11 @@ pub struct LaunchSpec<'a> {
     pub permission_mode: &'a str,
     /// Continue an existing conversation (`--resume`) rather than start one.
     pub resume: bool,
-    /// Appended to the agent's system prompt: one line, with no quotes or percent signs.
-    pub system_prompt: &'a str,
+    /// A file holding the text appended to the agent's system prompt. A file rather than
+    /// the text itself, so it reaches the CLI intact through an npm shim's `cmd /C`.
+    pub system_prompt_file: &'a Path,
+    /// The app's planning plugin, for feature sessions (`--plugin-dir`).
+    pub plugin_dir: Option<&'a Path>,
     /// The first message, sent as the CLI's startup prompt when the conversation starts
     /// (never on a resume).
     pub first_message: Option<&'a str>,
@@ -111,23 +114,24 @@ pub fn interactive_command(
     settings: &Path,
 ) -> AppResult<portable_pty::CommandBuilder> {
     let mut args = interactive_args(spec)?;
-    let settings = settings.to_string_lossy().into_owned();
-    if matches!(program, Program::CmdShim(_)) && settings.contains(CMD_SPECIAL) {
-        return Err(AppError::Invalid(format!(
-            "can't pass the settings file through cmd: {settings}"
-        )));
+    let shim = matches!(program, Program::CmdShim(_));
+    let mut paths = vec![("--settings", settings), ("--append-system-prompt-file", spec.system_prompt_file)];
+    paths.extend(spec.plugin_dir.map(|dir| ("--plugin-dir", dir)));
+    for (flag, path) in paths {
+        let path = path.to_string_lossy().into_owned();
+        if shim && path.contains(CMD_SPECIAL) {
+            return Err(AppError::Invalid(format!("can't pass {flag} through cmd: {path}")));
+        }
+        args.extend([flag.to_string(), path]);
     }
-    args.extend(["--settings".to_string(), settings]);
     let mut cmd = match program {
         Program::Exe(path) => {
-            args.extend(["--append-system-prompt".to_string(), spec.system_prompt.to_string()]);
             args.extend(startup_prompt(spec));
             portable_pty::CommandBuilder::new(path)
         }
         Program::CmdShim(path) => {
-            // As in `command`: only flags, mode names, UUIDs and paths without cmd's
-            // special characters go through cmd. So no first message either: the user
-            // pastes it from the session's info.
+            // Only flags, mode names, UUIDs and paths without cmd's special characters go
+            // through cmd. So no first message: the user pastes it from the session's info.
             let mut c = portable_pty::CommandBuilder::new("cmd");
             c.args(["/D", "/C"]);
             c.arg(path);
@@ -181,17 +185,19 @@ pub fn conversation_exists(claude_dir: &Path, claude_session_id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{pm, reviews};
+    use crate::{pm, reviews, specs};
     use std::ffi::OsString;
 
     const ID: &str = "8558244f-2fdd-41a9-a1ef-27fc823b87e6";
+    const PROMPT: &str = r"C:\data\hooks\s.prompt.md";
 
     fn spec(mode: &str, resume: bool) -> LaunchSpec<'_> {
         LaunchSpec {
             claude_session_id: ID,
             permission_mode: mode,
             resume,
-            system_prompt: reviews::SYSTEM_PROMPT,
+            system_prompt_file: Path::new(PROMPT),
+            plugin_dir: None,
             first_message: None,
         }
     }
@@ -278,8 +284,9 @@ mod tests {
         let a: Vec<&OsStr> = cmd.get_argv().iter().map(|s| s.as_os_str()).collect();
         assert_eq!(a[..4], [OsStr::new("cmd"), OsStr::new("/D"), OsStr::new("/C"), shim.as_os_str()]);
         assert_eq!(a[4], "--permission-mode");
-        // Text with spaces isn't safe through cmd, so the system prompt is left out.
-        assert!(!a.contains(&OsStr::new("--append-system-prompt")));
+        // The system prompt goes as a file, whose path is safe through cmd.
+        let i = a.iter().position(|s| *s == "--append-system-prompt-file").unwrap();
+        assert_eq!(a[i + 1], PROMPT);
 
         // In the same directory, a real executable is preferred over the shim.
         touch(&bin.path().join("claude.exe"));
@@ -323,7 +330,7 @@ mod tests {
         assert_eq!(argv[1..5], ["--permission-mode", "auto", "--session-id", ID]);
         let settings = dir.path().join("hooks.json").to_string_lossy().into_owned();
         assert_eq!(argv[5..7], ["--settings", settings.as_str()]);
-        assert_eq!(argv[7..], ["--append-system-prompt", reviews::SYSTEM_PROMPT]);
+        assert_eq!(argv[7..], ["--append-system-prompt-file", PROMPT]);
         assert_eq!(cmd.get_cwd().map(Path::new), Some(dir.path()));
     }
 
@@ -344,12 +351,12 @@ mod tests {
         let new = LaunchSpec { first_message: Some(message), ..spec("auto", false) };
         let a = argv(&exe, &new);
         assert_eq!(a.last().unwrap(), message);
-        assert_eq!(a[a.len() - 3], "--append-system-prompt");
+        assert_eq!(a[a.len() - 3], "--append-system-prompt-file");
 
         let resumed = LaunchSpec { first_message: Some(message), ..spec("auto", true) };
         assert!(!argv(&exe, &resumed).contains(&message.to_string()));
         let blank = LaunchSpec { first_message: Some("  "), ..spec("auto", false) };
-        assert_eq!(argv(&exe, &blank).last().unwrap(), reviews::SYSTEM_PROMPT);
+        assert_eq!(argv(&exe, &blank).last().unwrap(), PROMPT);
         let dash = LaunchSpec { first_message: Some("-x"), ..spec("auto", false) };
         assert_eq!(argv(&exe, &dash).last().unwrap(), " -x");
 
@@ -367,6 +374,31 @@ mod tests {
         assert!(interactive_command(&shim, &spec("auto", false), dir.path(), bad).is_err());
         let exe = Program::Exe(dir.path().join(exe_name()));
         assert!(interactive_command(&exe, &spec("auto", false), dir.path(), bad).is_ok());
+
+        let ok = Path::new(r"C:\a b\s.json");
+        let bad_prompt = LaunchSpec { system_prompt_file: Path::new(r"C:\100%\p.md"), ..spec("auto", false) };
+        assert!(interactive_command(&shim, &bad_prompt, dir.path(), ok).is_err());
+        let bad_plugin = LaunchSpec { plugin_dir: Some(Path::new(r"C:\a&b\plugin")), ..spec("auto", false) };
+        assert!(interactive_command(&shim, &bad_plugin, dir.path(), ok).is_err());
+        assert!(interactive_command(&exe, &bad_plugin, dir.path(), ok).is_ok());
+    }
+
+    #[test]
+    fn the_plugin_dir_is_passed_when_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = dir.path().join("plugin").join("agent-studio");
+        let with = LaunchSpec { plugin_dir: Some(&plugin), ..spec("auto", false) };
+        for program in [Program::Exe(dir.path().join(exe_name())), Program::CmdShim(dir.path().join("claude.cmd"))] {
+            let argv: Vec<String> = interactive_command(&program, &with, dir.path(), &dir.path().join("hooks.json"))
+                .unwrap()
+                .get_argv()
+                .iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(flag_value(&argv, "--plugin-dir").unwrap(), plugin.to_string_lossy());
+            let without = interactive_command(&program, &spec("auto", false), dir.path(), &dir.path().join("hooks.json")).unwrap();
+            assert!(!without.get_argv().iter().any(|a| a == "--plugin-dir"));
+        }
     }
 
     /// Hooks run programs found on the app's PATH (a per-shell node, for example), so the
@@ -393,17 +425,14 @@ mod tests {
         assert!(conversation_exists(claude.path(), ID));
     }
 
-    /// The text goes on the command line as one argument: no line breaks, quotes or
-    /// percent signs, which could break it or be expanded.
     #[test]
-    fn system_prompt_text_is_safe_on_a_command_line() {
+    fn system_prompt_texts_are_joined_cleanly() {
         let text = reviews::SYSTEM_PROMPT;
-        assert!(!text.contains(['\n', '\r', '"', '%']), "{text}");
         assert!(text.contains("[CODE REVIEW from Agent Studio]") && text.contains("[REVIEW THREAD from Agent Studio]"));
         assert!(text.contains(reviews::REPLY_START));
-        assert!(!text.contains("  "), "joined lines left a double space");
-        let pm = pm::SYSTEM_PROMPT;
-        assert!(!pm.contains(['\n', '\r', '"', '%']), "{pm}");
-        assert!(!pm.contains("  "), "joined lines left a double space");
+        for text in [reviews::SYSTEM_PROMPT, pm::SYSTEM_PROMPT, specs::SYSTEM_PROMPT] {
+            assert!(!text.contains(['\n', '\r']), "{text}");
+            assert!(!text.contains("  "), "joined lines left a double space: {text}");
+        }
     }
 }

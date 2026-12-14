@@ -100,9 +100,11 @@ pub fn run() {
             let app_data = data_dir(&app.path().app_data_dir()?, cfg!(debug_assertions));
             // A failed install doesn't stop the app: sessions then launch without the
             // planning skills.
-            if let Err(e) = plugin::Install::in_app_data(&app_data).install(plugin::DEFAULTS) {
+            let plugin = plugin::Install::in_app_data(&app_data);
+            if let Err(e) = plugin.install(plugin::DEFAULTS) {
                 eprintln!("could not install the planning skills: {e}");
             }
+            app.manage(plugin);
             let db_path = app_data.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
             attention::recover(&store)?;

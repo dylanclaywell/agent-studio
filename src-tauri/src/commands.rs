@@ -740,6 +740,15 @@ pub fn remove_session(
     Ok(())
 }
 
+/// The text appended to a session's system prompt. Feature sessions get the review
+/// protocol and where plans go; the project manager gets its role. Both get the scratchpad.
+fn system_prompt(is_pm: bool, scratch: &Path) -> String {
+    let scratch = scratchpad::prompt(scratch);
+    let mut parts = if is_pm { vec![pm::SYSTEM_PROMPT] } else { vec![reviews::SYSTEM_PROMPT, specs::SYSTEM_PROMPT] };
+    parts.push(&scratch);
+    parts.join("\n\n")
+}
+
 /// Runs the session's agent interactively in a terminal of `cols` x `rows`, resuming
 /// its conversation if it has one. One terminal per session, so only one process talks
 /// to the conversation.
@@ -751,6 +760,7 @@ pub fn open_terminal(
     hooks: State<'_, HookReceiver>,
     courier: State<'_, Courier>,
     emitter: State<'_, sessions::Emitter>,
+    plugin: State<'_, crate::plugin::Install>,
     session_id: String,
     cols: u16,
     rows: u16,
@@ -765,18 +775,23 @@ pub fn open_terminal(
             .as_deref()
             .is_some_and(|d| launch::conversation_exists(d, id))
     };
-    let base_prompt = if pm::is_pm(&session) { pm::SYSTEM_PROMPT } else { reviews::SYSTEM_PROMPT };
+    let is_pm = pm::is_pm(&session);
     let scratch = scratchpad::ensure(Path::new(&session.worktree_path))?;
-    let system_prompt = format!("{base_prompt} {}", scratchpad::prompt(&scratch)?);
+    let settings = hooks.settings_file(&session_id)?;
+    let prompt_file = settings.with_file_name(format!("{session_id}.prompt.md"));
+    std::fs::write(&prompt_file, system_prompt(is_pm, &scratch))?;
+    // The project manager plans in the backlog, so only feature sessions get the planning
+    // skills; and only if they were installed.
+    let plugin_dir = Some(plugin.dir.as_path()).filter(|dir| !is_pm && dir.is_dir());
     let spec = launch::LaunchSpec {
         claude_session_id: &session.claude_session_id,
         permission_mode: &session.working_mode,
         resume: session.conversation_started || has_conversation(&session.claude_session_id),
-        system_prompt: &system_prompt,
+        system_prompt_file: &prompt_file,
+        plugin_dir,
         first_message: session.first_message.as_deref(),
     };
     let program = launch::find_claude_from_env()?;
-    let settings = hooks.settings_file(&session_id)?;
     let cmd = launch::interactive_command(
         &program,
         &spec,
@@ -981,6 +996,19 @@ mod tests {
 
     fn new_store() -> StoreState {
         Arc::new(Mutex::new(Store::open_in_memory().unwrap()))
+    }
+
+    #[test]
+    fn feature_sessions_are_told_to_plan_and_the_project_manager_is_not() {
+        let scratch = Path::new("C:/repo/wt/.claude/scratchpad");
+        let feature = system_prompt(false, scratch);
+        assert!(feature.starts_with(reviews::SYSTEM_PROMPT), "{feature}");
+        assert!(feature.contains(specs::SYSTEM_PROMPT));
+        assert!(feature.contains("agent-studio:plan") && feature.contains(r"C:\repo\wt\.claude\scratchpad"));
+        let pm_text = system_prompt(true, scratch);
+        assert!(pm_text.starts_with(pm::SYSTEM_PROMPT), "{pm_text}");
+        assert!(!pm_text.contains("agent-studio:plan") && !pm_text.contains("[CODE REVIEW"));
+        assert!(pm_text.contains(r"C:\repo\wt\.claude\scratchpad"));
     }
 
     /// A command without `async` runs on the main thread, and the window stops

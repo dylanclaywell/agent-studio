@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::{git, worktree};
 
 const REL: &str = ".claude/scratchpad";
@@ -22,18 +22,15 @@ pub fn ensure(worktree: &Path) -> AppResult<PathBuf> {
     Ok(dir)
 }
 
-/// The system prompt's sentence about the scratchpad. The prompt goes on the command
-/// line as one argument, so a path that would break it is refused.
-pub fn prompt(dir: &Path) -> AppResult<String> {
+/// The system prompt's sentence about the scratchpad. The prompt reaches the CLI in a
+/// file, so any path can go in it.
+pub fn prompt(dir: &Path) -> String {
     let dir = dir.to_string_lossy().replace('/', "\\");
-    if dir.contains(['\n', '\r', '"', '%']) {
-        return Err(AppError::Invalid(format!("can't tell the agent about its scratchpad: {dir}")));
-    }
-    Ok(format!(
+    format!(
         "Your scratchpad for this session is {dir} (kept out of git, and the user can open it \
          from Agent Studio). Use it instead of the scratchpad directory Claude Code gives you, \
          for temporary files, working notes and intermediate output."
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -85,11 +82,11 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_names_the_folder_and_is_safe_on_a_command_line() {
-        let text = prompt(Path::new("C:/repo/.claude/worktrees/feat/.claude/scratchpad")).unwrap();
+    fn the_prompt_names_the_folder() {
+        let text = prompt(Path::new("C:/repo/.claude/worktrees/feat/.claude/scratchpad"));
         assert!(text.contains(r"C:\repo\.claude\worktrees\feat\.claude\scratchpad"), "{text}");
-        assert!(!text.contains(['\n', '\r', '"', '%']), "{text}");
         assert!(!text.contains("  "), "joined lines left a double space");
-        assert!(prompt(Path::new("C:/100%/scratchpad")).is_err());
+        // The prompt goes in a file now, so a path cmd would misread is fine.
+        assert!(prompt(Path::new("C:/100%/scratchpad")).contains(r"C:\100%\scratchpad"));
     }
 }

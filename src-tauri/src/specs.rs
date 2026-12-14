@@ -1,6 +1,7 @@
 //! Spec files: the markdown plans a planning skill writes into a session's worktree, in
-//! `.claude/specs/` (gitignored, so each lives and dies with its worktree). The Plan
-//! view lists and reads them. Only files directly in that folder can be read.
+//! `.claude/specs/`. Often gitignored, so a spec lives and dies with its worktree, but
+//! that's up to the repository and the user; the app doesn't change it. The Plan view
+//! lists and reads them. Only files directly in that folder can be read.
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -11,6 +12,16 @@ use crate::error::{AppError, AppResult};
 
 /// Where specs live, relative to the worktree.
 pub const SPECS_DIR: &str = ".claude/specs";
+
+/// The system prompt's sentences for feature sessions: where plans go, and to plan with
+/// the app's plugin first. Firm, because a gentler "use the skill unless…" let the model
+/// skip planning for a change it judged small (#23).
+pub const SYSTEM_PROMPT: &str = "Plans go in .claude/specs/<task#>-<slug>.md (or <slug>.md \
+without a task number), not in the scratchpad: Agent Studio's Plan panel shows them from \
+there. Before changing code for a feature, task or bug fix, run the agent-studio:plan skill \
+first, even for a small change. Skip it only if the user says so, or if this repository \
+defines its own planning flow (in its CLAUDE.md or .claude/commands), and then follow that \
+flow instead.";
 
 /// Larger files aren't plans; refuse rather than load them into the UI.
 const MAX_SPEC_BYTES: u64 = 2 * 1024 * 1024;
