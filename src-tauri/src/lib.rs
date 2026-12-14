@@ -13,6 +13,7 @@ mod hooks;
 mod intake;
 mod notify;
 mod outbox;
+mod plugin;
 mod pm;
 mod review;
 mod reviews;
@@ -97,6 +98,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let app_data = data_dir(&app.path().app_data_dir()?, cfg!(debug_assertions));
+            // A failed install doesn't stop the app: sessions then launch without the
+            // planning skills.
+            if let Err(e) = plugin::Install::in_app_data(&app_data).install(plugin::DEFAULTS) {
+                eprintln!("could not install the planning skills: {e}");
+            }
             let db_path = app_data.join("agent-studio.db");
             let store = store::Store::open(&db_path)?;
             attention::recover(&store)?;

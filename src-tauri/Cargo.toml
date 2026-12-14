@@ -30,6 +30,9 @@ portable-pty = "0.9"
 tiny_http = "0.12"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# Hashes of the planning plugin's default files (plugin.rs). Already in the build
+# through Tauri.
+sha2 = "0.10.9"
 
 # Listing the installed fonts (fonts.rs) and Job Objects for run commands (job.rs).
 # Already in the build through Tauri.
