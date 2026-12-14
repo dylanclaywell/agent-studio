@@ -10,7 +10,7 @@ import ResizeHandle from "./ResizeHandle.vue";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
-import { ArrowLeft, Ban, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
+import { ArrowLeft, Ban, Code, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
 import OpenMenu, { type OpenItem } from "./OpenMenu.vue";
 import { runButtonTitle } from "../runCommands";
@@ -131,6 +131,12 @@ const openItems = computed<OpenItem[]>(() => [
     title: `Open Windows Terminal in the ${folderName.value}, for your own commands`,
     icon: SquareTerminal,
     run: () => report(api.openShell(props.session.id)),
+  },
+  {
+    label: "VS Code",
+    title: `Open the ${folderName.value} in VS Code, in its own window`,
+    icon: Code,
+    run: () => report(api.openFolderInVsCode(props.session.id)),
   },
   {
     label: props.session.kind === "pm" ? "Checkout folder" : "Worktree folder",

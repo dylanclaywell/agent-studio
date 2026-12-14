@@ -393,8 +393,20 @@ pub fn open_in_vscode(
     let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
     let worktree = existing_dir(Path::new(&worktree))?;
     let file = vscode::worktree_file(worktree, &path)?;
+    start_vscode(worktree, Some(&file), line)
+}
+
+/// Opens the session's folder (its worktree, or the main checkout for the PM session) in
+/// VS Code, bringing up its window if one has it open.
+#[tauri::command]
+pub fn open_folder_in_vscode(store: State<'_, StoreState>, session_id: String) -> AppResult<()> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    start_vscode(existing_dir(Path::new(&worktree))?, None, None)
+}
+
+fn start_vscode(worktree: &Path, file: Option<&Path>, line: Option<u32>) -> AppResult<()> {
     let program = vscode::find_code(std::env::var_os("PATH").as_deref())?;
-    vscode::open_command(&program, worktree, &file, line)
+    vscode::open_command(&program, worktree, file, line)
         .spawn()
         .map(|_| ())
         .map_err(|e| AppError::Invalid(format!("could not start VS Code (code): {e}")))

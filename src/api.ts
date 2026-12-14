@@ -128,6 +128,8 @@ export const api = {
   /** Opens a changed file in the VS Code window of the session's worktree, at `line` if given. */
   openInVsCode: (sessionId: string, path: string, line: number | null) =>
     invoke<void>("open_in_vscode", { sessionId, path, line }),
+  /** Opens the session's worktree (the main checkout for the PM session) in VS Code. */
+  openFolderInVsCode: (sessionId: string) => invoke<void>("open_folder_in_vscode", { sessionId }),
   /** The repository's dev commands, for the Run button. */
   listRunCommands: (repoId: string) => invoke<RunCommand[]>("list_run_commands", { repoId }),
   /** Replaces the repository's dev commands; returns them as stored (trimmed). */

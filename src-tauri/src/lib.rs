@@ -151,6 +151,7 @@ pub fn run() {
             commands::create_local_settings,
             commands::open_shell,
             commands::open_in_vscode,
+            commands::open_folder_in_vscode,
             commands::list_run_commands,
             commands::set_run_commands,
             commands::list_runs,

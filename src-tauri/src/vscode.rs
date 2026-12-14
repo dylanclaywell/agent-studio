@@ -1,9 +1,10 @@
-//! Opening a worktree's file in VS Code from the review screen.
+//! Opening a worktree, or one of its files, in VS Code.
 //!
 //! `code <folder> --goto <file>[:<line>]`, verified against VS Code 1.150.0: it opens the
 //! file in the window that has `<folder>` open even when another window was used more
 //! recently, and when no window has the folder open it opens a new window on the folder
-//! with the file in it. Returns in about a second, once VS Code has the request.
+//! with the file in it. `code <folder>` alone brings up the folder's window the same way.
+//! Returns in about a second, once VS Code has the request.
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -37,19 +38,23 @@ pub fn worktree_file(worktree: &Path, rel: &str) -> AppResult<PathBuf> {
     Ok(file)
 }
 
-/// The command that opens `file` in the VS Code window of `worktree`, at `line` if given.
+/// The command that opens the VS Code window of `worktree`, with `file` in it (at `line`,
+/// if given) when there is one.
 /// A `.cmd` shim is started directly: Rust's standard library runs batch files through
 /// cmd with arguments quoted for it (spaces in VS Code's own install path included).
-pub fn open_command(program: &Program, worktree: &Path, file: &Path, line: Option<u32>) -> Command {
+pub fn open_command(program: &Program, worktree: &Path, file: Option<&Path>, line: Option<u32>) -> Command {
     let path = match program {
         Program::Exe(p) | Program::CmdShim(p) => p,
     };
-    let mut target = file.as_os_str().to_owned();
-    if let Some(line) = line.filter(|l| *l > 0) {
-        target.push(format!(":{line}"));
-    }
     let mut cmd = Command::new(path);
-    cmd.arg(worktree).arg("--goto").arg(target);
+    cmd.arg(worktree);
+    if let Some(file) = file {
+        let mut target = file.as_os_str().to_owned();
+        if let Some(line) = line.filter(|l| *l > 0) {
+            target.push(format!(":{line}"));
+        }
+        cmd.arg("--goto").arg(target);
+    }
     crate::git::hide_console_window(&mut cmd);
     cmd
 }
@@ -92,7 +97,7 @@ mod tests {
     fn the_folder_comes_first_then_the_file_and_line() {
         let program = Program::Exe(PathBuf::from("code"));
         let args = |line| -> Vec<String> {
-            open_command(&program, Path::new("wt"), Path::new("wt/a.rs"), line)
+            open_command(&program, Path::new("wt"), Some(Path::new("wt/a.rs")), line)
                 .get_args()
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect()
@@ -100,6 +105,13 @@ mod tests {
         assert_eq!(args(Some(12)), ["wt", "--goto", "wt/a.rs:12"]);
         assert_eq!(args(None), ["wt", "--goto", "wt/a.rs"]);
         assert_eq!(args(Some(0)), ["wt", "--goto", "wt/a.rs"]);
+    }
+
+    #[test]
+    fn without_a_file_only_the_folder_is_opened() {
+        let program = Program::Exe(PathBuf::from("code"));
+        let cmd = open_command(&program, Path::new("wt"), None, Some(3));
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["wt"]);
     }
 
     /// A stand-in `code.cmd`, in a folder with a space like VS Code's own, writes the
@@ -122,7 +134,7 @@ mod tests {
         .unwrap();
         let wt = dir.path().join("my worktree 100%");
         let file = wt.join("src").join("a b.rs");
-        let status = open_command(&Program::CmdShim(shim), &wt, &file, Some(7)).status().unwrap();
+        let status = open_command(&Program::CmdShim(shim), &wt, Some(&file), Some(7)).status().unwrap();
         assert!(status.success());
         let got = std::fs::read_to_string(&out).unwrap();
         let lines: Vec<&str> = got.lines().collect();
