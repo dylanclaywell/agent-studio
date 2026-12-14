@@ -7,6 +7,7 @@ import { accentColors, isDark } from "../settings";
 import { commentRange, languageFor, linesLabel, rangeKey, statusLook, type DiffLayout, type LineRange } from "../review";
 import { CommentMenu, commentCard } from "../threadCard";
 import type { ChangedFile, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
+import { keepWheelInside } from "../wheelInside";
 
 const props = defineProps<{
   sessionId: string;
@@ -228,6 +229,7 @@ function renderComposer() {
   const node = document.createElement("div");
   node.style.position = "absolute";
   node.style.visibility = "hidden";
+  keepWheelInside(node);
   fitCard(s.editor, node);
   const state = reactive({ error: c.error, busy: c.busy });
   const app = createApp({
@@ -307,6 +309,7 @@ function renderComments() {
     s.cards.forEach((w) => s.editor.removeOverlayWidget(w));
     s.cards = shown.map((c) => {
       const node = threadCard(c);
+      keepWheelInside(node);
       node.style.position = "absolute";
       // Laid out but unseen, so it can be measured; shown once its zone is placed.
       node.style.visibility = "hidden";
