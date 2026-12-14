@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.8.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.7.0...agent-studio-v0.8.0) (2026-12-14)
+
+
+### Features
+
+* add a New project button that creates a folder with git set up ([2802c88](https://github.com/dylanclaywell/agent-studio/commit/2802c882c98e318e28e37e936899ea6a31fd3aeb))
+* add the default planning skills for the agent-studio plugin ([#23](https://github.com/dylanclaywell/agent-studio/issues/23)) ([5cf5b49](https://github.com/dylanclaywell/agent-studio/commit/5cf5b49086abe8a5f36c268e0be5dc666e78c5a5))
+* edit and reset the planning skills in Settings ([#23](https://github.com/dylanclaywell/agent-studio/issues/23)) ([a3f8023](https://github.com/dylanclaywell/agent-studio/commit/a3f80236c084c93d96d7227898103793fdb1f042))
+* install the planning plugin into app data and keep user edits across updates ([#23](https://github.com/dylanclaywell/agent-studio/issues/23)) ([b536942](https://github.com/dylanclaywell/agent-studio/commit/b5369429dc9620c4bbdeb8c547080c1f674975de))
+* load the planning skills into feature sessions and pass the system prompt as a file ([#23](https://github.com/dylanclaywell/agent-studio/issues/23)) ([c97f251](https://github.com/dylanclaywell/agent-studio/commit/c97f251330888e16adc6fccd097cb1e796780a39))
+* offer to set up git when adding a folder that isn't a repository ([49057ae](https://github.com/dylanclaywell/agent-studio/commit/49057aeebdb9f74927507a2e48987572df74efa8))
+* open a changed file in VS Code from the review screen ([ee02105](https://github.com/dylanclaywell/agent-studio/commit/ee02105b1b610f124be6d4941f365a1d28c7a13e))
+* open the session's folder in VS Code from the Open menu ([3931c21](https://github.com/dylanclaywell/agent-studio/commit/3931c2198eb0d38cfb6c1f5b01fa9a516b9957c6))
+* start new feature sessions with the planning skill ([#23](https://github.com/dylanclaywell/agent-studio/issues/23)) ([6edbe73](https://github.com/dylanclaywell/agent-studio/commit/6edbe73a0a679a42d8a2a94a31ad1434e51d7fca))
+
+
+### Bug Fixes
+
+* let the mouse wheel scroll long comment threads in the diff ([a9d88a0](https://github.com/dylanclaywell/agent-studio/commit/a9d88a0361cf2696c8df57852e8e13eeff9cf342))
+* use a crossed-out circle for the End agent button ([6538284](https://github.com/dylanclaywell/agent-studio/commit/6538284c2fa488c70109e58cbba0d3a387f0f12e))
+
 ## [0.7.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.6.0...agent-studio-v0.7.0) (2026-12-11)
 
 
