@@ -4,7 +4,16 @@ import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
 import { accentColors, isDark } from "../settings";
-import { commentRange, languageFor, linesLabel, rangeKey, statusLook, type DiffLayout, type LineRange } from "../review";
+import {
+  commentRange,
+  languageFor,
+  linesLabel,
+  modifiedLine,
+  rangeKey,
+  statusLook,
+  type DiffLayout,
+  type LineRange,
+} from "../review";
 import { CommentMenu, commentCard } from "../threadCard";
 import type { ChangedFile, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
 import { keepWheelInside } from "../wheelInside";
@@ -79,6 +88,20 @@ interface SideState {
   cards: Monaco.editor.IOverlayWidget[];
 }
 let sides: SideState[] = [];
+/** The side the cursor was last placed on. */
+let cursorSide: CommentSide = "modified";
+
+/**
+ * The worktree-side line the cursor or selection starts on: a line picked on the
+ * original side is mapped across the diff. Null when no text diff is shown.
+ */
+function cursorLine(): number | null {
+  const s = sides.find((x) => x.side === cursorSide);
+  if (!s?.editor.getModel() || loading.value || !editor.value) return null;
+  const line = s.editor.getSelection()?.startLineNumber ?? s.editor.getPosition()?.lineNumber ?? 1;
+  return s.side === "modified" ? line : modifiedLine(line, editor.value.getLineChanges() ?? []);
+}
+defineExpose({ cursorLine });
 
 const theme = () => (isDark.value ? "studio-dark" : "studio-light");
 // Set once the editor module has loaded.
@@ -137,6 +160,7 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
     ]);
   });
   ed.onMouseLeave(() => s.hover.clear());
+  ed.onDidFocusEditorText(() => (cursorSide = side));
   ed.onMouseDown((e) => {
     const line = e.target.position?.lineNumber;
     if (line && e.target.type === m.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) startComment(s, line);

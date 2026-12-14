@@ -23,6 +23,7 @@ mod settings;
 mod specs;
 mod store;
 mod terminal;
+mod vscode;
 mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -149,6 +150,7 @@ pub fn run() {
             commands::open_settings_file,
             commands::create_local_settings,
             commands::open_shell,
+            commands::open_in_vscode,
             commands::list_run_commands,
             commands::set_run_commands,
             commands::list_runs,

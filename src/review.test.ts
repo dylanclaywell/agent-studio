@@ -22,6 +22,7 @@ import {
   keepRange,
   onViewedLines,
   pinnedLabel,
+  modifiedLine,
 } from "./review";
 import type { ChangedFile } from "./types";
 
@@ -249,5 +250,36 @@ describe("review ranges", () => {
   it("labels a comment written on a commit", () => {
     expect(pinnedLabel({ textRef: { commit: "1234567890" } })).toBe("as of 1234567");
     expect(pinnedLabel({ textRef: null })).toBeNull();
+  });
+});
+
+describe("modifiedLine", () => {
+  const change = (o: [number, number], m: [number, number]) => ({
+    originalStartLineNumber: o[0],
+    originalEndLineNumber: o[1],
+    modifiedStartLineNumber: m[0],
+    modifiedEndLineNumber: m[1],
+  });
+
+  it("keeps lines before any change", () => {
+    expect(modifiedLine(3, [change([5, 6], [5, 8])])).toBe(3);
+    expect(modifiedLine(3, [])).toBe(3);
+  });
+
+  it("moves lines past added and removed lines", () => {
+    // Three lines added after line 5.
+    expect(modifiedLine(5, [change([5, 0], [6, 8])])).toBe(5);
+    expect(modifiedLine(6, [change([5, 0], [6, 8])])).toBe(9);
+    // Lines 5-7 removed.
+    expect(modifiedLine(8, [change([5, 7], [4, 0])])).toBe(5);
+    // Both, one after the other.
+    expect(modifiedLine(20, [change([5, 0], [6, 8]), change([10, 11], [12, 0])])).toBe(21);
+  });
+
+  it("keeps a changed line's place in its hunk and sends a removed one to the line before", () => {
+    expect(modifiedLine(6, [change([5, 6], [5, 8])])).toBe(6);
+    expect(modifiedLine(7, [change([5, 7], [5, 5])])).toBe(5);
+    expect(modifiedLine(6, [change([5, 7], [4, 0])])).toBe(4);
+    expect(modifiedLine(1, [change([1, 2], [0, 0])])).toBe(1);
   });
 });

@@ -125,6 +125,9 @@ export const api = {
 
   /** Opens Windows Terminal in the session's worktree. */
   openShell: (sessionId: string) => invoke<void>("open_shell", { sessionId }),
+  /** Opens a changed file in the VS Code window of the session's worktree, at `line` if given. */
+  openInVsCode: (sessionId: string, path: string, line: number | null) =>
+    invoke<void>("open_in_vscode", { sessionId, path, line }),
   /** The repository's dev commands, for the Run button. */
   listRunCommands: (repoId: string) => invoke<RunCommand[]>("list_run_commands", { repoId }),
   /** Replaces the repository's dev commands; returns them as stored (trimmed). */

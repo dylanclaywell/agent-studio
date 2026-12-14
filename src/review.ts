@@ -250,3 +250,31 @@ export function onViewedLines<
 export function pinnedLabel(c: { textRef: { commit: string } | null }): string | null {
   return c.textRef ? `as of ${c.textRef.commit.slice(0, 7)}` : null;
 }
+
+/** A hunk of a diff, as Monaco's `ILineChange` gives it: an end of 0 means no lines on that side. */
+export interface LineChange {
+  originalStartLineNumber: number;
+  originalEndLineNumber: number;
+  modifiedStartLineNumber: number;
+  modifiedEndLineNumber: number;
+}
+
+/**
+ * Where an original-side line is on the modified side, from the diff's hunks (in order):
+ * a line past a hunk moves by what the hunk added or removed; a changed line keeps its
+ * place in the hunk, and a removed one goes to the line before where it was.
+ */
+export function modifiedLine(line: number, changes: LineChange[]): number {
+  let shift = 0;
+  for (const c of changes) {
+    const origLast = c.originalEndLineNumber || c.originalStartLineNumber;
+    const modLast = c.modifiedEndLineNumber || c.modifiedStartLineNumber;
+    if (c.originalEndLineNumber && line >= c.originalStartLineNumber && line <= c.originalEndLineNumber) {
+      if (!c.modifiedEndLineNumber) return Math.max(c.modifiedStartLineNumber, 1);
+      return Math.min(c.modifiedStartLineNumber + (line - c.originalStartLineNumber), c.modifiedEndLineNumber);
+    }
+    if (origLast < line) shift = modLast - origLast;
+    else break;
+  }
+  return line + shift;
+}

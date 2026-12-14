@@ -23,7 +23,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SliceProgress, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, intake, launch, modes, pm, run};
+use crate::{backlog, git, intake, launch, modes, pm, run, vscode};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -379,6 +379,25 @@ pub fn open_shell(store: State<'_, StoreState>, session_id: String) -> AppResult
         .spawn()
         .map(|_| ())
         .map_err(wt_error)
+}
+
+/// Opens a changed file (a path from the change set) in the VS Code window of the
+/// session's worktree, at `line` if given.
+#[tauri::command]
+pub fn open_in_vscode(
+    store: State<'_, StoreState>,
+    session_id: String,
+    path: String,
+    line: Option<u32>,
+) -> AppResult<()> {
+    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
+    let worktree = existing_dir(Path::new(&worktree))?;
+    let file = vscode::worktree_file(worktree, &path)?;
+    let program = vscode::find_code(std::env::var_os("PATH").as_deref())?;
+    vscode::open_command(&program, worktree, &file, line)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| AppError::Invalid(format!("could not start VS Code (code): {e}")))
 }
 
 fn wt_error(e: std::io::Error) -> AppError {

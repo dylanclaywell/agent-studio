@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import type { BranchCommit, ChangeSet, CommentSide, Review, ReviewComment, ReviewRange, Session } from "../types";
+import type {
+  BranchCommit,
+  ChangedFile,
+  ChangeSet,
+  CommentSide,
+  Review,
+  ReviewComment,
+  ReviewRange,
+  Session,
+} from "../types";
 import {
   draftCounts,
   onViewedLines,
@@ -25,7 +34,7 @@ import { missedReplies } from "../conversation";
 import SubmitReview from "./SubmitReview.vue";
 import OutboxBanner from "./OutboxBanner.vue";
 import { onSessionEvent } from "../sessionEvents";
-import { ArrowLeft, Check, RefreshCw, Send } from "@lucide/vue";
+import { ArrowLeft, Check, ExternalLink, RefreshCw, Send } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
 import ResizeHandle from "./ResizeHandle.vue";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
@@ -315,6 +324,26 @@ const groups = computed(() => groupByFolder(changes.value?.files ?? []));
 const sum = computed(() => totals(changes.value?.files ?? []));
 const current = computed(() => changes.value?.files.find((f) => f.path === selected.value) ?? null);
 
+// Opening a file in VS Code: the worktree's copy, in the worktree's window. The open
+// file goes to the cursor's line; one opened from the list goes where VS Code left it.
+const diffView = ref<InstanceType<typeof DiffView> | null>(null);
+function vsCodeTitle(f: ChangedFile, atCursor: boolean): string {
+  if (f.status === "deleted") return "Deleted in these changes, so there's nothing to open";
+  return (
+    `Open the worktree's copy in VS Code${atCursor ? " at the cursor's line" : ""}. ` +
+    "Edits made there become uncommitted changes, which the agent can overwrite."
+  );
+}
+async function openInVsCode(f: ChangedFile) {
+  if (f.status === "deleted") return;
+  const line = f.path === selected.value ? (diffView.value?.cursorLine() ?? null) : null;
+  try {
+    await api.openInVsCode(props.session.id, f.path, line);
+  } catch (e) {
+    error.value = errorMessage(e);
+  }
+}
+
 const STATUS_COLORS: Record<string, string> = {
   A: "text-emerald-600 dark:text-emerald-400",
   U: "text-emerald-600 dark:text-emerald-400",
@@ -482,37 +511,51 @@ const STATUS_COLORS: Record<string, string> = {
           <div v-if="g.folder" class="truncate px-4 pt-2 pb-0.5 text-[11px] text-ink-500" :title="g.folder">
             {{ g.folder }}/
           </div>
-          <button
+          <div
             v-for="f in g.files"
             :key="f.path"
-            class="flex w-full items-center gap-2 px-4 py-0.5 text-left"
+            class="group flex items-center pr-1"
             :class="
               f.path === selected
                 ? 'bg-ink-200 dark:bg-ink-800'
                 : 'hover:bg-ink-100 dark:hover:bg-ink-900'
             "
-            :title="f.oldPath ? `${f.oldPath} → ${f.path}` : f.path"
-            @click="selected = f.path"
           >
-            <span class="w-3 shrink-0 font-mono text-xs" :class="STATUS_COLORS[statusLetter(f)]">
-              {{ statusLetter(f) }}
-            </span>
-            <span class="min-w-0 flex-1 truncate" :class="f.status === 'deleted' ? 'line-through opacity-70' : ''">
-              {{ fileName(f.path) }}
-            </span>
-            <span
-              v-if="drafts.get(f.path)"
-              class="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
-              :title="`${drafts.get(f.path)} draft comment(s)`"
+            <button
+              class="flex min-w-0 flex-1 items-center gap-2 py-0.5 pl-4 pr-1 text-left"
+              :title="f.oldPath ? `${f.oldPath} → ${f.path}` : f.path"
+              @click="selected = f.path"
             >
-              {{ drafts.get(f.path) }}
-            </span>
-            <span v-if="f.binary" class="shrink-0 text-[11px] text-ink-500">binary</span>
-            <span v-else class="shrink-0 font-mono text-[11px]">
-              <span class="text-emerald-600 dark:text-emerald-400">+{{ f.additions }}</span>
-              <span class="ml-1 text-red-600 dark:text-red-400">−{{ f.deletions }}</span>
-            </span>
-          </button>
+              <span class="w-3 shrink-0 font-mono text-xs" :class="STATUS_COLORS[statusLetter(f)]">
+                {{ statusLetter(f) }}
+              </span>
+              <span class="min-w-0 flex-1 truncate" :class="f.status === 'deleted' ? 'line-through opacity-70' : ''">
+                {{ fileName(f.path) }}
+              </span>
+              <span
+                v-if="drafts.get(f.path)"
+                class="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                :title="`${drafts.get(f.path)} draft comment(s)`"
+              >
+                {{ drafts.get(f.path) }}
+              </span>
+              <span v-if="f.binary" class="shrink-0 text-[11px] text-ink-500">binary</span>
+              <span v-else class="shrink-0 font-mono text-[11px]">
+                <span class="text-emerald-600 dark:text-emerald-400">+{{ f.additions }}</span>
+                <span class="ml-1 text-red-600 dark:text-red-400">−{{ f.deletions }}</span>
+              </span>
+            </button>
+            <button
+              v-if="f.status !== 'deleted'"
+              class="shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-ink-300 dark:hover:bg-ink-700"
+              :title="vsCodeTitle(f, false)"
+              :aria-label="`Open ${f.path} in VS Code`"
+              @click="openInVsCode(f)"
+            >
+              <ExternalLink class="size-3.5" />
+            </button>
+            <span v-else class="w-[18px] shrink-0" />
+          </div>
         </div>
       </nav>
       </div>
@@ -525,10 +568,21 @@ const STATUS_COLORS: Record<string, string> = {
 
       <section class="flex min-w-0 flex-1 flex-col">
         <template v-if="current">
-          <p class="truncate border-b border-ink-200 px-4 py-1.5 font-mono text-xs dark:border-ink-800">
-            <template v-if="current.oldPath">{{ current.oldPath }} → </template>{{ current.path }}
-          </p>
+          <div class="flex items-center gap-2 border-b border-ink-200 px-4 py-1 dark:border-ink-800">
+            <p class="min-w-0 flex-1 truncate font-mono text-xs">
+              <template v-if="current.oldPath">{{ current.oldPath }} → </template>{{ current.path }}
+            </p>
+            <button
+              class="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800"
+              :disabled="current.status === 'deleted'"
+              :title="vsCodeTitle(current, true)"
+              @click="openInVsCode(current)"
+            >
+              <ExternalLink class="size-3.5" /> Open in VS Code
+            </button>
+          </div>
           <DiffView
+            ref="diffView"
             :session-id="session.id"
             :file="current"
             :range="range"
