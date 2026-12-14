@@ -10,6 +10,7 @@ import RepoSidebar from "./components/RepoSidebar.vue";
 import Dashboard from "./components/Dashboard.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
 import RemoveSessionDialog from "./components/RemoveSessionDialog.vue";
+import RemoveRepositoryDialog from "./components/RemoveRepositoryDialog.vue";
 import ReviewView from "./components/ReviewView.vue";
 import TerminalView from "./components/TerminalView.vue";
 import BacklogView from "./components/BacklogView.vue";
@@ -17,7 +18,7 @@ import UpdateBanner from "./components/UpdateBanner.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import RunCommandsDialog from "./components/RunCommandsDialog.vue";
 import RepoRuns from "./components/RepoRuns.vue";
-import { Rocket } from "@lucide/vue";
+import { Rocket, Trash2 } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -146,6 +147,26 @@ function onRemoved() {
   loadSessions();
 }
 
+/** The repository being removed, from the header or the sidebar's menu. */
+const removingRepo = ref<Repository | null>(null);
+
+// The repository's project manager, and its attention items, went with it.
+async function onRepoRemoved() {
+  const repoId = removingRepo.value?.id;
+  removingRepo.value = null;
+  for (const s of allSessions.value) {
+    if (s.repoId === repoId) dropSession(attention.items, s.id);
+  }
+  // Removing another repository keeps the current one in view.
+  if (selectedRepoId.value === repoId) selectedRepoId.value = null;
+  else await loadSessions();
+  try {
+    await loadRepos();
+  } catch (e) {
+    loadError.value = errorMessage(e);
+  }
+}
+
 watch(selectedRepoId, (id) => {
   if (id === null) repoView.value = "sessions";
   loadSessions();
@@ -188,6 +209,7 @@ onMounted(async () => {
       @new-project="repoError = null; showNewProject = true"
       @collapse="setSidebarCollapsed(true)"
       @settings="showSettings = true"
+      @remove="removingRepo = $event"
     />
     <ResizeHandle
       v-if="!sidebarCollapsed"
@@ -240,6 +262,13 @@ onMounted(async () => {
             @click="editingRunCommands = true"
           >
             <Rocket class="size-3.5" /> Run commands
+          </button>
+          <button
+            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
+            title="Stop tracking this repository in Agent Studio; nothing in its folder changes"
+            @click="removingRepo = selectedRepo ?? null"
+          >
+            <Trash2 class="size-3.5" /> Remove
           </button>
         </nav>
         <span
@@ -319,6 +348,13 @@ onMounted(async () => {
       :session="removing"
       @close="removing = null"
       @removed="onRemoved"
+    />
+    <RemoveRepositoryDialog
+      v-if="removingRepo"
+      :repo="removingRepo"
+      :sessions="allSessions"
+      @close="removingRepo = null"
+      @removed="onRepoRemoved"
     />
   </div>
 </template>

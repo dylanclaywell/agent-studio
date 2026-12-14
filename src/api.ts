@@ -45,6 +45,8 @@ export const api = {
 
   listRepositories: () => invoke<Repository[]>("list_repositories"),
 
+  removeRepository: (repoId: string) => invoke<void>("remove_repository", { repoId }),
+
   listFonts: () => invoke<FontFamily[]>("list_fonts"),
 
   previewWorktree: (repoId: string, branchName: string, baseBranch?: string) =>

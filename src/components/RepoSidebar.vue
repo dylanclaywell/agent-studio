@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Settings } from "@lucide/vue";
+import { ref } from "vue";
+import { Settings, Trash2 } from "@lucide/vue";
 import type { Repository } from "../types";
 import type { AttentionKind } from "../events";
+import ContextMenu, { type MenuItem } from "./ContextMenu.vue";
 
 /** Each kind's dot and tooltip, in the colours of the session cards' labels. */
 const DOTS: Partial<Record<AttentionKind, { color: string; label: string }>> = {
@@ -23,7 +25,19 @@ const emit = defineEmits<{
   newProject: [];
   collapse: [];
   settings: [];
+  remove: [repo: Repository];
 }>();
+
+/** The open right-click menu: where, and for which repository. */
+const menu = ref<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
+function openMenu(e: MouseEvent, repo: Repository) {
+  menu.value = {
+    x: e.clientX,
+    y: e.clientY,
+    items: [{ label: "Remove…", icon: Trash2, danger: true, run: () => emit("remove", repo) }],
+  };
+}
 
 function dot(repoId: string) {
   const kind = props.waiting.get(repoId);
@@ -63,6 +77,7 @@ function itemClass(active: boolean) {
         :class="[itemClass(selectedId === repo.id), 'flex items-center gap-2']"
         :title="dot(repo.id) ? `${repo.path}\n${dot(repo.id)!.label}` : repo.path"
         @click="emit('select', repo.id)"
+        @contextmenu.prevent="openMenu($event, repo)"
       >
         <span class="min-w-0 flex-1 truncate">{{ repo.name }}</span>
         <span
@@ -99,5 +114,6 @@ function itemClass(active: boolean) {
         New project…
       </button>
     </div>
+    <ContextMenu v-if="menu" :key="`${menu.x},${menu.y}`" v-bind="menu" @close="menu = null" />
   </aside>
 </template>
