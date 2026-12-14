@@ -21,13 +21,13 @@
 - [ ] [#19: Run tests and type-checks in CI](#task-19)
 - [ ] [#20: Confirm auto-update from 0.3.0](#task-20)
 - [ ] [#21: Keep Vitest out of worktrees inside the repository](#task-21)
-- [ ] [#23: Ship a generic, editable planning flow to feature sessions as an app plugin](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
 
 ## DONE
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
 - [x] [#22: Run a repository's dev commands from a session](#task-22)
+- [x] [#23: Ship a generic, editable planning flow to feature sessions as an app plugin](#task-23)
 - [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
 - [x] [#28: Open a file from the review screen in VS Code](#task-28)
 - [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
@@ -222,7 +222,7 @@ Later, if needed: suggest commands from `package.json` scripts, `launchSettings.
 
 <a id="task-23"></a>
 ### #23: Ship a generic, editable planning flow to feature sessions as an app plugin
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-09
 * **Epic:** #3
 * **Description:** The Plan panel shows specs from `.claude/specs/`, but nothing the app sends tells the agent to write one: a feature session's appended system prompt is only the review protocol (`reviews::SYSTEM_PROMPT`) plus the scratchpad sentence, and the scratchpad sentence ("working notes") may even pull plans away from the panel. Only repositories whose own CLAUDE.md or commands say so (ResearchFunding's `/start-task`) produce a plan the panel can show.
@@ -248,6 +248,7 @@ Slices:
 2. Ship the default plugin with the app, install it into app data on first run (and update untouched files on app updates, per the hash manifest above), pass `--plugin-dir` on feature-session launches, and add the firmer specs sentence to the system prompt (including for shim launches) and the plans clause to the scratchpad sentence. Recheck interactively that the sentence gets `plan` called for a small change.
 3. Settings editor with Reset to default, the "newer default available" diff, and the `/reload-plugins` note.
 4. New-session dialog pre-fill.
+* **Resolution:** Shipped as an app-owned plugin (agent-studio: plan, build-slice, review-slice, ship-slice) installed into app data with a hash manifest that keeps user edits across updates, loaded into feature sessions with --plugin-dir, a firmer system-prompt sentence (passed as a file so shim installs get it too), Settings → Planning skills (edit, compare, reset), and new sessions pre-filled with /agent-studio:plan.
 
 <a id="task-24"></a>
 ### #24: Don't leave a stuck "Interrupted" error after closing the app
