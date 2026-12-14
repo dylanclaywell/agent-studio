@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.8.0...agent-studio-v0.9.0) (2026-12-14)
+
+
+### Features
+
+* copy the selection with Ctrl+C in the terminals ([3240abc](https://github.com/dylanclaywell/agent-studio/commit/3240abcdb04a4c1646528cdf236c98a8f2d58728))
+* remove a repository from Agent Studio, refused while it has sessions ([ac494cd](https://github.com/dylanclaywell/agent-studio/commit/ac494cd7367e31413c9306ba397f9f33c6b9aaff))
+* remove a repository from its header or the sidebar's right-click menu ([6f4fbeb](https://github.com/dylanclaywell/agent-studio/commit/6f4fbeb23d766da8a4f60af6281c23d59fea115a))
+* run agents with a chosen Claude config folder, app-wide or per repository ([cb679df](https://github.com/dylanclaywell/agent-studio/commit/cb679df209cb49a5446c1d91cce507f712f7f9e2))
+* set the Claude config folder in Settings and per repository ([e10e9d8](https://github.com/dylanclaywell/agent-studio/commit/e10e9d85b19e73c7f8fc8e21398c3e8719c35857))
+
 ## [0.8.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.7.0...agent-studio-v0.8.0) (2026-12-14)
 
 
