@@ -15,7 +15,7 @@ use crate::{git, modes, worktree};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsKind {
-    /// `~/.claude/settings.json`
+    /// `settings.json` in the Claude config folder, `~/.claude` by default.
     User,
     /// The worktree's `.claude/settings.json`, usually committed.
     Project,
@@ -59,14 +59,15 @@ fn list_with(worktree: &Path, user: Option<&Path>) -> Vec<SettingsFile> {
         .collect()
 }
 
-/// The settings files for a session's worktree, in the order the UI shows them.
-pub fn list(worktree: &Path) -> Vec<SettingsFile> {
-    list_with(worktree, modes::user_settings_path().as_deref())
+/// The settings files for a session's worktree, in the order the UI shows them, with the
+/// user's from the Claude config folder `claude_dir`.
+pub fn list(worktree: &Path, claude_dir: Option<&Path>) -> Vec<SettingsFile> {
+    list_with(worktree, claude_dir.map(modes::user_settings_path).as_deref())
 }
 
 /// The path of one settings file, for opening.
-pub fn path(kind: SettingsKind, worktree: &Path) -> AppResult<PathBuf> {
-    path_of(kind, worktree, modes::user_settings_path().as_deref())
+pub fn path(kind: SettingsKind, worktree: &Path, claude_dir: Option<&Path>) -> AppResult<PathBuf> {
+    path_of(kind, worktree, claude_dir.map(modes::user_settings_path).as_deref())
         .ok_or_else(|| AppError::Invalid("no home folder to find user settings in".into()))
 }
 

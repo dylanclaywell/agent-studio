@@ -78,6 +78,9 @@ pub struct LaunchSpec<'a> {
     /// The first message, sent as the CLI's startup prompt when the conversation starts
     /// (never on a resume).
     pub first_message: Option<&'a str>,
+    /// The Claude config folder chosen in the app's settings, passed as
+    /// `CLAUDE_CONFIG_DIR`. `None` leaves the agent the app's own environment.
+    pub config_dir: Option<&'a Path>,
 }
 
 /// The `--permission-mode` value for a working mode or `plan`.
@@ -147,7 +150,36 @@ pub fn interactive_command(
     for (key, value) in std::env::vars_os() {
         cmd.env(key, value);
     }
+    if let Some(dir) = spec.config_dir {
+        cmd.env(CONFIG_DIR_VAR, dir);
+    }
     Ok(cmd)
+}
+
+/// The variable that points Claude Code at a config folder other than `~/.claude`, which
+/// is how one machine keeps separate accounts (personal and work, say).
+pub const CONFIG_DIR_VAR: &str = "CLAUDE_CONFIG_DIR";
+
+/// A Claude config folder as typed in the settings: trimmed, blank for the default.
+/// It must be absolute, since the agent runs in a worktree and the app elsewhere; it
+/// needn't exist yet, as Claude Code creates it at its first login.
+pub fn parse_config_dir(input: &str) -> AppResult<Option<String>> {
+    let dir = input.trim();
+    if dir.is_empty() {
+        return Ok(None);
+    }
+    if !Path::new(dir).is_absolute() {
+        return Err(AppError::Invalid(format!(
+            "the Claude config folder must be a full path, like C:\\Users\\you\\.claude-work: {dir}"
+        )));
+    }
+    Ok(Some(dir.to_string()))
+}
+
+/// The config folder an agent uses: the one chosen in the app's settings, else what the
+/// app's environment gives it.
+pub fn claude_dir(chosen: Option<&Path>) -> Option<PathBuf> {
+    chosen.map(Path::to_path_buf).or_else(claude_dir_from_env)
 }
 
 /// The first message as the CLI's positional prompt, for a conversation's first launch.
@@ -162,7 +194,7 @@ const CMD_SPECIAL: &[char] = &['%', '!', '^', '&', '|', '<', '>', '"'];
 
 /// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` in the home directory.
 pub fn claude_dir_from_env() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+    if let Some(dir) = std::env::var_os(CONFIG_DIR_VAR).filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
@@ -199,7 +231,35 @@ mod tests {
             system_prompt_file: Path::new(PROMPT),
             plugin_dir: None,
             first_message: None,
+            config_dir: None,
         }
+    }
+
+    #[test]
+    fn a_chosen_config_dir_is_the_agents_claude_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = Program::Exe(dir.path().join(exe_name()));
+        let settings = dir.path().join("hooks.json");
+        let personal = dir.path().join(".claude-personal");
+        let with = LaunchSpec { config_dir: Some(&personal), ..spec("auto", false) };
+        for program in [program.clone(), Program::CmdShim(dir.path().join("claude.cmd"))] {
+            let cmd = interactive_command(&program, &with, dir.path(), &settings).unwrap();
+            assert_eq!(cmd.get_env(CONFIG_DIR_VAR), Some(personal.as_os_str()));
+        }
+        // Unchosen, the app's own environment (with or without the variable) stands.
+        let cmd = interactive_command(&program, &spec("auto", false), dir.path(), &settings).unwrap();
+        assert_eq!(cmd.get_env(CONFIG_DIR_VAR), std::env::var_os(CONFIG_DIR_VAR).as_deref());
+        assert_eq!(claude_dir(Some(&personal)), Some(personal.clone()));
+        assert_eq!(claude_dir(None), claude_dir_from_env());
+    }
+
+    #[test]
+    fn config_dirs_are_trimmed_blank_is_the_default_and_relative_is_refused() {
+        assert_eq!(parse_config_dir("  ").unwrap(), None);
+        let abs = if cfg!(windows) { r"C:\Users\me\.claude-work" } else { "/home/me/.claude-work" };
+        assert_eq!(parse_config_dir(&format!(" {abs} ")).unwrap().as_deref(), Some(abs));
+        let err = parse_config_dir(".claude-work").unwrap_err();
+        assert!(err.to_string().contains("full path"), "{err}");
     }
 
     fn flag_value(args: &[String], flag: &str) -> Option<String> {

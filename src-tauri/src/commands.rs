@@ -24,7 +24,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SliceProgress, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, intake, launch, modes, plugin, pm, run, vscode};
+use crate::{backlog, git, intake, launch, modes, plugin, pm, run, store, vscode};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -87,8 +87,12 @@ pub fn create_session_impl(
             "the first message is too long: at most {MAX_FIRST_MESSAGE} characters"
         )));
     }
-    let repo = guard(store)?.get_repository(repo_id)?;
-    let mode = modes::resolve(working_mode, repo.default_permission_mode.as_deref())?;
+    let (repo, chosen) = {
+        let store = guard(store)?;
+        (store.get_repository(repo_id)?, chosen_claude_dir(&store, repo_id)?)
+    };
+    let claude_dir = launch::claude_dir(chosen.as_deref());
+    let mode = modes::resolve(working_mode, repo.default_permission_mode.as_deref(), claude_dir.as_deref())?;
     let plan = preview_worktree_impl(store, repo_id, branch_name, base_branch)?;
     let repo_path = Path::new(&repo.path);
 
@@ -272,6 +276,39 @@ pub fn list_repositories(store: State<'_, StoreState>) -> AppResult<Vec<Reposito
     lock(&store)?.list_repositories()
 }
 
+/// The Claude config folder chosen for a repository's agents, its own or the app-wide
+/// one; `None` leaves Claude Code to its default.
+fn chosen_claude_dir(store: &Store, repo_id: &str) -> AppResult<Option<PathBuf>> {
+    let repo = store.get_repository(repo_id)?;
+    Ok(store.claude_config_dir(&repo)?.map(PathBuf::from))
+}
+
+/// The app-wide Claude config folder, `None` for Claude Code's default.
+#[tauri::command]
+pub fn claude_config_dir(store: State<'_, StoreState>) -> AppResult<Option<String>> {
+    lock(&store)?.app_setting(store::CLAUDE_CONFIG_DIR_KEY)
+}
+
+/// Sets the app-wide Claude config folder; blank clears it. Returns what was saved.
+#[tauri::command]
+pub fn set_claude_config_dir(store: State<'_, StoreState>, dir: String) -> AppResult<Option<String>> {
+    let dir = launch::parse_config_dir(&dir)?;
+    lock(&store)?.set_app_setting(store::CLAUDE_CONFIG_DIR_KEY, dir.as_deref())?;
+    Ok(dir)
+}
+
+/// Sets a repository's own Claude config folder; blank clears it, so the app-wide one
+/// applies.
+#[tauri::command]
+pub fn set_repository_claude_config_dir(
+    store: State<'_, StoreState>,
+    repo_id: String,
+    dir: String,
+) -> AppResult<Repository> {
+    let dir = launch::parse_config_dir(&dir)?;
+    lock(&store)?.set_repository_claude_config_dir(&repo_id, dir.as_deref())
+}
+
 #[tauri::command(async)]
 pub fn preview_worktree(
     store: State<'_, StoreState>,
@@ -433,8 +470,12 @@ pub fn delete_comment(store: State<'_, StoreState>, id: String) -> AppResult<()>
 /// The Claude settings files that apply to a session, and whether each exists.
 #[tauri::command]
 pub fn list_settings_files(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<SettingsFile>> {
-    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
-    Ok(settings::list(Path::new(&worktree)))
+    let (worktree, chosen) = {
+        let store = lock(&store)?;
+        let session = store.get_session(&session_id)?;
+        (session.worktree_path, chosen_claude_dir(&store, &session.repo_id)?)
+    };
+    Ok(settings::list(Path::new(&worktree), launch::claude_dir(chosen.as_deref()).as_deref()))
 }
 
 /// Opens Windows Terminal in the session's worktree, with the user's default profile.
@@ -658,9 +699,12 @@ pub async fn draft_feature(
     task: backlog::Task,
     epic: Option<String>,
 ) -> AppResult<intake::Draft> {
-    let path = lock(&store)?.get_repository(&repo_id)?.path;
+    let (path, chosen) = {
+        let store = lock(&store)?;
+        (store.get_repository(&repo_id)?.path, chosen_claude_dir(&store, &repo_id)?)
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        intake::draft(launch::find_claude_from_env(), Path::new(&path), &task, epic.as_deref())
+        intake::draft(launch::find_claude_from_env(), chosen.as_deref(), Path::new(&path), &task, epic.as_deref())
     })
     .await
     .map_err(|e| AppError::Invalid(format!("drafting the feature failed: {e}")))
@@ -681,8 +725,12 @@ pub fn open_settings_file(
     kind: SettingsKind,
 ) -> AppResult<()> {
     use tauri_plugin_opener::OpenerExt;
-    let worktree = lock(&store)?.get_session(&session_id)?.worktree_path;
-    let path = settings::path(kind, Path::new(&worktree))?;
+    let (worktree, chosen) = {
+        let store = lock(&store)?;
+        let session = store.get_session(&session_id)?;
+        (session.worktree_path, chosen_claude_dir(&store, &session.repo_id)?)
+    };
+    let path = settings::path(kind, Path::new(&worktree), launch::claude_dir(chosen.as_deref()).as_deref())?;
     if !path.is_file() {
         return Err(AppError::Invalid(format!("{} doesn't exist", path.display())));
     }
@@ -710,11 +758,14 @@ pub fn default_working_mode(
     store: State<'_, StoreState>,
     repo_id: Option<String>,
 ) -> AppResult<String> {
-    let repo_default = match repo_id {
-        Some(id) => lock(&store)?.get_repository(&id)?.default_permission_mode,
-        None => None,
+    let (repo_default, chosen) = {
+        let store = lock(&store)?;
+        match repo_id {
+            Some(id) => (store.get_repository(&id)?.default_permission_mode, chosen_claude_dir(&store, &id)?),
+            None => (None, store.app_setting(store::CLAUDE_CONFIG_DIR_KEY)?.map(PathBuf::from)),
+        }
     };
-    modes::resolve(None, repo_default.as_deref())
+    modes::resolve(None, repo_default.as_deref(), launch::claude_dir(chosen.as_deref()).as_deref())
 }
 
 /// Runs off the main thread: it may wait for the session's agent to end.
@@ -849,8 +900,13 @@ pub fn open_terminal(
     if terminals.is_open(&session_id) {
         return Ok(());
     }
-    let session = lock(&store)?.get_session(&session_id)?;
-    let claude_dir = launch::claude_dir_from_env();
+    let (session, chosen) = {
+        let store = lock(&store)?;
+        let session = store.get_session(&session_id)?;
+        let chosen = chosen_claude_dir(&store, &session.repo_id)?;
+        (session, chosen)
+    };
+    let claude_dir = launch::claude_dir(chosen.as_deref());
     let has_conversation = move |id: &str| {
         claude_dir
             .as_deref()
@@ -871,6 +927,7 @@ pub fn open_terminal(
         system_prompt_file: &prompt_file,
         plugin_dir,
         first_message: session.first_message.as_deref(),
+        config_dir: chosen.as_deref(),
     };
     let program = launch::find_claude_from_env()?;
     let cmd = launch::interactive_command(

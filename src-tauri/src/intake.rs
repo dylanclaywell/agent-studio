@@ -174,8 +174,9 @@ pub fn parse(stdout: &str) -> AppResult<(String, String)> {
     }
 }
 
-/// Runs the draft in the repository's main checkout and waits for it, at most `timeout`.
-fn run(program: &Program, repo: &Path, prompt: &str, timeout: Duration) -> AppResult<String> {
+/// The draft's command, in the repository's main checkout and with the Claude config
+/// folder chosen for it (`CLAUDE_CONFIG_DIR`), if any.
+fn command(program: &Program, config_dir: Option<&Path>, repo: &Path, prompt: &str) -> AppResult<Command> {
     let Program::Exe(path) = program else {
         // cmd can't carry the prompt's quotes and line breaks.
         return Err(AppError::Invalid("drafting needs the native Claude Code install".into()));
@@ -186,6 +187,21 @@ fn run(program: &Program, repo: &Path, prompt: &str, timeout: Duration) -> AppRe
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(dir) = config_dir {
+        cmd.env(crate::launch::CONFIG_DIR_VAR, dir);
+    }
+    Ok(cmd)
+}
+
+/// Runs the draft and waits for it, at most `timeout`.
+fn run(
+    program: &Program,
+    config_dir: Option<&Path>,
+    repo: &Path,
+    prompt: &str,
+    timeout: Duration,
+) -> AppResult<String> {
+    let mut cmd = command(program, config_dir, repo, prompt)?;
     git::hide_console_window(&mut cmd);
     let mut child = cmd
         .spawn()
@@ -212,8 +228,16 @@ fn run(program: &Program, repo: &Path, prompt: &str, timeout: Duration) -> AppRe
 }
 
 /// Claude's draft for the task, or the template with the reason Claude's isn't there.
-pub fn draft(program: AppResult<Program>, repo: &Path, task: &Task, epic: Option<&str>) -> Draft {
-    let result = program.and_then(|p| run(&p, repo, &prompt(task, epic), TIMEOUT)).and_then(|out| parse(&out));
+pub fn draft(
+    program: AppResult<Program>,
+    config_dir: Option<&Path>,
+    repo: &Path,
+    task: &Task,
+    epic: Option<&str>,
+) -> Draft {
+    let result = program
+        .and_then(|p| run(&p, config_dir, repo, &prompt(task, epic), TIMEOUT))
+        .and_then(|out| parse(&out));
     match result {
         Ok((branch_name, notes)) => Draft {
             branch_name,
@@ -304,7 +328,7 @@ mod tests {
     fn live_draft() {
         let program = crate::launch::find_claude_from_env().unwrap();
         let dir = crate::git::test_support::temp_repo("main");
-        let out = run(&program, dir.path(), &prompt(&task(), Some("Review studio")), TIMEOUT).unwrap();
+        let out = run(&program, None, dir.path(), &prompt(&task(), Some("Review studio")), TIMEOUT).unwrap();
         println!("{out}");
         parse(&out).unwrap();
     }
@@ -328,10 +352,21 @@ mod tests {
 
     #[test]
     fn without_claude_the_template_is_used_with_the_reason() {
-        let d = draft(Err(AppError::Invalid("no claude".into())), Path::new("."), &task(), None);
+        let d = draft(Err(AppError::Invalid("no claude".into())), None, Path::new("."), &task(), None);
         assert_eq!(d.branch_name, "feat/12-export-reviews-as-markdown");
         assert_eq!(d.fallback_reason.as_deref(), Some("no claude"));
-        let shim = draft(Ok(Program::CmdShim("claude.cmd".into())), Path::new("."), &task(), None);
+        let shim = draft(Ok(Program::CmdShim("claude.cmd".into())), None, Path::new("."), &task(), None);
         assert!(shim.fallback_reason.unwrap().contains("native"));
+    }
+
+    #[test]
+    fn the_draft_runs_with_the_chosen_config_folder() {
+        let exe = Program::Exe("claude.exe".into());
+        let var = std::ffi::OsStr::new(crate::launch::CONFIG_DIR_VAR);
+        let dir = Path::new(r"C:\Users\me\.claude-personal");
+        let cmd = command(&exe, Some(dir), Path::new("."), "p").unwrap();
+        assert!(cmd.get_envs().any(|(k, v)| k == var && v == Some(dir.as_os_str())));
+        let cmd = command(&exe, None, Path::new("."), "p").unwrap();
+        assert!(cmd.get_envs().all(|(k, _)| k != var), "unchosen: the app's environment stands");
     }
 }

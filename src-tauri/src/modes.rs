@@ -15,15 +15,21 @@ pub const WORKING_MODES: &[&str] = &[
 ];
 
 /// Chooses a session's working mode: the explicit request, then the repository's
-/// default, then the user's `defaultMode` in `~/.claude/settings.json`, then `default`.
-pub fn resolve(requested: Option<&str>, repo_default: Option<&str>) -> AppResult<String> {
+/// default, then the user's `defaultMode` in the `settings.json` of the Claude config
+/// folder `claude_dir` (see [`crate::launch::claude_dir`]), then `default`.
+pub fn resolve(
+    requested: Option<&str>,
+    repo_default: Option<&str>,
+    claude_dir: Option<&Path>,
+) -> AppResult<String> {
     if let Some(mode) = requested {
         return validate(mode);
     }
     if let Some(mode) = repo_default {
         return validate(mode);
     }
-    Ok(user_settings_path()
+    Ok(claude_dir
+        .map(user_settings_path)
         .and_then(|p| user_default_mode(&p))
         .unwrap_or_else(|| "default".to_string()))
 }
@@ -39,9 +45,9 @@ pub fn validate(mode: &str) -> AppResult<String> {
     }
 }
 
-pub fn user_settings_path() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(home).join(".claude").join("settings.json"))
+/// The user settings file in a Claude config folder.
+pub fn user_settings_path(claude_dir: &Path) -> PathBuf {
+    claude_dir.join("settings.json")
 }
 
 /// Reads `permissions.defaultMode` from a Claude settings file. Missing files,
@@ -67,16 +73,25 @@ mod tests {
     #[test]
     fn request_wins_then_repository_default() {
         assert_eq!(
-            resolve(Some("acceptEdits"), Some("auto")).unwrap(),
+            resolve(Some("acceptEdits"), Some("auto"), None).unwrap(),
             "acceptEdits"
         );
-        assert_eq!(resolve(None, Some("auto")).unwrap(), "auto");
+        assert_eq!(resolve(None, Some("auto"), None).unwrap(), "auto");
     }
 
     #[test]
     fn unknown_or_plan_mode_is_rejected() {
-        assert!(resolve(Some("plan"), None).is_err());
-        assert!(resolve(Some("yolo"), None).is_err());
+        assert!(resolve(Some("plan"), None, None).is_err());
+        assert!(resolve(Some("yolo"), None, None).is_err());
+    }
+
+    #[test]
+    fn the_users_default_comes_from_the_chosen_config_folder() {
+        let (dir, _p) = settings_file(r#"{ "permissions": { "defaultMode": "acceptEdits" } }"#);
+        assert_eq!(resolve(None, None, Some(dir.path())).unwrap(), "acceptEdits");
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(resolve(None, None, Some(empty.path())).unwrap(), "default");
+        assert_eq!(resolve(None, None, None).unwrap(), "default");
     }
 
     #[test]

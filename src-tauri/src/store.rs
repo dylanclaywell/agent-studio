@@ -138,7 +138,20 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE review_comments ADD COLUMN text_path TEXT;",
     // 15: whether a review was an approval; earlier ones weren't recorded and read as reviews
     "ALTER TABLE reviews ADD COLUMN approval INTEGER NOT NULL DEFAULT 0;",
+    // 16: the Claude config folder (CLAUDE_CONFIG_DIR) agents run with: app-wide, and a
+    // repository's own, which wins; unset means Claude Code's default
+    "CREATE TABLE app_settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    ALTER TABLE repositories ADD COLUMN claude_config_dir TEXT;",
 ];
+
+/// The `app_settings` key of the app-wide Claude config folder.
+pub const CLAUDE_CONFIG_DIR_KEY: &str = "claude_config_dir";
+
+const REPOSITORY_COLUMNS: &str =
+    "id, path, name, default_base, worktree_root, default_permission_mode, created_at, claude_config_dir";
 
 const ATTENTION_COLUMNS: &str =
     "id, session_id, kind, priority, summary, payload, request_id, created_at, resolved_at";
@@ -159,6 +172,8 @@ pub struct Repository {
     pub default_base: String,
     pub worktree_root: Option<String>,
     pub default_permission_mode: Option<String>,
+    /// The Claude config folder for this repository's agents, over the app-wide one.
+    pub claude_config_dir: Option<String>,
     pub created_at: String,
 }
 
@@ -271,8 +286,7 @@ impl Store {
     pub fn get_repository(&self, id: &str) -> AppResult<Repository> {
         self.conn
             .query_row(
-                "SELECT id, path, name, default_base, worktree_root, default_permission_mode, created_at
-                 FROM repositories WHERE id = ?1",
+                &format!("SELECT {REPOSITORY_COLUMNS} FROM repositories WHERE id = ?1"),
                 [id],
                 row_to_repository,
             )
@@ -281,10 +295,9 @@ impl Store {
     }
 
     pub fn list_repositories(&self) -> AppResult<Vec<Repository>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, path, name, default_base, worktree_root, default_permission_mode, created_at
-             FROM repositories ORDER BY name COLLATE NOCASE",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {REPOSITORY_COLUMNS} FROM repositories ORDER BY name COLLATE NOCASE"
+        ))?;
         let rows = stmt.query_map([], row_to_repository)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -318,6 +331,45 @@ impl Store {
         self.conn
             .execute("DELETE FROM repositories WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    /// Sets or clears (`None`) the repository's Claude config folder.
+    pub fn set_repository_claude_config_dir(&self, id: &str, dir: Option<&str>) -> AppResult<Repository> {
+        self.conn.execute(
+            "UPDATE repositories SET claude_config_dir = ?2 WHERE id = ?1",
+            params![id, dir],
+        )?;
+        self.get_repository(id)
+    }
+
+    /// An app-wide setting, or `None` when it isn't set.
+    pub fn app_setting(&self, key: &str) -> AppResult<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM app_settings WHERE key = ?1", [key], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Sets an app-wide setting, or clears it with `None`.
+    pub fn set_app_setting(&self, key: &str, value: Option<&str>) -> AppResult<()> {
+        match value {
+            Some(value) => self.conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?,
+            None => self.conn.execute("DELETE FROM app_settings WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
+    /// The Claude config folder chosen for a repository's agents: its own, else the
+    /// app-wide one. `None` leaves Claude Code to its default.
+    pub fn claude_config_dir(&self, repo: &Repository) -> AppResult<Option<String>> {
+        match &repo.claude_config_dir {
+            Some(dir) => Ok(Some(dir.clone())),
+            None => self.app_setting(CLAUDE_CONFIG_DIR_KEY),
+        }
     }
 
     /// The repository's dev commands, in the order they were saved.
@@ -987,12 +1039,33 @@ fn row_to_repository(row: &rusqlite::Row) -> rusqlite::Result<Repository> {
         worktree_root: row.get(4)?,
         default_permission_mode: row.get(5)?,
         created_at: row.get(6)?,
+        claude_config_dir: row.get(7)?,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repositorys_claude_config_dir_wins_over_the_app_wide_one() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = store.insert_repository("C:\\r", "r", "main").unwrap();
+        assert_eq!(repo.claude_config_dir, None);
+        assert_eq!(store.claude_config_dir(&repo).unwrap(), None, "nothing set: the default");
+
+        store.set_app_setting(CLAUDE_CONFIG_DIR_KEY, Some("C:\\work")).unwrap();
+        store.set_app_setting(CLAUDE_CONFIG_DIR_KEY, Some("C:\\work2")).unwrap();
+        assert_eq!(store.claude_config_dir(&repo).unwrap().as_deref(), Some("C:\\work2"));
+
+        let repo = store.set_repository_claude_config_dir(&repo.id, Some("C:\\personal")).unwrap();
+        assert_eq!(store.list_repositories().unwrap()[0].claude_config_dir.as_deref(), Some("C:\\personal"));
+        assert_eq!(store.claude_config_dir(&repo).unwrap().as_deref(), Some("C:\\personal"));
+
+        let repo = store.set_repository_claude_config_dir(&repo.id, None).unwrap();
+        store.set_app_setting(CLAUDE_CONFIG_DIR_KEY, None).unwrap();
+        assert_eq!(store.claude_config_dir(&repo).unwrap(), None);
+    }
 
     #[test]
     fn migrations_run_once_and_record_the_version() {

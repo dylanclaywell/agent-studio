@@ -56,7 +56,9 @@ pub fn ensure_on(store: &Store, repo: &Repository, branch: &str) -> AppResult<Se
     if let Some(s) = store.pm_session(&repo.id)? {
         return Ok(s);
     }
-    let mode = modes::resolve(None, repo.default_permission_mode.as_deref())?;
+    let chosen = store.claude_config_dir(repo)?.map(std::path::PathBuf::from);
+    let claude_dir = crate::launch::claude_dir(chosen.as_deref());
+    let mode = modes::resolve(None, repo.default_permission_mode.as_deref(), claude_dir.as_deref())?;
     store.insert_pm_session(&NewSession {
         repo_id: &repo.id,
         title: TITLE,
