@@ -24,12 +24,12 @@
 - [ ] [#23: Ship a generic, editable planning flow to feature sessions as an app plugin](#task-23)
 - [ ] [#24: Don't leave a stuck "Interrupted" error after closing the app](#task-24)
 - [ ] [#26: Mark files as reviewed, and show only what changed since](#task-26)
-- [ ] [#28: Open a file from the review screen in VS Code](#task-28)
 
 ## DONE
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
 - [x] [#22: Run a repository's dev commands from a session](#task-22)
 - [x] [#27: Run dev commands inside the app, with stop and restart](#task-27)
+- [x] [#28: Open a file from the review screen in VS Code](#task-28)
 - [x] [#29: Conversation view of a session's reviews and comment threads](#task-29)
 - [x] [#25: Don't close a dialog when a text selection drag ends outside it](#task-25)
 - [x] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
@@ -297,7 +297,7 @@ Verified (2026-12-10, .NET SDK 10.0.403): all five processes of `dotnet watch ru
 
 <a id="task-28"></a>
 ### #28: Open a file from the review screen in VS Code
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-10
 * **Epic:** #2
 * **Description:** An **Open in VS Code** action on the review screen for the selected file, so the user can read it with full editor context (go to definition, the rest of the file, search) or fix something small by hand rather than writing a comment.
@@ -312,6 +312,7 @@ Notes:
 Open:
 - Whether a `vscode://file/<path>:<line>` URL through the opener plugin is enough instead of spawning `code`: no executable to resolve, but it opens in the last active window, not the worktree's.
 - Whether other editors (Cursor, Rider) are worth a setting later. VS Code only for now.
+* **Resolution:** Open in VS Code in the diff's file header (at the cursor's line; an original-side line is mapped across the diff) and as a hover icon on each file in the list; off for deleted files. Runs `code <worktree> --goto <file>[:<line>]`, verified on VS Code 1.150.0 to reuse the worktree's window and to open a new one when the folder isn't open, so the vscode:// route wasn't needed. Also added a VS Code item to the terminal view's Open menu, which opens the session's folder.
 
 <a id="task-29"></a>
 ### #29: Conversation view of a session's reviews and comment threads
