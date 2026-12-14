@@ -8,6 +8,7 @@ import type {
   ChangeSet,
   FeatureDraft,
   FileDiff,
+  FolderState,
   FontFamily,
   NewComment,
   PermissionMode,
@@ -31,6 +32,11 @@ import type { Outbox } from "./outbox";
 
 export const api = {
   addRepository: (path: string) => invoke<Repository>("add_repository", { path }),
+
+  inspectFolder: (path: string) => invoke<FolderState>("inspect_folder", { path }),
+
+  setUpRepository: (path: string, commitFiles: boolean) =>
+    invoke<Repository>("set_up_repository", { path, commitFiles }),
 
   listRepositories: () => invoke<Repository[]>("list_repositories"),
 

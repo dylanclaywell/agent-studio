@@ -201,6 +201,23 @@ pub fn add_repository(store: State<'_, StoreState>, path: String) -> AppResult<R
     add_repository_impl(&store, Path::new(&path))
 }
 
+#[tauri::command(async)]
+pub fn inspect_folder(path: String) -> AppResult<git::FolderState> {
+    git::inspect_folder(Path::new(&path))
+}
+
+/// Sets git up in a folder that isn't ready for worktrees (see `git::set_up`), with the
+/// user's say-so, and registers it.
+pub fn set_up_repository_impl(store: &Mutex<Store>, path: &Path, commit_files: bool) -> AppResult<Repository> {
+    let top = git::set_up(path, commit_files)?;
+    add_repository_impl(store, &top)
+}
+
+#[tauri::command(async)]
+pub fn set_up_repository(store: State<'_, StoreState>, path: String, commit_files: bool) -> AppResult<Repository> {
+    set_up_repository_impl(&store, Path::new(&path), commit_files)
+}
+
 #[tauri::command]
 pub fn list_repositories(store: State<'_, StoreState>) -> AppResult<Vec<Repository>> {
     lock(&store)?.list_repositories()
@@ -933,6 +950,8 @@ mod tests {
             "reply_to_comment",
             "open_terminal",
             "add_repository",
+            "inspect_folder",
+            "set_up_repository",
             "preview_worktree",
             "create_session",
             "rename_branch",
@@ -1004,6 +1023,77 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(add_repository_impl(&store, dir.path()).is_err());
         assert!(store.lock().unwrap().list_repositories().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_folder_is_inspected_for_what_setting_up_would_do() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("b.txt"), "b").unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        let state = git::inspect_folder(dir.path()).unwrap();
+        assert_eq!(state.kind, "notGit");
+        assert_eq!(state.entries, ["a", "b.txt"]);
+
+        git::run(dir.path(), &["init", "-q"]).unwrap();
+        // Inside a repository the top level is what gets inspected.
+        let state = git::inspect_folder(&dir.path().join("a")).unwrap();
+        assert_eq!(state.kind, "noCommits");
+        assert_eq!(state.entries, ["a", "b.txt"]);
+
+        let repo = temp_repo("main");
+        assert_eq!(git::inspect_folder(repo.path()).unwrap().kind, "ready");
+        assert!(git::inspect_folder(&dir.path().join("gone")).is_err());
+    }
+
+    #[test]
+    fn setting_up_a_plain_folder_commits_its_files_and_sessions_can_start() {
+        let store = new_store();
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        std::fs::write(p.join("notes.md"), "hi").unwrap();
+        std::fs::write(p.join(".gitignore"), "secret.txt\n").unwrap();
+        std::fs::write(p.join("secret.txt"), "x").unwrap();
+
+        let r = set_up_repository_impl(&store, p, true).unwrap();
+
+        assert_eq!(r.default_base, "main");
+        let tracked = git::run(p, &["ls-files"]).unwrap();
+        assert_eq!(tracked.lines().collect::<Vec<_>>(), [".gitignore", "notes.md"]);
+        let s = create_session_impl(&store, &r.id, "feat/x", None, Some("auto"), None, None).unwrap();
+        assert!(Path::new(&s.worktree_path).join("notes.md").is_file());
+    }
+
+    #[test]
+    fn setting_up_without_the_files_makes_an_empty_first_commit() {
+        let store = new_store();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("notes.md"), "hi").unwrap();
+
+        set_up_repository_impl(&store, dir.path(), false).unwrap();
+
+        assert_eq!(git::run(dir.path(), &["ls-files"]).unwrap(), "");
+        assert_eq!(git::run(dir.path(), &["rev-list", "--count", "HEAD"]).unwrap(), "1");
+        assert!(dir.path().join("notes.md").is_file());
+    }
+
+    #[test]
+    fn a_repository_without_commits_gets_a_first_commit_on_its_own_branch() {
+        let store = new_store();
+        let dir = tempfile::tempdir().unwrap();
+        git::run(dir.path(), &["init", "-q", "-b", "trunk"]).unwrap();
+
+        let r = set_up_repository_impl(&store, dir.path(), true).unwrap();
+
+        assert_eq!(r.default_base, "trunk");
+        assert_eq!(git::run(dir.path(), &["rev-list", "--count", "HEAD"]).unwrap(), "1");
+    }
+
+    #[test]
+    fn setting_up_a_ready_repository_commits_nothing() {
+        let store = new_store();
+        let repo = temp_repo("main");
+        set_up_repository_impl(&store, repo.path(), true).unwrap();
+        assert_eq!(git::run(repo.path(), &["rev-list", "--count", "HEAD"]).unwrap(), "1");
     }
 
     #[test]

@@ -126,6 +126,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             fonts::list_fonts,
             commands::add_repository,
+            commands::inspect_folder,
+            commands::set_up_repository,
             commands::list_repositories,
             commands::preview_worktree,
             commands::create_session,

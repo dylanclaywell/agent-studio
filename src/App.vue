@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "./api";
-import type { BacklogTask, Repository, Session } from "./types";
+import type { BacklogTask, FolderState, Repository, Session } from "./types";
+import { needsSetUp } from "./setUpGit";
+import SetUpGitDialog from "./components/SetUpGitDialog.vue";
 import RepoSidebar from "./components/RepoSidebar.vue";
 import Dashboard from "./components/Dashboard.vue";
 import NewFeatureDialog from "./components/NewFeatureDialog.vue";
@@ -102,17 +104,29 @@ async function loadSessions() {
   }
 }
 
+/** A picked folder that needs git set up before it can be added. */
+const settingUp = ref<FolderState | null>(null);
+
 async function addRepository() {
   repoError.value = null;
-  const picked = await open({ directory: true, title: "Choose a git repository" });
+  const picked = await open({ directory: true, title: "Choose a folder" });
   if (typeof picked !== "string") return;
   try {
-    const repo = await api.addRepository(picked);
-    await loadRepos();
-    selectedRepoId.value = repo.id;
+    const folder = await api.inspectFolder(picked);
+    if (needsSetUp(folder)) {
+      settingUp.value = folder;
+      return;
+    }
+    await onAdded(await api.addRepository(picked));
   } catch (e) {
     repoError.value = errorMessage(e);
   }
+}
+
+async function onAdded(repo: Repository) {
+  settingUp.value = null;
+  await loadRepos();
+  selectedRepoId.value = repo.id;
 }
 
 // A session with a first message opens on its agent, which starts it with the message.
@@ -267,6 +281,12 @@ onMounted(async () => {
     <UpdateBanner />
 
     <SettingsDialog v-if="showSettings" @close="showSettings = false" />
+    <SetUpGitDialog
+      v-if="settingUp"
+      :folder="settingUp"
+      @close="settingUp = null"
+      @added="onAdded"
+    />
     <RunCommandsDialog
       v-if="editingRunCommands && selectedRepo"
       :repo="selectedRepo"

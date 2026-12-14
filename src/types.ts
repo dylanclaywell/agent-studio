@@ -36,6 +36,15 @@ export interface Repository {
   createdAt: string;
 }
 
+/** What a folder picked to add as a repository holds (see `git::FolderState`). */
+export interface FolderState {
+  /** The repository's top level, or the folder itself when it isn't in one. */
+  path: string;
+  kind: "ready" | "noCommits" | "notGit";
+  /** Top-level entries other than `.git`, sorted. */
+  entries: string[];
+}
+
 export interface Session {
   id: string;
   repoId: string;

@@ -30,6 +30,17 @@ pub fn run_raw(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
     }
     cmd.args(args);
     hide_console_window(&mut cmd);
+    // Commits made by the code under test (a new repository's first commit) don't
+    // depend on the machine having a git identity.
+    #[cfg(test)]
+    for (key, value) in [
+        ("GIT_AUTHOR_NAME", "test"),
+        ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+        ("GIT_COMMITTER_NAME", "test"),
+        ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+    ] {
+        cmd.env(key, value);
+    }
 
     let output = cmd
         .output()
@@ -60,6 +71,68 @@ pub fn toplevel(path: &Path) -> AppResult<PathBuf> {
     Ok(PathBuf::from(
         out.replace('/', std::path::MAIN_SEPARATOR_STR),
     ))
+}
+
+/// What a folder picked to add as a repository holds, so the app can offer to set git
+/// up in it when it isn't ready: worktrees need a repository with at least one commit.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderState {
+    /// The folder setup works in: the repository's top level, or the folder itself.
+    pub path: String,
+    /// `ready` (a repository with a commit), `noCommits` (a repository whose branch has
+    /// no commit yet) or `notGit`.
+    pub kind: &'static str,
+    /// The folder's top-level entries other than `.git`, sorted: what a first commit
+    /// could hold.
+    pub entries: Vec<String>,
+}
+
+pub fn inspect_folder(path: &Path) -> AppResult<FolderState> {
+    let (dir, kind) = match toplevel(path) {
+        Ok(top) if run(&top, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() => (top, "ready"),
+        Ok(top) => (top, "noCommits"),
+        Err(e) if !path.is_dir() => return Err(e),
+        // A `.git` that git won't read (the ownership check, a broken repository) is no
+        // place for `git init`.
+        Err(_) if path.join(".git").exists() => {
+            return Err(AppError::Invalid(format!(
+                "{} has a .git folder that git can't read; run git status there to see why",
+                path.display()
+            )));
+        }
+        Err(_) => (path.to_path_buf(), "notGit"),
+    };
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name != ".git" {
+            entries.push(name);
+        }
+    }
+    entries.sort();
+    Ok(FolderState { path: dir.display().to_string(), kind, entries })
+}
+
+/// Makes `path` a repository worktrees can start from: `git init` (on `main`) when it
+/// isn't one, then a first commit when its branch has none. The commit holds the
+/// folder's files, less what `.gitignore` excludes, when `commit_files` is set, and is
+/// empty otherwise; in an existing repository, files already staged go in either way.
+/// It uses the user's git identity, so without one git's error says what to set.
+/// Returns the repository's top level.
+pub fn set_up(path: &Path, commit_files: bool) -> AppResult<PathBuf> {
+    let folder = inspect_folder(path)?;
+    let dir = PathBuf::from(&folder.path);
+    if folder.kind == "notGit" {
+        run(&dir, &["init", "-q", "-b", "main"])?;
+    }
+    if folder.kind != "ready" {
+        if commit_files {
+            run(&dir, &["add", "-A"])?;
+        }
+        run(&dir, &["commit", "-q", "--allow-empty", "-m", "Initial commit"])?;
+    }
+    Ok(dir)
 }
 
 /// Picks the branch new worktrees should start from: `main`, then `master`,
