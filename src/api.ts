@@ -47,6 +47,14 @@ export const api = {
 
   removeRepository: (repoId: string) => invoke<void>("remove_repository", { repoId }),
 
+  /** The app-wide Claude config folder (`CLAUDE_CONFIG_DIR`), null for the default. */
+  claudeConfigDir: () => invoke<string | null>("claude_config_dir"),
+  /** Saves the app-wide Claude config folder; blank clears it. Returns what was saved. */
+  setClaudeConfigDir: (dir: string) => invoke<string | null>("set_claude_config_dir", { dir }),
+  /** Saves a repository's own Claude config folder; blank falls back to the app-wide one. */
+  setRepositoryClaudeConfigDir: (repoId: string, dir: string) =>
+    invoke<Repository>("set_repository_claude_config_dir", { repoId, dir }),
+
   listFonts: () => invoke<FontFamily[]>("list_fonts"),
 
   previewWorktree: (repoId: string, branchName: string, baseBranch?: string) =>

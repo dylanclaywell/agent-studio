@@ -21,6 +21,8 @@ import { differsFromDefault, RELOAD_NOTE, stateLabel } from "../planningSkills";
 import type { FontFamily, PlanningSkill } from "../types";
 import ModalShell from "./ModalShell.vue";
 import PlanningSkillEditor from "./PlanningSkillEditor.vue";
+import ClaudeConfigDirField from "./ClaudeConfigDirField.vue";
+import { dirChanged } from "../claudeConfig";
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -77,11 +79,37 @@ function doneEditing() {
   loadSkills();
 }
 
+// The app-wide Claude config folder, saved to the app's database for the backend, which
+// starts the agents.
+const configDir = ref("");
+const savedConfigDir = ref<string | null>(null);
+const configLoaded = ref(false);
+const configError = ref<string | null>(null);
+const configDirty = computed(() => configLoaded.value && dirChanged(configDir.value, savedConfigDir.value));
+
+async function saveConfigDir() {
+  configError.value = null;
+  try {
+    savedConfigDir.value = await api.setClaudeConfigDir(configDir.value);
+    configDir.value = savedConfigDir.value ?? "";
+  } catch (e) {
+    configError.value = errorMessage(e);
+  }
+}
+
 const { state } = updater;
 const version = ref<string | null>(null);
 
 onMounted(async () => {
   loadSkills();
+  api.claudeConfigDir().then(
+    (dir) => {
+      savedConfigDir.value = dir;
+      configDir.value = dir ?? "";
+      configLoaded.value = true;
+    },
+    (e) => (configError.value = errorMessage(e)),
+  );
   api.listFonts().then(
     (list) => (fonts.value = list),
     (e) => (fontsError.value = errorMessage(e)),
@@ -94,7 +122,7 @@ onMounted(async () => {
   <ModalShell
     :title="editing ? 'Edit planning skill' : 'Settings'"
     :wide="!!editing"
-    :holds-work="editorDirty"
+    :holds-work="editorDirty || configDirty"
     @close="emit('close')"
   >
     <PlanningSkillEditor
@@ -205,6 +233,31 @@ onMounted(async () => {
           Couldn't list the installed fonts: {{ fontsError }}
         </p>
         <p class="mt-1 text-xs text-ink-500">Open terminals change straight away.</p>
+      </section>
+
+      <section class="mt-6">
+        <h3 class="text-sm font-medium">Claude config folder</h3>
+        <p class="mt-0.5 text-xs text-ink-500">
+          Where Claude Code keeps its login, settings and conversations, passed to agents as
+          CLAUDE_CONFIG_DIR. Use one folder per account, like C:\Users\you\.claude-personal.
+          Blank uses Claude Code's default. A repository can choose its own under Repo
+          settings.
+        </p>
+        <ClaudeConfigDirField v-model="configDir" placeholder="Claude Code's default" />
+        <div class="mt-2 flex items-center gap-3">
+          <button
+            :disabled="!configDirty"
+            class="rounded border border-ink-300 px-3 py-1 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+            @click="saveConfigDir"
+          >
+            Save
+          </button>
+          <p class="text-xs text-ink-500">
+            Agents started after saving use it. A session started under the old folder
+            can't resume its conversation from the new one.
+          </p>
+        </div>
+        <p v-if="configError" class="mt-1 text-xs text-red-600 dark:text-red-400">{{ configError }}</p>
       </section>
 
       <section class="mt-6">

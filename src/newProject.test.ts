@@ -10,6 +10,7 @@ function repo(path: string, createdAt: string): Repository {
     defaultBase: "main",
     worktreeRoot: null,
     defaultPermissionMode: null,
+    claudeConfigDir: null,
     createdAt,
   };
 }

@@ -33,6 +33,8 @@ export interface Repository {
   defaultBase: string;
   worktreeRoot: string | null;
   defaultPermissionMode: PermissionMode | null;
+  /** The Claude config folder for this repository's agents, over the app-wide one. */
+  claudeConfigDir: string | null;
   createdAt: string;
 }
 

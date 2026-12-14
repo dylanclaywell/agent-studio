@@ -17,8 +17,9 @@ import BacklogView from "./components/BacklogView.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import RunCommandsDialog from "./components/RunCommandsDialog.vue";
+import RepoSettingsDialog from "./components/RepoSettingsDialog.vue";
 import RepoRuns from "./components/RepoRuns.vue";
-import { Rocket, Trash2 } from "@lucide/vue";
+import { Rocket, SlidersHorizontal, Trash2 } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -43,6 +44,11 @@ const loadError = ref<string | null>(null);
 const showNewFeature = ref(false);
 const showSettings = ref(false);
 const editingRunCommands = ref(false);
+const editingRepoSettings = ref(false);
+function repoSaved(repo: Repository) {
+  repos.value = repos.value.map((r) => (r.id === repo.id ? repo : r));
+  editingRepoSettings.value = false;
+}
 /** The backlog task the New feature form starts, when opened from the backlog. */
 const intake = ref<{ task: BacklogTask; epic: string | null } | null>(null);
 function startTask(task: BacklogTask, epic: string | null) {
@@ -265,6 +271,13 @@ onMounted(async () => {
           </button>
           <button
             class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
+            title="This repository's settings, such as the Claude config folder its agents use"
+            @click="editingRepoSettings = true"
+          >
+            <SlidersHorizontal class="size-3.5" /> Repo settings
+          </button>
+          <button
+            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
             title="Stop tracking this repository in Agent Studio; nothing in its folder changes"
             @click="removingRepo = selectedRepo ?? null"
           >
@@ -332,6 +345,12 @@ onMounted(async () => {
       :repo="selectedRepo"
       @close="editingRunCommands = false"
       @saved="editingRunCommands = false"
+    />
+    <RepoSettingsDialog
+      v-if="editingRepoSettings && selectedRepo"
+      :repo="selectedRepo"
+      @close="editingRepoSettings = false"
+      @saved="repoSaved"
     />
 
     <NewFeatureDialog
