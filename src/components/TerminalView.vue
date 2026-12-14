@@ -10,7 +10,7 @@ import ResizeHandle from "./ResizeHandle.vue";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
-import { ArrowLeft, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, Square, SquareTerminal } from "@lucide/vue";
+import { ArrowLeft, Ban, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
 import OpenMenu, { type OpenItem } from "./OpenMenu.vue";
 import { runButtonTitle } from "../runCommands";
@@ -242,7 +242,7 @@ onUnmounted(() => {
         title="End the agent's process. Its conversation is kept and resumes next time."
         @click="stop"
       >
-        <Square class="size-3.5" /> End agent
+        <Ban class="size-3.5" /> End agent
       </button>
       <button
         v-else
