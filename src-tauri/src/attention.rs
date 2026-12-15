@@ -125,6 +125,10 @@ fn summarize(req: &PermissionRequest) -> String {
             "Edit {}",
             file("notebook_path").unwrap_or_else(|| "a notebook".into())
         ),
+        crate::staged::PERMISSION_NAME => match input("title") {
+            Some(t) => format!("Stage a session: {}", one_line(t)),
+            None => "Stage a session".into(),
+        },
         _ => {
             let name = req.display_name.as_deref().unwrap_or(&req.tool_name);
             format!("Use {name}")
@@ -273,6 +277,10 @@ mod tests {
         assert_eq!(s("Edit", json!({ "file_path": "/w/src/main.rs" })), "Edit main.rs");
         assert_eq!(s("ExitPlanMode", json!({ "plan": "..." })), "Approve the plan");
         assert_eq!(s("WebFetch", json!({})), "Use WebFetch");
+        assert_eq!(
+            s(crate::staged::PERMISSION_NAME, json!({ "title": "Export reviews" })),
+            "Stage a session: Export reviews"
+        );
         assert_eq!(
             s("AskUserQuestion", json!({ "questions": [
                 { "question": "Which color?" }, { "question": "Which size?" }

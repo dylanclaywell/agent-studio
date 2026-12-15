@@ -15,6 +15,9 @@
 //! transcript ([`TranscriptTail`]): a rejection is a `tool_result` with
 //! `toolDenialKind`, and a turn cut short ends with a user line
 //! `[Request interrupted by user]` (or `… for tool use]`).
+//!
+//! The same server also serves the app's own MCP tools ([`crate::mcp`]) to the sessions
+//! given any with [`HookReceiver::serve_tools`].
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -24,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use crate::error::{AppError, AppResult};
+use crate::mcp::{self, Tool};
 use crate::sessions::{PermissionRequest, Update, status};
 
 /// The events the app listens to with `http` hooks. `SessionStart` doesn't allow them,
@@ -45,14 +49,18 @@ const TIMEOUT_SECS: u64 = 5;
 
 type Handler = Box<dyn FnMut(&Value) + Send>;
 
-/// The app's hook server: one per app run, on a loopback port, reachable only with a
-/// token made for this run. Clones share the server.
+/// The tools served to each session that has any.
+type ToolRoutes = Arc<Mutex<HashMap<String, Arc<Vec<Tool>>>>>;
+
+/// The app's server for hooks and tools: one per app run, on a loopback port, reachable
+/// only with a token made for this run. Clones share the server.
 #[derive(Clone)]
 pub struct HookReceiver {
     port: u16,
     token: String,
     dir: PathBuf,
     routes: Arc<Mutex<HashMap<String, Handler>>>,
+    tools: ToolRoutes,
 }
 
 impl HookReceiver {
@@ -67,10 +75,17 @@ impl HookReceiver {
             .ok_or_else(|| AppError::Invalid("the hook receiver has no port".into()))?;
         let token = uuid::Uuid::new_v4().simple().to_string();
         let routes: Arc<Mutex<HashMap<String, Handler>>> = Arc::default();
-        let (r, prefix) = (routes.clone(), format!("/{token}/"));
+        let tools = ToolRoutes::default();
+        let (r, t, prefix) = (routes.clone(), tools.clone(), format!("/{token}/"));
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
                 let session = request.url().strip_prefix(&prefix).map(str::to_string);
+                if let Some(id) = session.as_deref().and_then(|s| s.strip_suffix("/mcp")) {
+                    let tools = t.lock().ok().and_then(|t| t.get(id).cloned());
+                    // On its own thread: a tool may take a while, and hooks mustn't wait.
+                    std::thread::spawn(move || answer_mcp(request, tools));
+                    continue;
+                }
                 let code = match session {
                     Some(id) if *request.method() == tiny_http::Method::Post => {
                         let mut body = String::new();
@@ -97,7 +112,7 @@ impl HookReceiver {
                 let _ = request.respond(tiny_http::Response::empty(code));
             }
         });
-        Ok(HookReceiver { port, token, dir, routes })
+        Ok(HookReceiver { port, token, dir, routes, tools })
     }
 
     /// Hook inputs for the session go to `handler`, in order, until [`Self::unregister`].
@@ -107,20 +122,72 @@ impl HookReceiver {
         }
     }
 
+    /// Serves `tools` to the session's agent (see `mcp.rs`), until [`Self::unregister`].
+    pub fn serve_tools(&self, session_id: &str, tools: Vec<Tool>) {
+        if let Ok(mut routes) = self.tools.lock() {
+            routes.insert(session_id.to_string(), Arc::new(tools));
+        }
+    }
+
     pub fn unregister(&self, session_id: &str) {
         if let Ok(mut routes) = self.routes.lock() {
             routes.remove(session_id);
         }
+        if let Ok(mut tools) = self.tools.lock() {
+            tools.remove(session_id);
+        }
+    }
+
+    fn url(&self, session_id: &str) -> String {
+        format!("http://127.0.0.1:{}/{}/{session_id}", self.port, self.token)
+    }
+
+    /// Writes a file named for the session in the hooks folder and returns its path.
+    fn write_file(&self, name: &str, contents: &Value) -> AppResult<PathBuf> {
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.dir.join(name);
+        std::fs::write(&path, contents.to_string())?;
+        Ok(path)
     }
 
     /// Writes the session's `--settings` file and returns its path.
     pub fn settings_file(&self, session_id: &str) -> AppResult<PathBuf> {
-        let url = format!("http://127.0.0.1:{}/{}/{session_id}", self.port, self.token);
-        std::fs::create_dir_all(&self.dir)?;
-        let path = self.dir.join(format!("{session_id}.json"));
-        std::fs::write(&path, settings(&url).to_string())?;
-        Ok(path)
+        self.write_file(&format!("{session_id}.json"), &settings(&self.url(session_id)))
     }
+
+    /// Writes the session's `--mcp-config` file, for the app's tools, and returns its path.
+    pub fn mcp_config_file(&self, session_id: &str) -> AppResult<PathBuf> {
+        let url = format!("{}/mcp", self.url(session_id));
+        self.write_file(&format!("{session_id}.mcp.json"), &mcp::config(&url))
+    }
+}
+
+/// Answers a session's MCP request: 404 when it's served no tools, and 405 for the GET
+/// with which the CLI offers to listen for messages, as the app sends none.
+fn answer_mcp(mut request: tiny_http::Request, tools: Option<Arc<Vec<Tool>>>) {
+    let Some(tools) = tools else {
+        let _ = request.respond(tiny_http::Response::empty(404));
+        return;
+    };
+    if *request.method() != tiny_http::Method::Post {
+        let _ = request.respond(tiny_http::Response::empty(405));
+        return;
+    }
+    let mut body = String::new();
+    if request.as_reader().read_to_string(&mut body).is_err() {
+        let _ = request.respond(tiny_http::Response::empty(400));
+        return;
+    }
+    let _ = match mcp::respond(&tools, &body) {
+        Some(answer) => {
+            let mut response = tiny_http::Response::from_string(answer.to_string());
+            if let Ok(json) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
+                response.add_header(json);
+            }
+            request.respond(response)
+        }
+        None => request.respond(tiny_http::Response::empty(202)),
+    };
 }
 
 /// The settings that send each of [`EVENTS`] to `url`. They add to the user's own hooks.
@@ -737,6 +804,75 @@ x
         assert!(!t.ready() && !t.in_turn());
     }
 
+    /// Sends one request and returns the status and the whole response.
+    fn send(method: &str, url: &str, body: &str) -> (u16, String) {
+        let rest = url.strip_prefix("http://").unwrap();
+        let (host, path) = rest.split_once('/').unwrap();
+        let mut s = std::net::TcpStream::connect(host).unwrap();
+        use std::io::Write;
+        write!(
+            s,
+            "{method} /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut response = String::new();
+        s.read_to_string(&mut response).unwrap();
+        (response[9..12].parse().unwrap(), response)
+    }
+
+    #[test]
+    fn tools_are_served_to_their_session_without_holding_up_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = HookReceiver::start(dir.path().to_path_buf()).unwrap();
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let (started_tx, wait) = (Mutex::new(started_tx), Mutex::new(wait));
+        r.serve_tools(
+            "pm",
+            vec![Tool {
+                name: "slow",
+                description: "d",
+                input_schema: json!({ "type": "object" }),
+                call: Box::new(move |_| {
+                    let _ = started_tx.lock().unwrap().send(());
+                    let _ = wait.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10));
+                    Ok("done".into())
+                }),
+            }],
+        );
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(r.mcp_config_file("pm").unwrap()).unwrap()).unwrap();
+        let server = &written["mcpServers"]["agent-studio"];
+        assert_eq!(server["type"], "http");
+        let url = server["url"].as_str().unwrap().to_string();
+
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}"#;
+        let slow = {
+            let url = url.clone();
+            std::thread::spawn(move || send("POST", &url, call))
+        };
+        started.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let (hook_tx, hooked) = std::sync::mpsc::channel();
+        r.register("pm", move |_| {
+            let _ = hook_tx.send(());
+        });
+        assert_eq!(send("POST", url.strip_suffix("/mcp").unwrap(), "{}").0, 200);
+        assert!(hooked.try_recv().is_ok(), "the hook was handled");
+        assert!(!slow.is_finished(), "while the tool was still running");
+        release.send(()).unwrap();
+        let (code, response) = slow.join().unwrap();
+        assert_eq!(code, 200);
+        assert!(response.contains("application/json") && response.contains("done"), "{response}");
+
+        assert_eq!(send("POST", &url, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
+        assert_eq!(send("GET", &url, "").0, 405);
+        assert_eq!(send("POST", &url.replace(&r.token, "nope"), call).0, 404);
+        assert_eq!(send("POST", &url.replace("/pm/", "/feature/"), call).0, 404, "a session without tools");
+        r.unregister("pm");
+        assert_eq!(send("POST", &url, call).0, 404, "after the agent ended");
+    }
+
     #[test]
     fn the_receiver_routes_inputs_by_session_and_needs_the_token() {
         let dir = tempfile::tempdir().unwrap();
@@ -750,21 +886,7 @@ x
         let written: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let url = written["hooks"]["Stop"][0]["hooks"][0]["url"].as_str().unwrap().to_string();
 
-        let post = |url: &str, body: &str| -> u16 {
-            let rest = url.strip_prefix("http://").unwrap();
-            let (host, path) = rest.split_once('/').unwrap();
-            let mut s = std::net::TcpStream::connect(host).unwrap();
-            use std::io::Write;
-            write!(
-                s,
-                "POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            let mut response = String::new();
-            s.read_to_string(&mut response).unwrap();
-            response[9..12].parse().unwrap()
-        };
+        let post = |url: &str, body: &str| send("POST", url, body).0;
         assert_eq!(post(&url, r#"{"hook_event_name":"Stop"}"#), 200);
         let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         assert_eq!(got["hook_event_name"], "Stop");

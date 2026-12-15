@@ -24,7 +24,7 @@ use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SliceProgress, SpecFile};
 use crate::store::{NewSession, Repository, Session, Store};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, intake, launch, modes, plugin, pm, run, store, vscode};
+use crate::{backlog, git, intake, launch, modes, plugin, pm, run, staged, store, vscode};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -920,12 +920,15 @@ pub fn open_terminal(
     // The project manager plans in the backlog, so only feature sessions get the planning
     // skills; and only if they were installed.
     let plugin_dir = Some(plugin.dir.as_path()).filter(|dir| !is_pm && dir.is_dir());
+    // Only the project manager stages sessions, so only it gets the app's tools.
+    let mcp_config = if is_pm { Some(hooks.mcp_config_file(&session_id)?) } else { None };
     let spec = launch::LaunchSpec {
         claude_session_id: &session.claude_session_id,
         permission_mode: &session.working_mode,
         resume: session.conversation_started || has_conversation(&session.claude_session_id),
         system_prompt_file: &prompt_file,
         plugin_dir,
+        mcp_config: mcp_config.as_deref(),
         first_message: session.first_message.as_deref(),
         config_dir: chosen.as_deref(),
     };
@@ -992,6 +995,9 @@ pub fn open_terminal(
             drop(t);
             relay(updates, ready, busy);
         });
+    }
+    if is_pm {
+        hooks.serve_tools(&session_id, vec![staged::tool()]);
     }
 
     let store = store.inner().clone();

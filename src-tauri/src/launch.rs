@@ -75,6 +75,9 @@ pub struct LaunchSpec<'a> {
     pub system_prompt_file: &'a Path,
     /// The app's planning plugin, for feature sessions (`--plugin-dir`).
     pub plugin_dir: Option<&'a Path>,
+    /// The config for the tools the app serves this agent (`--mcp-config`), if any. They
+    /// add to the user's own MCP servers.
+    pub mcp_config: Option<&'a Path>,
     /// The first message, sent as the CLI's startup prompt when the conversation starts
     /// (never on a resume).
     pub first_message: Option<&'a str>,
@@ -118,7 +121,10 @@ pub fn interactive_command(
 ) -> AppResult<portable_pty::CommandBuilder> {
     let mut args = interactive_args(spec)?;
     let shim = matches!(program, Program::CmdShim(_));
-    let mut paths = vec![("--settings", settings), ("--append-system-prompt-file", spec.system_prompt_file)];
+    // `--mcp-config` takes any number of values, so another flag has to follow it: last, it
+    // would take the first message for one.
+    let mut paths: Vec<_> = spec.mcp_config.map(|file| ("--mcp-config", file)).into_iter().collect();
+    paths.extend([("--settings", settings), ("--append-system-prompt-file", spec.system_prompt_file)]);
     paths.extend(spec.plugin_dir.map(|dir| ("--plugin-dir", dir)));
     for (flag, path) in paths {
         let path = path.to_string_lossy().into_owned();
@@ -230,6 +236,7 @@ mod tests {
             resume,
             system_prompt_file: Path::new(PROMPT),
             plugin_dir: None,
+            mcp_config: None,
             first_message: None,
             config_dir: None,
         }
@@ -459,6 +466,28 @@ mod tests {
             let without = interactive_command(&program, &spec("auto", false), dir.path(), &dir.path().join("hooks.json")).unwrap();
             assert!(!without.get_argv().iter().any(|a| a == "--plugin-dir"));
         }
+    }
+
+    #[test]
+    fn the_mcp_config_is_passed_when_given_and_never_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("s.mcp.json");
+        let settings = dir.path().join("hooks.json");
+        let with = LaunchSpec { mcp_config: Some(&config), first_message: Some("hi"), ..spec("auto", false) };
+        for program in [Program::Exe(dir.path().join(exe_name())), Program::CmdShim(dir.path().join("claude.cmd"))] {
+            let argv = |spec: &LaunchSpec| -> Vec<String> {
+                let cmd = interactive_command(&program, spec, dir.path(), &settings).unwrap();
+                cmd.get_argv().iter().map(|s| s.to_string_lossy().into_owned()).collect()
+            };
+            let a = argv(&with);
+            let i = a.iter().position(|s| s == "--mcp-config").unwrap();
+            assert_eq!(a[i + 1], config.to_string_lossy());
+            assert!(a[i + 2].starts_with("--"), "it takes every value up to the next flag: {a:?}");
+            assert!(!argv(&spec("auto", false)).contains(&"--mcp-config".to_string()));
+        }
+        let shim = Program::CmdShim(dir.path().join("claude.cmd"));
+        let bad = LaunchSpec { mcp_config: Some(Path::new(r"C:\100%\s.mcp.json")), ..spec("auto", false) };
+        assert!(interactive_command(&shim, &bad, dir.path(), &settings).is_err());
     }
 
     /// Hooks run programs found on the app's PATH (a per-shell node, for example), so the

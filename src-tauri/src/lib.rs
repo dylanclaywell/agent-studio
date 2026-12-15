@@ -8,6 +8,7 @@ mod git;
 #[cfg(windows)]
 mod job;
 mod launch;
+mod mcp;
 mod modes;
 mod hooks;
 mod intake;
@@ -22,6 +23,7 @@ mod scratchpad;
 mod sessions;
 mod settings;
 mod specs;
+mod staged;
 mod store;
 mod terminal;
 mod vscode;
