@@ -5,6 +5,7 @@
 //! many have been applied. Never edit a migration that has shipped; add a new one.
 
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -14,6 +15,7 @@ use crate::comments::{Anchor, NewComment, ReviewComment, Side, TextRef, ThreadMe
 use crate::error::{AppError, AppResult};
 use crate::reviews::{Review, SubmittedComment};
 use crate::run::RunCommand;
+use crate::staged::{NewStaged, StagedSession};
 
 const MIGRATIONS: &[&str] = &[
     // 1: registered repositories
@@ -145,6 +147,19 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     ALTER TABLE repositories ADD COLUMN claude_config_dir TEXT;",
+    // 17: feature sessions the project manager proposed, until the user creates or
+    // dismisses them (staged.rs); no worktree or agent exists for them
+    "CREATE TABLE staged_sessions (
+        id            TEXT PRIMARY KEY,
+        repo_id       TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+        task_id       INTEGER,
+        title         TEXT NOT NULL,
+        branch_name   TEXT NOT NULL,
+        first_message TEXT NOT NULL,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        UNIQUE (repo_id, branch_name)
+    );
+    CREATE UNIQUE INDEX staged_one_per_task ON staged_sessions(repo_id, task_id) WHERE task_id IS NOT NULL;",
 ];
 
 /// The `app_settings` key of the app-wide Claude config folder.
@@ -152,6 +167,8 @@ pub const CLAUDE_CONFIG_DIR_KEY: &str = "claude_config_dir";
 
 const REPOSITORY_COLUMNS: &str =
     "id, path, name, default_base, worktree_root, default_permission_mode, created_at, claude_config_dir";
+
+const STAGED_COLUMNS: &str = "id, repo_id, task_id, title, branch_name, first_message, created_at";
 
 const ATTENTION_COLUMNS: &str =
     "id, session_id, kind, priority, summary, payload, request_id, created_at, resolved_at";
@@ -222,6 +239,11 @@ pub struct NewSession<'a> {
 
 pub struct Store {
     conn: Connection,
+}
+
+/// Locks the shared store. Don't run git while holding it: everything else waits on it.
+pub fn guard(store: &Mutex<Store>) -> AppResult<MutexGuard<'_, Store>> {
+    store.lock().map_err(|_| AppError::Invalid("store lock poisoned".into()))
 }
 
 impl Store {
@@ -324,8 +346,8 @@ impl Store {
     }
 
     /// Forgets a repository and, through the schema's cascades, its project manager
-    /// session (with that session's attention items and reviews) and its run commands.
-    /// Nothing on disk changes. Refused while it has feature sessions.
+    /// session (with that session's attention items and reviews), its run commands and its
+    /// staged sessions. Nothing on disk changes. Refused while it has feature sessions.
     pub fn delete_repository(&self, id: &str) -> AppResult<()> {
         self.check_repository_removable(id)?;
         self.conn
@@ -445,6 +467,62 @@ impl Store {
             ],
         )?;
         self.get_session(&id)
+    }
+
+    /// Saves a staged session. One already staged for the same task, or on the same branch
+    /// when neither has a task, is updated in place: it keeps its id and its position.
+    /// Refused when another staged session has the branch.
+    pub fn save_staged(&self, s: &NewStaged) -> AppResult<StagedSession> {
+        let staged = self.list_staged(Some(s.repo_id))?;
+        let same = |e: &&StagedSession| match s.task_id {
+            Some(_) => e.task_id == s.task_id,
+            None => e.task_id.is_none() && e.branch_name == s.branch_name,
+        };
+        let id = staged.iter().find(same).map(|e| e.id.clone());
+        if let Some(other) = staged
+            .iter()
+            .find(|e| e.branch_name == s.branch_name && Some(&e.id) != id.as_ref())
+        {
+            return Err(AppError::Invalid(format!(
+                "branch \"{}\" is already used by the staged session \"{}\"",
+                s.branch_name, other.title
+            )));
+        }
+        let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        Ok(self.conn.query_row(
+            &format!(
+                "INSERT INTO staged_sessions (id, repo_id, task_id, title, branch_name, first_message)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET title = excluded.title,
+                     branch_name = excluded.branch_name, first_message = excluded.first_message
+                 RETURNING {STAGED_COLUMNS}"
+            ),
+            params![id, s.repo_id, s.task_id, s.title, s.branch_name, s.first_message],
+            row_to_staged,
+        )?)
+    }
+
+    /// Staged sessions, oldest first; all repositories when `repo_id` is None.
+    pub fn list_staged(&self, repo_id: Option<&str>) -> AppResult<Vec<StagedSession>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {STAGED_COLUMNS} FROM staged_sessions
+             WHERE ?1 IS NULL OR repo_id = ?1
+             ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([repo_id], row_to_staged)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Forgets a staged session and returns it, or `None` if it was already gone.
+    pub fn delete_staged(&self, id: &str) -> AppResult<Option<StagedSession>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("DELETE FROM staged_sessions WHERE id = ?1 RETURNING {STAGED_COLUMNS}"),
+                [id],
+                row_to_staged,
+            )
+            .optional()?)
     }
 
     /// Records the backlog task a session was started from and its first message.
@@ -1040,6 +1118,18 @@ fn row_to_repository(row: &rusqlite::Row) -> rusqlite::Result<Repository> {
         default_permission_mode: row.get(5)?,
         created_at: row.get(6)?,
         claude_config_dir: row.get(7)?,
+    })
+}
+
+fn row_to_staged(row: &rusqlite::Row) -> rusqlite::Result<StagedSession> {
+    Ok(StagedSession {
+        id: row.get(0)?,
+        repo_id: row.get(1)?,
+        task_id: row.get(2)?,
+        title: row.get(3)?,
+        branch_name: row.get(4)?,
+        first_message: row.get(5)?,
+        created_at: row.get(6)?,
     })
 }
 

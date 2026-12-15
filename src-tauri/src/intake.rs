@@ -79,18 +79,36 @@ fn slug(title: &str, max: usize) -> String {
     out
 }
 
-/// The first message's opening line: the planning skill, given the task number. The
+/// The first message's opening line: the planning skill, given the work's subject. The
 /// notes after it reach the skill too, as the rest of its request.
-fn start_line(task: &Task) -> String {
-    format!("/{}:plan #{}", crate::plugin::NAME, task.id)
+fn start_line(subject: &str) -> String {
+    format!("/{}:plan {subject}", crate::plugin::NAME)
 }
 
-/// The first message: the opening line, then Claude's notes when there are any.
-fn first_message(task: &Task, notes: &str) -> String {
+/// How the opening line names a backlog task.
+pub fn task_subject(id: impl std::fmt::Display) -> String {
+    format!("#{id}")
+}
+
+/// The first message: the opening line, then the notes when there are any.
+pub fn first_message(subject: &str, notes: &str) -> String {
     match notes.trim() {
-        "" => start_line(task),
-        notes => format!("{}\n\n{notes}", start_line(task)),
+        "" => start_line(subject),
+        notes => format!("{}\n\n{notes}", start_line(subject)),
     }
+}
+
+/// The longest first message: it goes on the CLI's command line, which Windows caps at
+/// 32,767 characters in all.
+pub const MAX_FIRST_MESSAGE: usize = 16_000;
+
+pub fn check_first_message(message: &str) -> AppResult<()> {
+    if message.chars().count() > MAX_FIRST_MESSAGE {
+        return Err(AppError::Invalid(format!(
+            "the first message is too long: at most {MAX_FIRST_MESSAGE} characters"
+        )));
+    }
+    Ok(())
 }
 
 /// The draft used when Claude's isn't available: `feat/<number>-<slug>` and the opening
@@ -104,7 +122,7 @@ pub fn template(task: &Task, reason: Option<String>) -> Draft {
     };
     Draft {
         branch_name,
-        first_message: start_line(task),
+        first_message: start_line(&task_subject(task.id)),
         fallback_reason: reason,
     }
 }
@@ -124,7 +142,7 @@ fn prompt(task: &Task, epic: Option<&str>) -> String {
          don't invent requirements, and don't restate the repository's conventions: the agent \
          already has its CLAUDE.md. Leave it empty when there's nothing useful to add.\n\n\
          The task:\n\n{}",
-        start_line(task),
+        start_line(&task_subject(task.id)),
         task_text(task, epic)
     )
 }
@@ -241,7 +259,7 @@ pub fn draft(
     match result {
         Ok((branch_name, notes)) => Draft {
             branch_name,
-            first_message: first_message(task, &notes),
+            first_message: first_message(&task_subject(task.id), &notes),
             fallback_reason: None,
         },
         Err(e) => template(task, Some(e.to_string())),
@@ -317,8 +335,8 @@ mod tests {
 
     #[test]
     fn the_first_message_is_the_opening_line_and_the_notes() {
-        assert_eq!(first_message(&task(), " Check the review screen first.\n"), "/agent-studio:plan #12\n\nCheck the review screen first.");
-        assert_eq!(first_message(&task(), "  "), "/agent-studio:plan #12");
+        assert_eq!(first_message("#12", " Check the review screen first.\n"), "/agent-studio:plan #12\n\nCheck the review screen first.");
+        assert_eq!(first_message("#12", "  "), "/agent-studio:plan #12");
     }
 
     /// Records the fixture: runs the real CLI (it costs a little), so it's ignored.

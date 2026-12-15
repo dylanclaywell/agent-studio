@@ -146,6 +146,8 @@ pub fn run() {
             commands::preview_worktree,
             commands::create_session,
             commands::list_sessions,
+            commands::list_staged,
+            commands::dismiss_staged,
             commands::list_attention,
             commands::list_specs,
             commands::spec_progress,

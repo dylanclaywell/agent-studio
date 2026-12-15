@@ -22,9 +22,10 @@ use crate::reviews::{self, Review, Submitted, ThreadReplySent};
 use crate::scratchpad;
 use crate::settings::{self, SettingsFile, SettingsKind};
 use crate::specs::{self, SliceProgress, SpecFile};
-use crate::store::{NewSession, Repository, Session, Store};
+use crate::staged::{self, StagedSession};
+use crate::store::{NewSession, Repository, Session, Store, guard};
 use crate::worktree::{self, WorktreePlan};
-use crate::{backlog, git, intake, launch, modes, plugin, pm, run, staged, store, vscode};
+use crate::{backlog, git, intake, launch, modes, plugin, pm, run, store, vscode};
 
 pub type StoreState = Arc<Mutex<Store>>;
 
@@ -66,10 +67,6 @@ pub fn preview_worktree_impl(
     )
 }
 
-/// The longest first message: it goes on the CLI's command line, which Windows caps at
-/// 32,767 characters in all.
-const MAX_FIRST_MESSAGE: usize = 16_000;
-
 /// Creates the worktree and records the session, with the backlog task it's for and the
 /// first message its agent starts with. The agent is not started here.
 pub fn create_session_impl(
@@ -82,11 +79,7 @@ pub fn create_session_impl(
     first_message: Option<&str>,
 ) -> AppResult<Session> {
     let first_message = first_message.map(str::trim).filter(|m| !m.is_empty());
-    if first_message.is_some_and(|m| m.chars().count() > MAX_FIRST_MESSAGE) {
-        return Err(AppError::Invalid(format!(
-            "the first message is too long: at most {MAX_FIRST_MESSAGE} characters"
-        )));
-    }
+    first_message.map_or(Ok(()), intake::check_first_message)?;
     let (repo, chosen) = {
         let store = guard(store)?;
         (store.get_repository(repo_id)?, chosen_claude_dir(&store, repo_id)?)
@@ -346,6 +339,27 @@ pub fn list_sessions(
     repo_id: Option<String>,
 ) -> AppResult<Vec<Session>> {
     lock(&store)?.list_sessions(repo_id.as_deref())
+}
+
+/// The sessions staged by project managers, oldest first; all repositories when `repo_id`
+/// is None.
+#[tauri::command]
+pub fn list_staged(store: State<'_, StoreState>, repo_id: Option<String>) -> AppResult<Vec<StagedSession>> {
+    lock(&store)?.list_staged(repo_id.as_deref())
+}
+
+/// Drops a staged session without creating anything. One that's already gone is fine.
+#[tauri::command]
+pub fn dismiss_staged(
+    store: State<'_, StoreState>,
+    emitter: State<'_, sessions::Emitter>,
+    staged_id: String,
+) -> AppResult<()> {
+    let removed = lock(&store)?.delete_staged(&staged_id)?;
+    if let Some(s) = removed {
+        emitter(staged::changed(&s.repo_id));
+    }
+    Ok(())
 }
 
 /// The spec files in a session's worktree (`.claude/specs/`), newest first.
@@ -997,7 +1011,8 @@ pub fn open_terminal(
         });
     }
     if is_pm {
-        hooks.serve_tools(&session_id, vec![staged::tool()]);
+        let stage = staged::tool(store.inner().clone(), emitter.inner().clone(), &session.repo_id);
+        hooks.serve_tools(&session_id, vec![stage]);
     }
 
     let store = store.inner().clone();
@@ -1125,12 +1140,6 @@ pub fn end_terminal(terminals: State<'_, TerminalManager>, session_id: String) -
 
 fn lock<'a>(store: &'a State<'_, StoreState>) -> AppResult<std::sync::MutexGuard<'a, Store>> {
     guard(store)
-}
-
-fn guard(store: &Mutex<Store>) -> AppResult<std::sync::MutexGuard<'_, Store>> {
-    store
-        .lock()
-        .map_err(|_| AppError::Invalid("store lock poisoned".into()))
 }
 
 #[cfg(test)]
@@ -1515,7 +1524,7 @@ mod tests {
         let blank = create_session_impl(&store, &r.id, "feat/y", None, None, None, Some(" ")).unwrap();
         assert_eq!(blank.first_message, None);
 
-        let long = "x".repeat(MAX_FIRST_MESSAGE + 1);
+        let long = "x".repeat(intake::MAX_FIRST_MESSAGE + 1);
         let err = create_session_impl(&store, &r.id, "feat/z", None, None, None, Some(&long)).unwrap_err();
         assert!(err.to_string().contains("too long"), "{err}");
         assert!(!repo.path().parent().unwrap().read_dir().unwrap().flatten().any(|e| {
