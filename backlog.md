@@ -1,7 +1,6 @@
 # DrBacklog
 
 ## TODO
-- [ ] [#1: Let the project manager start feature sessions](#task-1)
 - [ ] [#2: Edit the backlog in the app](#task-2)
 - [ ] [#3: Approve a change set from the review screen](#task-3)
 - [ ] [#5: Fall back when the agent doesn't follow the C<n>: reply convention](#task-5)
@@ -32,6 +31,7 @@
 - [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
 
 ## DONE
+- [x] [#1: Let the project manager start feature sessions](#task-1)
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
 - [x] [#22: Run a repository's dev commands from a session](#task-22)
 - [x] [#23: Ship a generic, editable planning flow to feature sessions as an app plugin](#task-23)
@@ -51,7 +51,7 @@
 
 <a id="task-1"></a>
 ### #1: Let the project manager start feature sessions
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-09
 * **Epic:** #1
 * **Description:** Roadmap item 6 of the Backlog phase. Design as built, agreed on 2026-12-15; it replaces the shape first proposed here (a `curl` endpoint, a form that opens by itself, an attention item and an outcome message through the outbox).
@@ -62,6 +62,7 @@
 - It puts a dot by its repository (the least urgent kind), counts in "waiting on you" and the window title, and notifies once, when new, if the window is in the background.
 - The PM isn't told the outcome: the tool's result ends the exchange.
 - Claude Code's permission prompt for the tool stays: the app doesn't answer permissions for the user.
+* **Resolution:** Shipped as staged sessions: the project manager calls the app's `stage_session` MCP tool, and the user creates the session from a card on the dashboard. Checked with Claude Code 2.1.347. A running project manager needs a restart to get the tool.
 
 <a id="task-2"></a>
 ### #2: Edit the backlog in the app
