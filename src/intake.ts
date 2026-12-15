@@ -1,5 +1,12 @@
 // The intake form's logic (design doc §5.8).
-import type { FeatureDraft } from "./types";
+import type { BacklogTask, FeatureDraft, StagedSession } from "./types";
+
+/** The form's title: the backlog task or staged session it starts, or a blank new feature. */
+export function formTitle(task?: BacklogTask | null, staged?: StagedSession | null): string {
+  const work = task ? { id: task.id, title: task.title } : staged && { id: staged.taskId, title: staged.title };
+  if (!work) return "New feature";
+  return work.id === null ? `Start: ${work.title}` : `Start task #${work.id}: ${work.title}`;
+}
 
 /** What to tell the user about a draft that came from the template, not Claude. */
 export function draftNote(draft: FeatureDraft): string | null {

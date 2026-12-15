@@ -27,6 +27,7 @@ import type {
   SettingsKind,
   SliceProgress,
   SpecFile,
+  StagedSession,
   WorktreePlan,
 } from "./types";
 import type { AttentionItem } from "./events";
@@ -67,6 +68,8 @@ export const api = {
     workingMode?: PermissionMode,
     taskId?: number,
     firstMessage?: string,
+    /** The staged session it's created from, which is dropped once it's created. */
+    stagedId?: string,
   ) =>
     invoke<Session>("create_session", {
       repoId,
@@ -75,7 +78,13 @@ export const api = {
       workingMode,
       taskId,
       firstMessage,
+      stagedId,
     }),
+
+  /** The sessions project managers staged, in every repository, oldest first. */
+  listStaged: () => invoke<StagedSession[]>("list_staged"),
+
+  dismissStaged: (stagedId: string) => invoke<void>("dismiss_staged", { stagedId }),
 
   listSessions: (repoId?: string) => invoke<Session[]>("list_sessions", { repoId }),
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLANK_FIRST_MESSAGE, PLAN_COMMAND, draftNote, holdsWork, startsOnCreate } from "./intake";
+import { BLANK_FIRST_MESSAGE, PLAN_COMMAND, draftNote, formTitle, holdsWork, startsOnCreate } from "./intake";
 
 const draft = { branchName: "feat/12-export", firstMessage: "/agent-studio:plan #12", fallbackReason: null };
 
@@ -9,6 +9,16 @@ describe("draftNote", () => {
     expect(draftNote({ ...draft, fallbackReason: "Claude took too long to draft" })).toBe(
       "Filled from the task: Claude couldn't draft it (Claude took too long to draft).",
     );
+  });
+});
+
+describe("formTitle", () => {
+  const staged = { id: "s", repoId: "r", taskId: 7, title: "Dark mode", branchName: "b", firstMessage: "m", createdAt: "" };
+
+  it("names the staged work, with its task number when it has one", () => {
+    expect(formTitle()).toBe("New feature");
+    expect(formTitle(null, staged)).toBe("Start task #7: Dark mode");
+    expect(formTitle(null, { ...staged, taskId: null })).toBe("Start: Dark mode");
   });
 });
 

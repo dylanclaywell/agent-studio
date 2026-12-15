@@ -315,22 +315,26 @@ pub fn preview_worktree(
 #[tauri::command(async)]
 pub fn create_session(
     store: State<'_, StoreState>,
+    emitter: State<'_, sessions::Emitter>,
     repo_id: String,
     branch_name: String,
     base_branch: Option<String>,
     working_mode: Option<String>,
     task_id: Option<i64>,
     first_message: Option<String>,
+    staged_id: Option<String>,
 ) -> AppResult<Session> {
-    create_session_impl(
-        &store,
-        &repo_id,
-        &branch_name,
-        base_branch.as_deref(),
-        working_mode.as_deref(),
-        task_id,
-        first_message.as_deref(),
-    )
+    staged::consume(&store, &emitter, staged_id.as_deref(), || {
+        create_session_impl(
+            &store,
+            &repo_id,
+            &branch_name,
+            base_branch.as_deref(),
+            working_mode.as_deref(),
+            task_id,
+            first_message.as_deref(),
+        )
+    })
 }
 
 #[tauri::command]
@@ -355,11 +359,7 @@ pub fn dismiss_staged(
     emitter: State<'_, sessions::Emitter>,
     staged_id: String,
 ) -> AppResult<()> {
-    let removed = lock(&store)?.delete_staged(&staged_id)?;
-    if let Some(s) = removed {
-        emitter(staged::changed(&s.repo_id));
-    }
-    Ok(())
+    staged::dismiss(&store, &emitter, &staged_id)
 }
 
 /// The spec files in a session's worktree (`.claude/specs/`), newest first.

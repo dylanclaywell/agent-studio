@@ -7,28 +7,31 @@ import {
   type PermissionMode,
   type Repository,
   type Session,
+  type StagedSession,
   type WorktreePlan,
 } from "../types";
-import { BLANK_FIRST_MESSAGE, draftNote, holdsWork, startsOnCreate } from "../intake";
+import { BLANK_FIRST_MESSAGE, draftNote, formTitle, holdsWork, startsOnCreate } from "../intake";
 import ModalShell from "./ModalShell.vue";
 
 // With a backlog task, the form is the intake (design doc §5.8): Claude drafts the branch
 // name and the agent's first message, which are locked until the draft is in, and then
-// the user edits both.
+// the user edits both. A staged session fills the form with what the project manager wrote,
+// with nothing to draft.
 const props = defineProps<{
   repos: Repository[];
   initialRepoId: string | null;
   task?: BacklogTask | null;
   epic?: string | null;
+  staged?: StagedSession | null;
 }>();
 const emit = defineEmits<{ close: []; created: [session: Session] }>();
 
-const repoId = ref(props.initialRepoId ?? props.repos[0]?.id ?? "");
-const branchName = ref("");
+const repoId = ref(props.staged?.repoId ?? props.initialRepoId ?? props.repos[0]?.id ?? "");
+const branchName = ref(props.staged?.branchName ?? "");
 const baseBranch = ref("");
 const mode = ref<PermissionMode>("default");
 // Starts with the planning command; a backlog task's draft replaces it with its own.
-const firstMessage = ref(props.task ? "" : BLANK_FIRST_MESSAGE);
+const firstMessage = ref(props.staged?.firstMessage ?? (props.task ? "" : BLANK_FIRST_MESSAGE));
 
 const drafting = ref(false);
 const note = ref<string | null>(null);
@@ -70,7 +73,7 @@ watch(
 // Re-run the preview shortly after typing stops; ignore results from stale requests.
 let timer: ReturnType<typeof setTimeout> | undefined;
 let requestId = 0;
-watch([repoId, branchName, baseBranch], () => {
+const schedulePreview = () => {
   clearTimeout(timer);
   plan.value = null;
   previewError.value = null;
@@ -84,7 +87,9 @@ watch([repoId, branchName, baseBranch], () => {
       if (id === requestId) previewError.value = errorMessage(e);
     }
   }, 250);
-});
+};
+// Immediate, since a staged session starts with a branch name.
+watch([repoId, branchName, baseBranch], schedulePreview, { immediate: true });
 
 async function create() {
   if (!plan.value) return;
@@ -96,8 +101,9 @@ async function create() {
       branchName.value,
       baseBranch.value,
       mode.value,
-      props.task?.id,
+      props.task?.id ?? props.staged?.taskId ?? undefined,
       firstMessage.value.trim() || undefined,
+      props.staged?.id,
     );
     emit("created", session);
   } catch (e) {
@@ -113,7 +119,9 @@ onMounted(() => {
   if (props.task) draft(props.task);
 });
 
-const title = computed(() => (props.task ? `Start task #${props.task.id}: ${props.task.title}` : "New feature"));
+const title = computed(() => formTitle(props.task, props.staged));
+/** The form is for work already described, in a repository already chosen. */
+const described = computed(() => !!props.task || !!props.staged);
 const starts = computed(() => startsOnCreate(firstMessage.value));
 const hasWork = computed(() =>
   holdsWork({
@@ -129,12 +137,12 @@ const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-
 </script>
 
 <template>
-  <ModalShell :title="title" :wide="!!task" :holds-work="hasWork" @close="emit('close')">
+  <ModalShell :title="title" :wide="described" :holds-work="hasWork" @close="emit('close')">
     <form class="space-y-3" @submit.prevent="create">
       <p v-if="drafting" class="text-xs text-ink-500">Claude is drafting the branch name and first message…</p>
       <p v-else-if="note" class="text-xs text-amber-700 dark:text-amber-400">{{ note }}</p>
 
-      <label v-if="repos.length > 1 && !task" class="block text-sm">
+      <label v-if="repos.length > 1 && !described" class="block text-sm">
         Repository
         <select v-model="repoId" :class="field">
           <option v-for="r in repos" :key="r.id" :value="r.id" class="dark:bg-ink-900">
@@ -175,7 +183,7 @@ const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-
         <textarea
           v-model="firstMessage"
           :class="field"
-          :rows="task ? 10 : 4"
+          :rows="described ? 10 : 4"
           :placeholder="drafting ? 'Drafting…' : 'What the agent should do. Sent when it starts.'"
           :disabled="drafting"
         />

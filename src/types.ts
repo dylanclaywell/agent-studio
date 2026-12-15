@@ -255,6 +255,18 @@ export type TaskStatus = "TODO" | "DONE" | "CLOSED";
 export type TaskPriority = "HIGH" | "MEDIUM" | "LOW";
 
 /** A proposed branch name and first message for a feature session from a backlog task. */
+/** A feature session the project manager proposed (src-tauri/src/staged.rs): no worktree
+ *  or agent until the user creates the session from it. */
+export interface StagedSession {
+  id: string;
+  repoId: string;
+  taskId: number | null;
+  title: string;
+  branchName: string;
+  firstMessage: string;
+  createdAt: string;
+}
+
 export interface FeatureDraft {
   branchName: string;
   firstMessage: string;

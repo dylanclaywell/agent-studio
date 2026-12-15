@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::error::{AppError, AppResult};
 use crate::mcp::Tool;
 use crate::sessions::{AppEvent, Emitter};
-use crate::store::{Store, guard};
+use crate::store::{Session, Store, guard};
 use crate::{intake, worktree};
 
 /// The tool's name in the CLI's hook inputs: `mcp__<server>__<tool>`.
@@ -41,6 +41,34 @@ pub struct NewStaged<'a> {
 /// The event for a change to a repository's staged sessions.
 pub fn changed(repo_id: &str) -> AppEvent {
     AppEvent { name: "staged-changed", payload: json!({ "repoId": repo_id }) }
+}
+
+/// Drops a staged session. One that's already gone is fine.
+pub fn dismiss(store: &Mutex<Store>, emit: &Emitter, id: &str) -> AppResult<()> {
+    let removed = guard(store)?.delete_staged(id)?;
+    if let Some(s) = removed {
+        emit(changed(&s.repo_id));
+    }
+    Ok(())
+}
+
+/// Creates a session with `create`, then drops the staged session it came from, if any.
+/// A failed create keeps it, so the user can try again.
+pub fn consume(
+    store: &Mutex<Store>,
+    emit: &Emitter,
+    staged_id: Option<&str>,
+    create: impl FnOnce() -> AppResult<Session>,
+) -> AppResult<Session> {
+    let session = create()?;
+    // The session exists by now, so a failure here isn't the create's: the card stays, and
+    // the user can dismiss it.
+    if let Some(id) = staged_id
+        && let Err(e) = dismiss(store, emit, id)
+    {
+        eprintln!("could not drop the staged session {id}: {e}");
+    }
+    Ok(session)
 }
 
 /// What the project manager asks for, trimmed.
@@ -268,6 +296,36 @@ mod tests {
         }
         assert!(list(&store).is_empty());
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn creating_the_session_drops_the_staged_one_and_a_failed_create_keeps_it() {
+        let dir = temp_repo("main");
+        let (store, repo_id, tool, _) = setup(dir.path());
+        for branch in ["feat/a", "feat/b"] {
+            (tool.call)(&json!({ "title": branch, "branchName": branch })).unwrap();
+        }
+        let staged = list(&store);
+        let events: Arc<Mutex<Vec<AppEvent>>> = Arc::default();
+        let sink = events.clone();
+        let emit: Emitter = Arc::new(move |e| sink.lock().unwrap().push(e));
+        let create = |id: Option<&str>, branch: &str| {
+            consume(&store, &emit, id, || {
+                crate::commands::create_session_impl(&store, &repo_id, branch, None, None, None, Some("Go"))
+            })
+        };
+
+        assert!(create(Some(&staged[0].id), "not..valid").is_err());
+        assert_eq!(list(&store), staged);
+        assert!(events.lock().unwrap().is_empty());
+
+        // The user may have renamed the branch in the form.
+        assert_eq!(create(Some(&staged[0].id), "feat/renamed").unwrap().branch_name, "feat/renamed");
+        assert_eq!(list(&store), staged[1..]);
+        assert_eq!(events.lock().unwrap().len(), 1);
+
+        create(None, "feat/unrelated").unwrap();
+        assert_eq!(list(&store), staged[1..]);
     }
 
     #[test]

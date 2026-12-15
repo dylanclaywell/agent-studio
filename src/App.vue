@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "./api";
-import type { BacklogTask, FolderState, Repository, Session } from "./types";
+import type { BacklogTask, FolderState, Repository, Session, StagedSession } from "./types";
 import { needsSetUp } from "./setUpGit";
 import SetUpGitDialog from "./components/SetUpGitDialog.vue";
 import NewProjectDialog from "./components/NewProjectDialog.vue";
@@ -24,6 +24,7 @@ import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
 import { repoAttention } from "./dashboard";
+import { loadStaged, staged, stagedIn, startStaged } from "./staged";
 import { saveSidebarCollapsed, savedSidebarCollapsed } from "./sidebar";
 import { PANEL_WIDTHS, usePanelWidth } from "./panelWidth";
 import ResizeHandle from "./components/ResizeHandle.vue";
@@ -37,6 +38,7 @@ const sessions = computed(() =>
     ? allSessions.value
     : allSessions.value.filter((s) => s.repoId === selectedRepoId.value),
 );
+const shownStaged = computed(() => stagedIn(staged.items, selectedRepoId.value));
 const waitingRepos = computed(() => repoAttention(allSessions.value, attention.items));
 const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
@@ -55,9 +57,16 @@ function startTask(task: BacklogTask, epic: string | null) {
   intake.value = { task, epic };
   showNewFeature.value = true;
 }
+/** The staged session the New feature form creates, when opened from its card. */
+const openedStaged = ref<StagedSession | null>(null);
+function openStaged(s: StagedSession) {
+  openedStaged.value = s;
+  showNewFeature.value = true;
+}
 function closeNewFeature() {
   showNewFeature.value = false;
   intake.value = null;
+  openedStaged.value = null;
 }
 
 // Collapsing the sidebar gives the open view (e.g. a diff) the whole window.
@@ -92,10 +101,12 @@ function openTerminal(session: Session) {
 // Live updates from running agents. Listening starts once and lasts as long as the app.
 let stopListening: (() => void) | null = null;
 let stopAttention: (() => void) | null = null;
+let stopStaged: (() => void) | null = null;
 const stopSync = onSessionEvent((e) => syncSession(allSessions.value, e));
 onUnmounted(() => {
   stopSync();
   stopAttention?.();
+  stopStaged?.();
   stopListening?.();
 });
 
@@ -156,7 +167,7 @@ function onRemoved() {
 /** The repository being removed, from the header or the sidebar's menu. */
 const removingRepo = ref<Repository | null>(null);
 
-// The repository's project manager, and its attention items, went with it.
+// The repository's project manager, its attention items and its staged sessions went with it.
 async function onRepoRemoved() {
   const repoId = removingRepo.value?.id;
   removingRepo.value = null;
@@ -167,7 +178,7 @@ async function onRepoRemoved() {
   if (selectedRepoId.value === repoId) selectedRepoId.value = null;
   else await loadSessions();
   try {
-    await loadRepos();
+    await Promise.all([loadRepos(), loadStaged()]);
   } catch (e) {
     loadError.value = errorMessage(e);
   }
@@ -181,6 +192,7 @@ onMounted(async () => {
   try {
     stopListening = await startSessionEvents();
     stopAttention = await startAttention();
+    stopStaged = await startStaged();
   } catch (e) {
     loadError.value = `Could not listen for agent updates: ${errorMessage(e)}`;
   }
@@ -309,18 +321,20 @@ onMounted(async () => {
         <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-ink-500">
           Add a repository to get started.
         </p>
-        <p v-else-if="sessions.length === 0" class="py-10 text-center text-sm text-ink-500">
+        <p v-else-if="sessions.length === 0 && shownStaged.length === 0" class="py-10 text-center text-sm text-ink-500">
           No sessions yet. Start one with “New feature”.
         </p>
         <Dashboard
           v-else
           :sessions="sessions"
+          :staged="shownStaged"
           :repos="repos"
           :show-repo="selectedRepoId === null"
           :items="attention.items"
           @remove="removing = $event"
           @open="openTerminal"
           @review="openReview"
+          @open-staged="openStaged"
         />
       </section>
     </main>
@@ -359,6 +373,7 @@ onMounted(async () => {
       :initial-repo-id="selectedRepoId"
       :task="intake?.task"
       :epic="intake?.epic"
+      :staged="openedStaged"
       @close="closeNewFeature"
       @created="onCreated"
     />

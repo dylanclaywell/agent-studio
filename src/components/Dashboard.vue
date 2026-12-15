@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Repository, Session } from "../types";
+import type { Repository, Session, StagedSession } from "../types";
 import type { AttentionItem } from "../events";
 import { dashboardLayout } from "../dashboard";
 import SessionRow from "./SessionRow.vue";
+import StagedRow from "./StagedRow.vue";
 
 const props = defineProps<{
   sessions: Session[];
+  staged: StagedSession[];
   repos: Repository[];
   showRepo: boolean;
   items: AttentionItem[];
@@ -15,6 +17,7 @@ const emit = defineEmits<{
   remove: [session: Session];
   open: [session: Session];
   review: [session: Session];
+  openStaged: [staged: StagedSession];
 }>();
 
 const layout = computed(() => dashboardLayout(props.sessions, props.items, props.showRepo));
@@ -42,7 +45,14 @@ function repoName(id: string) {
     </ul>
     <section>
       <h2 v-if="layout.projectManager" class="mb-2 text-xs uppercase tracking-wide text-ink-500">Sessions</h2>
-      <ul v-if="layout.rows.length" class="space-y-2">
+      <ul v-if="staged.length || layout.rows.length" class="space-y-2">
+        <StagedRow
+          v-for="s in staged"
+          :key="s.id"
+          :staged="s"
+          :repo-name="repoName(s.repoId)"
+          @open="emit('openStaged', s)"
+        />
         <SessionRow
           v-for="r in layout.rows"
           :key="r.session.id"
