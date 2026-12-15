@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.9.0...agent-studio-v0.10.0) (2026-12-15)
+
+
+### Features
+
+* serve a stage_session tool to the project manager ([6b329a1](https://github.com/dylanclaywell/agent-studio/commit/6b329a1e539714be6ddaa347430f76a03a8968b1))
+* show staged sessions on the dashboard and create from them ([8147972](https://github.com/dylanclaywell/agent-studio/commit/814797214eb8f06b2478879c1174c1f87d49b4e5))
+* store the sessions the project manager stages ([3c25153](https://github.com/dylanclaywell/agent-studio/commit/3c251531a3f67b33a1fe1d00b1398a206849582b))
+* tell the user when a session is staged ([5845564](https://github.com/dylanclaywell/agent-studio/commit/5845564f7ad179112022fcf58cd74928250f836a))
+
 ## [0.9.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.8.0...agent-studio-v0.9.0) (2026-12-14)
 
 
