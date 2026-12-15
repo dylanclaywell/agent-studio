@@ -29,6 +29,7 @@
 - [ ] [#36: macOS: Cmd keys, Edit menu and copy that names Windows](#task-36)
 - [ ] [#37: macOS: list installed fonts with Core Text, with Mac monospace fallbacks](#task-37)
 - [ ] [#38: macOS: bundle a .app/.dmg and build it in the release workflow](#task-38)
+- [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
 
 ## DONE
 - [x] [#4: Resize the plan panel and give it a full-size view](#task-4)
@@ -462,6 +463,23 @@ Signing (decided 2026-12-14): ad-hoc signing (`signingIdentity: "-"`), with no A
 - Verify on the first real update, not assumed: the Tauri updater is expected to install updates without a Gatekeeper prompt, because they don't get the quarantine mark a browser download does.
 - Expect possible re-prompts for folder access (e.g. Documents) after each update, since the ad-hoc signature changes with every build. Note it in the install note if it happens.
 The user does all releases and owns CI: this task changes the workflow only when the user picks it up and asks. Never publish a build.
+
+<a id="task-39"></a>
+### #39: Change a session's permission mode from the app, and keep it on reopen
+* **Status:** TODO
+* **Created:** 2026-12-15
+* **Description:** Asked for 2026-12-15. A session's permission mode can only be chosen in the New Feature dialog. Shift+Tab in the terminal changes it while the agent runs, but reopening the terminal goes back to the original: the launch passes `working_mode` (`commands.rs`, the `LaunchSpec`), not the last reported `current_mode`. The session list also shows `workingMode`, so it doesn't reflect a change.
+Decided:
+- A mode picker in the session's Info panel saves the mode. It applies the next time the terminal opens, through the `--permission-mode` flag the app already passes.
+- A "restart now" option closes the terminal and resumes the same conversation in the new mode, only when no turn is running.
+- Reopening a terminal restores the last reported mode.
+- The app never switches the mode of a running agent by sending Shift+Tab to the terminal. Hooks don't fire on a mode change and the modes in the cycle vary, so it would be blind, and a wrong guess could give the agent more permission than the user meant.
+Proposed, to confirm when planning:
+- A last reported mode of `plan` falls back to the working mode on reopen.
+- `bypassPermissions` is restored only if it was chosen in the app, not if it was only reported.
+- The session list shows the current mode, as the Info panel and terminal view do.
+To handle: a mode picked in the app must win over an older reported `current_mode` at the next launch. A Shift+Tab change with no hook event after it is never reported, so it can't be restored. "Restart now" must not lose outbox messages or text the user has typed but not sent.
+Tests: which mode a launch uses for each combination of picked and reported mode, including `plan` and `bypassPermissions`.
 
 ## Epics
 
