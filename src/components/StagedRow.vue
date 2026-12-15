@@ -40,7 +40,7 @@ async function dismiss() {
           <span v-if="staged.taskId !== null" class="text-xs text-ink-500" title="The backlog task it's for">
             #{{ staged.taskId }}
           </span>
-          <span class="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">STAGED</span>
+          <span class="rounded bg-current/10 px-1.5 py-0.5 text-xs text-violet-700 dark:text-violet-400">STAGED</span>
         </div>
         <div class="mt-0.5 text-xs text-ink-500">
           <span v-if="repoName">{{ repoName }} · </span>Staged by the project manager, not started

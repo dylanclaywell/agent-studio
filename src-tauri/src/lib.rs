@@ -47,21 +47,21 @@ fn data_dir(app_data: &Path, dev: bool) -> PathBuf {
     if dev { app_data.join("dev") } else { app_data.to_path_buf() }
 }
 
-/// Shows the number of open attention items in the window title.
+/// Shows how much is waiting on the user in the window title.
 pub(crate) fn refresh_window_title(app: &AppHandle) {
     let count = app
         .try_state::<commands::StoreState>()
-        .and_then(|s| s.lock().ok().and_then(|st| st.open_attention().ok()))
-        .map_or(0, |items| items.len());
+        .and_then(|s| s.lock().ok().and_then(|st| notify::waiting_count(&st).ok()))
+        .unwrap_or(0);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_title(&notify::window_title(APP_TITLE, count));
     }
 }
 
 /// Raises an OS notification, while the window is in the background, for a new
-/// blocking item or a finished turn; keeps the title's count current.
+/// blocking item, a finished turn or a newly staged session; keeps the title's count current.
 fn on_session_event(app: &AppHandle, notifier: &Mutex<notify::Notifier>, e: &AppEvent) {
-    if e.name == "attention-changed" {
+    if ["attention-changed", "staged-changed"].contains(&e.name) {
         refresh_window_title(app);
     }
     let focused = app
@@ -71,18 +71,22 @@ fn on_session_event(app: &AppHandle, notifier: &Mutex<notify::Notifier>, e: &App
     let Some(notice) = notifier.lock().ok().and_then(|mut n| match e.name {
         "attention-changed" => n.on_change(&e.payload["item"], focused),
         "session-status" => n.on_status(&e.payload, focused),
+        "staged-changed" => notify::on_staged(&e.payload, focused),
         _ => None,
     }) else {
         return;
     };
-    let branch = app
-        .try_state::<commands::StoreState>()
-        .and_then(|s| s.lock().ok().and_then(|st| st.get_session(&notice.session_id).ok()))
-        .map(|s| s.branch_name);
+    let name = app.try_state::<commands::StoreState>().and_then(|s| {
+        let store = s.lock().ok()?;
+        match &notice.source {
+            notify::Source::Session(id) => store.get_session(id).ok().map(|s| s.branch_name),
+            notify::Source::Repository(id) => store.get_repository(id).ok().map(|r| r.name),
+        }
+    });
     let result = app
         .notification()
         .builder()
-        .title(branch.as_deref().unwrap_or(APP_TITLE))
+        .title(name.as_deref().unwrap_or(APP_TITLE))
         .body(&notice.summary)
         .show();
     if let Err(e) = result {

@@ -2,21 +2,22 @@
 import { ref } from "vue";
 import { Settings, Trash2 } from "@lucide/vue";
 import type { Repository } from "../types";
-import type { AttentionKind } from "../events";
+import type { WaitingKind } from "../dashboard";
 import ContextMenu, { type MenuItem } from "./ContextMenu.vue";
 
 /** Each kind's dot and tooltip, in the colours of the session cards' labels. */
-const DOTS: Partial<Record<AttentionKind, { color: string; label: string }>> = {
+const DOTS: Partial<Record<WaitingKind, { color: string; label: string }>> = {
   PERMISSION: { color: "bg-amber-400 dark:bg-amber-500", label: "Waiting on a permission" },
   QUESTION: { color: "bg-sky-400 dark:bg-sky-500", label: "Waiting on an answer" },
   REVIEW_READY: { color: "bg-emerald-500", label: "Changes ready to review" },
+  STAGED: { color: "bg-violet-400 dark:bg-violet-500", label: "A staged session to review" },
 };
 
 const props = defineProps<{
   repos: Repository[];
   selectedId: string | null;
-  /** Repositories with a session waiting on the user, by the most urgent kind waiting. */
-  waiting: Map<string, AttentionKind>;
+  /** Repositories with something waiting on the user, by the most urgent kind waiting. */
+  waiting: Map<string, WaitingKind>;
   error: string | null;
 }>();
 const emit = defineEmits<{

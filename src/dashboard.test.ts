@@ -122,14 +122,26 @@ describe("repository attention", () => {
       item("q", "b", "QUESTION", t(6)),
       item("p", "c", "PERMISSION", t(7)),
     ];
-    expect(Object.fromEntries(repoAttention(sessions, items))).toEqual({
+    expect(Object.fromEntries(repoAttention(sessions, items, []))).toEqual({
       one: "REVIEW_READY",
       two: "PERMISSION",
     });
   });
 
+  it("marks a staged session only when nothing else is waiting in its repository", () => {
+    const staged = ["one", "three", "four"].map((repoId) => ({
+      id: repoId, repoId, taskId: null, title: "t", branchName: "b", firstMessage: "m", createdAt: "",
+    }));
+    const items = [item("r", "a", "REVIEW_READY", t(5)), item("e", "d", "ERROR", t(6))];
+    expect(Object.fromEntries(repoAttention(sessions, items, staged))).toEqual({
+      one: "REVIEW_READY",
+      three: "STAGED",
+      four: "STAGED",
+    });
+  });
+
   it("leaves out errors and items for sessions it doesn't know", () => {
     const items = [item("e", "d", "ERROR", t(5)), item("r", "gone", "REVIEW_READY", t(6))];
-    expect(repoAttention(sessions, items).size).toBe(0);
+    expect(repoAttention(sessions, items, []).size).toBe(0);
   });
 });

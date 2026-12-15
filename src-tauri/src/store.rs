@@ -471,8 +471,8 @@ impl Store {
 
     /// Saves a staged session. One already staged for the same task, or on the same branch
     /// when neither has a task, is updated in place: it keeps its id and its position.
-    /// Refused when another staged session has the branch.
-    pub fn save_staged(&self, s: &NewStaged) -> AppResult<StagedSession> {
+    /// Refused when another staged session has the branch. Returns it, and whether it's new.
+    pub fn save_staged(&self, s: &NewStaged) -> AppResult<(StagedSession, bool)> {
         let staged = self.list_staged(Some(s.repo_id))?;
         let same = |e: &&StagedSession| match s.task_id {
             Some(_) => e.task_id == s.task_id,
@@ -488,8 +488,9 @@ impl Store {
                 s.branch_name, other.title
             )));
         }
+        let added = id.is_none();
         let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        Ok(self.conn.query_row(
+        let saved = self.conn.query_row(
             &format!(
                 "INSERT INTO staged_sessions (id, repo_id, task_id, title, branch_name, first_message)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -499,7 +500,8 @@ impl Store {
             ),
             params![id, s.repo_id, s.task_id, s.title, s.branch_name, s.first_message],
             row_to_staged,
-        )?)
+        )?;
+        Ok((saved, added))
     }
 
     /// Staged sessions, oldest first; all repositories when `repo_id` is None.

@@ -39,7 +39,9 @@ const sessions = computed(() =>
     : allSessions.value.filter((s) => s.repoId === selectedRepoId.value),
 );
 const shownStaged = computed(() => stagedIn(staged.items, selectedRepoId.value));
-const waitingRepos = computed(() => repoAttention(allSessions.value, attention.items));
+const waitingRepos = computed(() => repoAttention(allSessions.value, attention.items, staged.items));
+/** As in the window title: open items and staged sessions, in every repository. */
+const waitingCount = computed(() => attention.items.length + staged.items.length);
 const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 
@@ -297,11 +299,11 @@ onMounted(async () => {
           </button>
         </nav>
         <span
-          v-if="attention.items.length"
+          v-if="waitingCount"
           class="mr-auto ml-3 shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
-          title="Open items across all sessions"
+          title="Open items and staged sessions, across all repositories"
         >
-          {{ attention.items.length }} waiting on you
+          {{ waitingCount }} waiting on you
         </span>
         <button
           :disabled="repos.length === 0"

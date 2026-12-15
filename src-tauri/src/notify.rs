@@ -1,17 +1,27 @@
-//! OS notifications for blocking attention items and finished turns (design doc §5.1).
-//! Independent of Tauri: `lib.rs` asks a `Notifier` whether an `attention-changed` or
-//! `session-status` event deserves a notification, and shows it.
+//! OS notifications for blocking attention items, finished turns (design doc §5.1) and
+//! newly staged sessions. Independent of Tauri: `lib.rs` asks whether an
+//! `attention-changed`, `session-status` or `staged-changed` event deserves a
+//! notification, and shows it.
 
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 use crate::attention;
+use crate::error::AppResult;
 use crate::sessions::status;
+use crate::store::Store;
+
+/// What a notification is about, which names it.
+#[derive(Debug, PartialEq)]
+pub enum Source {
+    Session(String),
+    Repository(String),
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Notice {
-    pub session_id: String,
+    pub source: Source,
     pub summary: String,
 }
 
@@ -38,7 +48,7 @@ impl Notifier {
             return None;
         }
         Some(Notice {
-            session_id: item["sessionId"].as_str()?.into(),
+            source: Source::Session(item["sessionId"].as_str()?.into()),
             summary: item["summary"].as_str().unwrap_or("Needs your attention").into(),
         })
     }
@@ -59,16 +69,34 @@ impl Notifier {
             status::IDLE => "The agent finished its turn",
             _ => return None,
         };
-        Some(Notice { session_id: session_id.into(), summary: summary.into() })
+        Some(Notice { source: Source::Session(session_id.into()), summary: summary.into() })
     }
 }
 
-/// The window title, with the number of open items when there are any.
-pub fn window_title(base: &str, open_items: usize) -> String {
-    if open_items == 0 {
+/// The notice to show for a `staged-changed` payload, if any: the project manager staged a
+/// new session while the app window isn't focused. Updates and removals stay quiet.
+pub fn on_staged(payload: &Value, window_focused: bool) -> Option<Notice> {
+    let title = payload["added"].as_str()?;
+    if window_focused {
+        return None;
+    }
+    Some(Notice {
+        source: Source::Repository(payload["repoId"].as_str()?.into()),
+        summary: format!("Session staged: {title}"),
+    })
+}
+
+/// How much is waiting on the user: open attention items and staged sessions.
+pub fn waiting_count(store: &Store) -> AppResult<usize> {
+    Ok(store.open_attention()?.len() + store.list_staged(None)?.len())
+}
+
+/// The window title, with how much is waiting on the user when anything is.
+pub fn window_title(base: &str, waiting: usize) -> String {
+    if waiting == 0 {
         base.into()
     } else {
-        format!("({open_items}) {base}")
+        format!("({waiting}) {base}")
     }
 }
 
@@ -91,7 +119,7 @@ mod tests {
     fn blocking_items_notify_once_while_the_window_is_in_the_background() {
         let mut n = Notifier::default();
         let notice = n.on_change(&item("a", "PERMISSION", false), false).unwrap();
-        assert_eq!(notice, Notice { session_id: "s1".into(), summary: "PERMISSION a".into() });
+        assert_eq!(notice, Notice { source: Source::Session("s1".into()), summary: "PERMISSION a".into() });
         assert!(n.on_change(&item("a", "PERMISSION", false), false).is_none(), "only once");
         assert!(n.on_change(&item("q", "QUESTION", false), false).is_some());
         assert!(n.on_change(&item("e", "ERROR", false), false).is_some());
@@ -123,7 +151,7 @@ mod tests {
         let mut n = Notifier::default();
         assert!(n.on_status(&status("RUNNING"), false).is_none());
         let notice = n.on_status(&status("NEEDS_REVIEW"), false).unwrap();
-        assert_eq!(notice, Notice { session_id: "s1".into(), summary: "Changes ready to review".into() });
+        assert_eq!(notice, Notice { source: Source::Session("s1".into()), summary: "Changes ready to review".into() });
         n.on_status(&status("RUNNING"), false);
         n.on_status(&status("AWAITING_USER"), false);
         let notice = n.on_status(&status("IDLE"), false).unwrap();
@@ -144,7 +172,44 @@ mod tests {
     }
 
     #[test]
-    fn the_title_counts_open_items() {
+    fn a_newly_staged_session_notifies_for_its_repository_while_in_the_background() {
+        let added = json!({ "repoId": "r1", "added": "Dark mode" });
+        assert_eq!(
+            on_staged(&added, false),
+            Some(Notice { source: Source::Repository("r1".into()), summary: "Session staged: Dark mode".into() })
+        );
+        assert_eq!(on_staged(&added, true), None, "window focused");
+        assert_eq!(on_staged(&json!({ "repoId": "r1", "added": null }), false), None, "updated or removed");
+    }
+
+    #[test]
+    fn staged_sessions_and_open_items_both_count() {
+        let store = Store::open_in_memory().unwrap();
+        let repo = store.insert_repository("C:/r", "r", "main").unwrap();
+        let pm = crate::pm::ensure_on(&store, &repo, "main").unwrap();
+        assert_eq!(waiting_count(&store).unwrap(), 0);
+        store
+            .save_staged(&crate::staged::NewStaged {
+                repo_id: &repo.id,
+                task_id: None,
+                title: "t",
+                branch_name: "feat/t",
+                first_message: "m",
+            })
+            .unwrap();
+        assert_eq!(waiting_count(&store).unwrap(), 1);
+        let item = attention::NewItem {
+            kind: attention::kind::ERROR,
+            summary: "e".into(),
+            payload: Value::Null,
+            request_id: None,
+        };
+        store.insert_attention(&pm.id, &item).unwrap();
+        assert_eq!(waiting_count(&store).unwrap(), 2);
+    }
+
+    #[test]
+    fn the_title_counts_what_is_waiting() {
         assert_eq!(window_title("Agent Studio", 0), "Agent Studio");
         assert_eq!(window_title("Agent Studio", 3), "(3) Agent Studio");
     }

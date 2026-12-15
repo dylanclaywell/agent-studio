@@ -38,16 +38,17 @@ pub struct NewStaged<'a> {
     pub first_message: &'a str,
 }
 
-/// The event for a change to a repository's staged sessions.
-pub fn changed(repo_id: &str) -> AppEvent {
-    AppEvent { name: "staged-changed", payload: json!({ "repoId": repo_id }) }
+/// The event for a change to a repository's staged sessions, with the title of the one
+/// that's new, if any: only a new one notifies the user (notify.rs).
+fn changed(repo_id: &str, added: Option<&str>) -> AppEvent {
+    AppEvent { name: "staged-changed", payload: json!({ "repoId": repo_id, "added": added }) }
 }
 
 /// Drops a staged session. One that's already gone is fine.
 pub fn dismiss(store: &Mutex<Store>, emit: &Emitter, id: &str) -> AppResult<()> {
     let removed = guard(store)?.delete_staged(id)?;
     if let Some(s) = removed {
-        emit(changed(&s.repo_id));
+        emit(changed(&s.repo_id, None));
     }
     Ok(())
 }
@@ -103,8 +104,9 @@ fn parse(args: &Value) -> AppResult<Request> {
 }
 
 /// Checks the request as creating the session would, and saves it. Nothing is stored if
-/// the branch can't be created or the first message is too long.
-fn stage(store: &Mutex<Store>, repo_id: &str, request: &Request) -> AppResult<StagedSession> {
+/// the branch can't be created or the first message is too long. Returns it, and whether
+/// it's new rather than an update.
+fn stage(store: &Mutex<Store>, repo_id: &str, request: &Request) -> AppResult<(StagedSession, bool)> {
     let repo = guard(store)?.get_repository(repo_id)?;
     let subject = request.task_id.map_or_else(|| request.title.clone(), intake::task_subject);
     let first_message = intake::first_message(&subject, request.notes.as_deref().unwrap_or(""));
@@ -164,10 +166,10 @@ pub fn tool(store: Arc<Mutex<Store>>, emit: Emitter, repo_id: &str) -> Tool {
             "additionalProperties": false
         }),
         call: Box::new(move |args| {
-            let staged = parse(args)
+            let (staged, added) = parse(args)
                 .and_then(|request| stage(&store, &repo_id, &request))
                 .map_err(|e| format!("Nothing was staged: {e}"))?;
-            emit(changed(&repo_id));
+            emit(changed(&repo_id, added.then_some(staged.title.as_str())));
             Ok(format!(
                 "Staged \"{}\" on {}. It hasn't started: it waits in Agent Studio for the user to create the session \
                  or dismiss it.",
@@ -252,14 +254,15 @@ mod tests {
         );
         let events = events.lock().unwrap();
         assert_eq!(events.len(), 2);
-        assert_eq!((events[0].name, &events[0].payload["repoId"]), ("staged-changed", &json!(repo_id)));
+        assert_eq!(events[0].name, "staged-changed");
+        assert_eq!(events[0].payload, json!({ "repoId": repo_id, "added": "Dark mode" }));
         assert!(git::run(dir.path(), &["branch", "--list", "feat/*", "fix/*"]).unwrap().is_empty(), "no branch is made");
     }
 
     #[test]
     fn staging_the_same_work_again_updates_it_in_place() {
         let dir = temp_repo("main");
-        let (store, _, tool, _) = setup(dir.path());
+        let (store, _, tool, events) = setup(dir.path());
         let stage = |args: Value| (tool.call)(&args);
         stage(json!({ "title": "A", "branchName": "feat/7-a", "taskId": 7 })).unwrap();
         stage(json!({ "title": "B", "branchName": "feat/b" })).unwrap();
@@ -272,6 +275,8 @@ mod tests {
         assert_eq!(ids(&after), ids(&before));
         assert_eq!((after[0].title.as_str(), after[0].branch_name.as_str()), ("A2", "feat/7-a2"));
         assert_eq!(after[1].first_message, "/agent-studio:plan B2\n\nn");
+        let added: Vec<_> = events.lock().unwrap().iter().map(|e| e.payload["added"].clone()).collect();
+        assert_eq!(added, [json!("A"), json!("B"), Value::Null, Value::Null], "only new ones are announced");
 
         // Other work can't take a staged branch.
         let err = stage(json!({ "title": "C", "branchName": "feat/b", "taskId": 8 })).unwrap_err();

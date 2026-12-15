@@ -54,13 +54,14 @@
 * **Status:** TODO
 * **Created:** 2026-12-09
 * **Epic:** #1
-* **Description:** Roadmap item 6 of the Backlog phase, next after the intake form.
-Proposed shape:
-- The PM asks the app to start a task through a small endpoint on the app's local hook server; its role prompt (`pm::SYSTEM_PROMPT`) says how (a `curl` command), so no MCP server is needed.
-- The app opens the same **Start task #N** form, prefilled with the PM's branch name and notes when it gives them, otherwise drafted as now. The user confirms with **Create and start**; the PM never starts a session by itself.
-- A request the user isn't there for becomes an attention item, so it isn't lost.
-- The PM is told the outcome (started, or dismissed) through the outbox.
-Open: one request at a time, or a queue of them.
+* **Description:** Roadmap item 6 of the Backlog phase. Design as built, agreed on 2026-12-15; it replaces the shape first proposed here (a `curl` endpoint, a form that opens by itself, an attention item and an outcome message through the outbox).
+- The PM stages a session and never starts one. It calls `stage_session`, an MCP tool the app serves from its local hook server (`mcp.rs`), to the project manager only. More tools can be added to the same list.
+- The PM gives a title, a branch name, an optional task number and optional notes. The app checks the branch as creating a session would, and builds the first message: `/agent-studio:plan #N` (or the title without a task), then the notes.
+- A staged session (`staged.rs`, table `staged_sessions`) has no worktree or agent. Several can wait at once and they survive a restart. Staging the same task again updates its entry, and so does the same branch when neither has a task; a branch staged for other work is refused.
+- It shows as a card above the repository's sessions. Clicking it opens the New feature form filled in, with no Haiku draft. Creating the session or Dismiss removes it; closing the form or a failed create keeps it. Start feature in the Backlog view still drafts with Haiku.
+- It puts a dot by its repository (the least urgent kind), counts in "waiting on you" and the window title, and notifies once, when new, if the window is in the background.
+- The PM isn't told the outcome: the tool's result ends the exchange.
+- Claude Code's permission prompt for the tool stays: the app doesn't answer permissions for the user.
 
 <a id="task-2"></a>
 ### #2: Edit the backlog in the app

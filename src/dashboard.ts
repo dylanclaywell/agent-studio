@@ -3,7 +3,7 @@
 // user shows on the session's own row. Pure functions, so it's tested without the app.
 
 import type { AttentionItem, AttentionKind } from "./events";
-import type { Session } from "./types";
+import type { Session, StagedSession } from "./types";
 
 export interface DashboardRow {
   session: Session;
@@ -56,10 +56,18 @@ export function dashboardLayout(
 /** The kinds of item that put a dot by a repository in the sidebar. */
 const SIDEBAR_KINDS: AttentionKind[] = ["PERMISSION", "QUESTION", "REVIEW_READY"];
 
+/** What a repository's dot stands for: the kind of item waiting, or a staged session. */
+export type WaitingKind = AttentionKind | "STAGED";
+
 /** For each repository with a session waiting on the user (a permission, a question or
  * changes ready to review), the most urgent kind waiting, for the dot by it in the
- * sidebar. `sessions` must cover every repository. */
-export function repoAttention(sessions: Session[], items: AttentionItem[]): Map<string, AttentionKind> {
+ * sidebar. A staged session counts when nothing else is waiting: no agent is held up by
+ * it. `sessions` must cover every repository. */
+export function repoAttention(
+  sessions: Session[],
+  items: AttentionItem[],
+  staged: StagedSession[],
+): Map<string, WaitingKind> {
   const repoOf = new Map(sessions.map((s) => [s.id, s.repoId]));
   const best = new Map<string, AttentionItem>();
   for (const item of items) {
@@ -68,5 +76,8 @@ export function repoAttention(sessions: Session[], items: AttentionItem[]): Map<
     const current = best.get(repoId);
     if (!current || item.priority < current.priority) best.set(repoId, item);
   }
-  return new Map([...best].map(([repoId, item]) => [repoId, item.kind]));
+  return new Map<string, WaitingKind>([
+    ...staged.map((s) => [s.repoId, "STAGED"] as const),
+    ...[...best].map(([repoId, item]) => [repoId, item.kind] as const),
+  ]);
 }
