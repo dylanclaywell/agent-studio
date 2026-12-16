@@ -29,6 +29,7 @@
 - [ ] [#37: macOS: list installed fonts with Core Text, with Mac monospace fallbacks](#task-37)
 - [ ] [#38: macOS: bundle a .app/.dmg and build it in the release workflow](#task-38)
 - [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
+- [ ] [#40: Open the matching view when a desktop notification is clicked](#task-40)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -482,6 +483,26 @@ Proposed, to confirm when planning:
 - The session list shows the current mode, as the Info panel and terminal view do.
 To handle: a mode picked in the app must win over an older reported `current_mode` at the next launch. A Shift+Tab change with no hook event after it is never reported, so it can't be restored. "Restart now" must not lose outbox messages or text the user has typed but not sent.
 Tests: which mode a launch uses for each combination of picked and reported mode, including `plan` and `bypassPermissions`.
+
+<a id="task-40"></a>
+### #40: Open the matching view when a desktop notification is clicked
+* **Status:** TODO
+* **Created:** 2026-12-16
+* **Description:** Clicking a desktop notification should bring Agent Studio forward and open what the notification is about, instead of leaving the user to find it.
+**Where a click goes**
+- Permission, question or error: the session's terminal (the user answers there).
+- "Changes ready to review": the session's review screen.
+- "The agent finished its turn" (no changes): the session's terminal.
+- "Session staged": the repository's sessions dashboard, where the staged card is. Don't open the New feature form.
+- The session or repository no longer exists: just the dashboard, no error.
+**Approach**
+- `tauri-plugin-notification` 2.8.1 (already locked) reports desktop clicks through `on_action` (action id `tap`) and returns data attached with the builder's `extra`. Register the handler in setup, before any notification is shown. Check the round trip of `extra` on desktop. No new dependency expected.
+- `notify.rs` decides the target as part of `Notice`, so it stays testable without Tauri; `lib.rs` attaches it, and on a click restores and focuses the window and emits an event to the frontend.
+- `App.vue` handles the event with the existing `openTerminal` / `openReview`, selecting the repository where needed. Sessions may belong to a repository other than the selected one, and project manager sessions notify too.
+- An open dialog or form keeps what the user typed; the view changes behind it.
+**Check first:** that a click really brings the window to the front on Windows, including when minimized, rather than only flashing the taskbar icon. Dev builds send notifications under PowerShell's app identity, so the installed app may behave differently; the user does the in-app checks.
+**Out of scope:** clicks from the Windows Action Center. The plugin only reports a click while the toast is on screen; more would need the app registered with Windows as a notification activator.
+**Tests:** Rust tests for the target of each kind of notice; Vitest for mapping a target to a view, including a missing session and one in another repository.
 
 ## Epics
 
