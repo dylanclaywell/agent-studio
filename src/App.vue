@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "./api";
 import type { BacklogTask, FolderState, Repository, Session, StagedSession } from "./types";
+import { viewFor, type NotificationTarget } from "./notificationTarget";
 import { needsSetUp } from "./setUpGit";
 import SetUpGitDialog from "./components/SetUpGitDialog.vue";
 import NewProjectDialog from "./components/NewProjectDialog.vue";
@@ -47,11 +49,12 @@ const loadError = ref<string | null>(null);
 
 const showNewFeature = ref(false);
 const showSettings = ref(false);
-const editingRunCommands = ref(false);
-const editingRepoSettings = ref(false);
+// Each holds its repository: a notification click may select another one behind it.
+const editingRunCommands = ref<Repository | null>(null);
+const editingRepoSettings = ref<Repository | null>(null);
 function repoSaved(repo: Repository) {
   repos.value = repos.value.map((r) => (r.id === repo.id ? repo : r));
-  editingRepoSettings.value = false;
+  editingRepoSettings.value = null;
 }
 /** The backlog task the New feature form starts, when opened from the backlog. */
 const intake = ref<{ task: BacklogTask; epic: string | null } | null>(null);
@@ -100,15 +103,33 @@ function openTerminal(session: Session) {
   openSessionId.value = session.id;
 }
 
+const reviewView = ref<InstanceType<typeof ReviewView> | null>(null);
+
+/** Shows what a clicked notification is about. The backend has brought the window forward. */
+function openNotification(target: NotificationTarget) {
+  // Leaving the review would lose the text; the session still shows as waiting.
+  if (reviewView.value?.writing) return;
+  const view = viewFor(target, allSessions.value, repos.value, selectedRepoId.value);
+  selectedRepoId.value = view.repoId;
+  if (view.show === "terminal") openTerminal(view.session);
+  else if (view.show === "review") openReview(view.session);
+  else {
+    openSessionId.value = null;
+    repoView.value = "sessions";
+  }
+}
+
 // Live updates from running agents. Listening starts once and lasts as long as the app.
 let stopListening: (() => void) | null = null;
 let stopAttention: (() => void) | null = null;
 let stopStaged: (() => void) | null = null;
+let stopNotifications: (() => void) | null = null;
 const stopSync = onSessionEvent((e) => syncSession(allSessions.value, e));
 onUnmounted(() => {
   stopSync();
   stopAttention?.();
   stopStaged?.();
+  stopNotifications?.();
   stopListening?.();
 });
 
@@ -195,6 +216,9 @@ onMounted(async () => {
     stopListening = await startSessionEvents();
     stopAttention = await startAttention();
     stopStaged = await startStaged();
+    stopNotifications = await listen<NotificationTarget>("notification-opened", (e) =>
+      openNotification(e.payload),
+    );
   } catch (e) {
     loadError.value = `Could not listen for agent updates: ${errorMessage(e)}`;
   }
@@ -242,6 +266,7 @@ onMounted(async () => {
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
       <ReviewView
         v-if="openView === 'review'"
+        ref="reviewView"
         :key="`review-${openSession.id}`"
         :session="openSession"
         @back="openSessionId = null"
@@ -279,14 +304,14 @@ onMounted(async () => {
           <button
             class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
             title="The repository's dev commands, which a session's Run button starts in its worktree"
-            @click="editingRunCommands = true"
+            @click="editingRunCommands = selectedRepo ?? null"
           >
             <Rocket class="size-3.5" /> Run commands
           </button>
           <button
             class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
             title="This repository's settings, such as the Claude config folder its agents use"
-            @click="editingRepoSettings = true"
+            @click="editingRepoSettings = selectedRepo ?? null"
           >
             <SlidersHorizontal class="size-3.5" /> Repo settings
           </button>
@@ -357,15 +382,15 @@ onMounted(async () => {
       @added="onAdded"
     />
     <RunCommandsDialog
-      v-if="editingRunCommands && selectedRepo"
-      :repo="selectedRepo"
-      @close="editingRunCommands = false"
-      @saved="editingRunCommands = false"
+      v-if="editingRunCommands"
+      :repo="editingRunCommands"
+      @close="editingRunCommands = null"
+      @saved="editingRunCommands = null"
     />
     <RepoSettingsDialog
-      v-if="editingRepoSettings && selectedRepo"
-      :repo="selectedRepo"
-      @close="editingRepoSettings = false"
+      v-if="editingRepoSettings"
+      :repo="editingRepoSettings"
+      @close="editingRepoSettings = null"
       @saved="repoSaved"
     />
 

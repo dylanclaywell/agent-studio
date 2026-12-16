@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::attention;
@@ -12,16 +13,20 @@ use crate::error::AppResult;
 use crate::sessions::status;
 use crate::store::Store;
 
-/// What a notification is about, which names it.
-#[derive(Debug, PartialEq)]
-pub enum Source {
-    Session(String),
-    Repository(String),
+/// What a click on a notification opens, which also names the notification. Mirrored in
+/// src/notificationTarget.ts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "view", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Target {
+    Terminal { session_id: String },
+    Review { session_id: String },
+    /// The repository's sessions, where its staged ones are.
+    Repository { repo_id: String },
 }
 
 #[derive(Debug, PartialEq)]
 pub struct Notice {
-    pub source: Source,
+    pub target: Target,
     pub summary: String,
 }
 
@@ -48,7 +53,8 @@ impl Notifier {
             return None;
         }
         Some(Notice {
-            source: Source::Session(item["sessionId"].as_str()?.into()),
+            // The user answers the agent in its terminal.
+            target: Target::Terminal { session_id: item["sessionId"].as_str()?.into() },
             summary: item["summary"].as_str().unwrap_or("Needs your attention").into(),
         })
     }
@@ -64,12 +70,13 @@ impl Notifier {
         if window_focused || !old.as_deref().is_some_and(in_turn) {
             return None;
         }
-        let summary = match new {
-            status::NEEDS_REVIEW => "Changes ready to review",
-            status::IDLE => "The agent finished its turn",
+        let session_id = session_id.to_string();
+        let (target, summary) = match new {
+            status::NEEDS_REVIEW => (Target::Review { session_id }, "Changes ready to review"),
+            status::IDLE => (Target::Terminal { session_id }, "The agent finished its turn"),
             _ => return None,
         };
-        Some(Notice { source: Source::Session(session_id.into()), summary: summary.into() })
+        Some(Notice { target, summary: summary.into() })
     }
 }
 
@@ -81,7 +88,7 @@ pub fn on_staged(payload: &Value, window_focused: bool) -> Option<Notice> {
         return None;
     }
     Some(Notice {
-        source: Source::Repository(payload["repoId"].as_str()?.into()),
+        target: Target::Repository { repo_id: payload["repoId"].as_str()?.into() },
         summary: format!("Session staged: {title}"),
     })
 }
@@ -115,14 +122,18 @@ mod tests {
         })
     }
 
+    fn terminal() -> Target {
+        Target::Terminal { session_id: "s1".into() }
+    }
+
     #[test]
     fn blocking_items_notify_once_while_the_window_is_in_the_background() {
         let mut n = Notifier::default();
         let notice = n.on_change(&item("a", "PERMISSION", false), false).unwrap();
-        assert_eq!(notice, Notice { source: Source::Session("s1".into()), summary: "PERMISSION a".into() });
+        assert_eq!(notice, Notice { target: terminal(), summary: "PERMISSION a".into() });
         assert!(n.on_change(&item("a", "PERMISSION", false), false).is_none(), "only once");
-        assert!(n.on_change(&item("q", "QUESTION", false), false).is_some());
-        assert!(n.on_change(&item("e", "ERROR", false), false).is_some());
+        assert_eq!(n.on_change(&item("q", "QUESTION", false), false).unwrap().target, terminal());
+        assert_eq!(n.on_change(&item("e", "ERROR", false), false).unwrap().target, terminal());
     }
 
     #[test]
@@ -151,11 +162,12 @@ mod tests {
         let mut n = Notifier::default();
         assert!(n.on_status(&status("RUNNING"), false).is_none());
         let notice = n.on_status(&status("NEEDS_REVIEW"), false).unwrap();
-        assert_eq!(notice, Notice { source: Source::Session("s1".into()), summary: "Changes ready to review".into() });
+        let review = Target::Review { session_id: "s1".into() };
+        assert_eq!(notice, Notice { target: review, summary: "Changes ready to review".into() });
         n.on_status(&status("RUNNING"), false);
         n.on_status(&status("AWAITING_USER"), false);
         let notice = n.on_status(&status("IDLE"), false).unwrap();
-        assert_eq!(notice.summary, "The agent finished its turn");
+        assert_eq!(notice, Notice { target: terminal(), summary: "The agent finished its turn".into() });
     }
 
     #[test]
@@ -176,7 +188,10 @@ mod tests {
         let added = json!({ "repoId": "r1", "added": "Dark mode" });
         assert_eq!(
             on_staged(&added, false),
-            Some(Notice { source: Source::Repository("r1".into()), summary: "Session staged: Dark mode".into() })
+            Some(Notice {
+                target: Target::Repository { repo_id: "r1".into() },
+                summary: "Session staged: Dark mode".into(),
+            })
         );
         assert_eq!(on_staged(&added, true), None, "window focused");
         assert_eq!(on_staged(&json!({ "repoId": "r1", "added": null }), false), None, "updated or removed");

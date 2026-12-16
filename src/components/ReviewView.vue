@@ -217,6 +217,12 @@ const inlineComposer = computed(() => {
     busy: composerBusy.value,
   };
 });
+const conversation = ref<InstanceType<typeof ConversationView> | null>(null);
+/** A comment, reply or review is being written, which leaving this view would lose. */
+const writing = computed(
+  () => composer.value !== null || submitOpen.value || (conversation.value?.composing ?? false),
+);
+defineExpose({ writing });
 const composerError = ref<string | null>(null);
 const composerBusy = ref(false);
 
@@ -462,6 +468,7 @@ const STATUS_COLORS: Record<string, string> = {
 
     <div v-if="view === 'conversation'" class="flex min-h-0 flex-1 flex-col">
       <ConversationView
+        ref="conversation"
         :session-id="session.id"
         :reviews="reviews"
         :comments="comments"

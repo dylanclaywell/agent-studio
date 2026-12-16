@@ -60,6 +60,7 @@ async function act(action: () => Promise<unknown>) {
 
 /** Replying in a thread, or editing a draft, under its card. */
 const composer = ref<{ id: string; mode: "reply" | "edit" } | null>(null);
+defineExpose({ composing: computed(() => composer.value !== null) });
 const composerError = ref<string | null>(null);
 const composerBusy = ref(false);
 

@@ -29,7 +29,6 @@
 - [ ] [#37: macOS: list installed fonts with Core Text, with Mac monospace fallbacks](#task-37)
 - [ ] [#38: macOS: bundle a .app/.dmg and build it in the release workflow](#task-38)
 - [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
-- [ ] [#40: Open the matching view when a desktop notification is clicked](#task-40)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -43,6 +42,7 @@
 - [x] [#30: Don't hold reviews for input that was erased with Backspace](#task-30)
 - [x] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 - [x] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
+- [x] [#40: Open the matching view when a desktop notification is clicked](#task-40)
 
 ## CLOSED
 
@@ -486,7 +486,7 @@ Tests: which mode a launch uses for each combination of picked and reported mode
 
 <a id="task-40"></a>
 ### #40: Open the matching view when a desktop notification is clicked
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-16
 * **Description:** Clicking a desktop notification should bring Agent Studio forward and open what the notification is about, instead of leaving the user to find it.
 **Where a click goes**
@@ -503,6 +503,7 @@ Tests: which mode a launch uses for each combination of picked and reported mode
 **Check first:** that a click really brings the window to the front on Windows, including when minimized, rather than only flashing the taskbar icon. Dev builds send notifications under PowerShell's app identity, so the installed app may behave differently; the user does the in-app checks.
 **Out of scope:** clicks from the Windows Action Center. The plugin only reports a click while the toast is on screen; more would need the app registered with Windows as a notification activator.
 **Tests:** Rust tests for the target of each kind of notice; Vitest for mapping a target to a view, including a missing session and one in another repository.
+* **Resolution:** Shipped. A click opens the session's terminal or review, or the repository's dashboard for a staged session. With unsaved review text it only brings the window forward. Clicks from the Action Center aren't reported on Windows.
 
 ## Epics
 

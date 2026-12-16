@@ -210,7 +210,8 @@ onMounted(() => {
   t.fit.fit();
   observer = new ResizeObserver(() => t.fit.fit());
   observer.observe(container.value!);
-  t.term.focus();
+  // A notification click can open this behind a dialog, whose typing mustn't reach the agent.
+  if (!document.querySelector('[aria-modal="true"]')) t.term.focus();
   if (!isRunning.value) start();
 });
 
