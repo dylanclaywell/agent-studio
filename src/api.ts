@@ -17,7 +17,7 @@ import type {
   Repository,
   Review,
   ReviewComment,
-  RunCommand,
+  RunConfiguration,
   RunState,
   ReviewRange,
   SubmittedReview,
@@ -160,16 +160,17 @@ export const api = {
     invoke<void>("open_in_vscode", { sessionId, path, line }),
   /** Opens the session's worktree (the main checkout for the PM session) in VS Code. */
   openFolderInVsCode: (sessionId: string) => invoke<void>("open_folder_in_vscode", { sessionId }),
-  /** The repository's dev commands, for the Run button. */
-  listRunCommands: (repoId: string) => invoke<RunCommand[]>("list_run_commands", { repoId }),
-  /** Replaces the repository's dev commands; returns them as stored (trimmed). */
-  setRunCommands: (repoId: string, commands: RunCommand[]) =>
-    invoke<RunCommand[]>("set_run_commands", { repoId, commands }),
+  /** The repository's run configurations with their commands, for the Run button. */
+  listRunConfigurations: (repoId: string) =>
+    invoke<RunConfiguration[]>("list_run_configurations", { repoId }),
+  /** Replaces the repository's run configurations; returns them as stored (trimmed, with a default). */
+  setRunConfigurations: (repoId: string, configurations: RunConfiguration[]) =>
+    invoke<RunConfiguration[]>("set_run_configurations", { repoId, configurations }),
   /** The session's run commands that have been started, and where each stands. */
   listRuns: (sessionId: string) => invoke<RunState[]>("list_runs", { sessionId }),
-  /** Starts the repository's run commands in the session's worktree; running ones are left alone. */
-  startRuns: (sessionId: string, cols: number, rows: number) =>
-    invoke<void>("start_runs", { sessionId, cols, rows }),
+  /** Starts a run configuration's commands in the session's worktree; running ones are left alone. */
+  startRuns: (sessionId: string, configuration: string, cols: number, rows: number) =>
+    invoke<void>("start_runs", { sessionId, configuration, cols, rows }),
   /** Stops one run command (if it's running) and starts it again. */
   restartRun: (sessionId: string, name: string, cols: number, rows: number) =>
     invoke<void>("restart_run", { sessionId, name, cols, rows }),

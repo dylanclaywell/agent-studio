@@ -1,7 +1,7 @@
-// The Run button, its panel (backlog #27) and the commands editor (backlog #22). The
-// backend validates and stores the commands and runs them; these are the bits of UI
-// logic worth testing on their own.
-import type { RunCommand, RunState, Session } from "./types";
+// The Run button, its panel (backlog #27), the commands editor (backlog #22) and run
+// configurations (backlog #45). The backend validates and stores the configurations and
+// runs their commands; these are the bits of UI logic worth testing on their own.
+import type { RunCommand, RunConfiguration, RunState, Session } from "./types";
 
 export function blankCommand(): RunCommand {
   return { name: "", folder: "", command: "" };
@@ -22,11 +22,43 @@ export function withoutBlankRows(list: RunCommand[]): RunCommand[] {
   return list.filter((c) => c.name.trim() || c.folder.trim() || c.command.trim());
 }
 
-/** The Run button's tooltip: what it will start, or that there's nothing yet. */
-export function runButtonTitle(commands: RunCommand[], folderName: string): string {
-  if (!commands.length) return "No run commands yet: set them up with Run commands on the repository's page";
-  const lines = commands.map((c) => `${c.name}: ${c.command}${c.folder ? ` (in ${c.folder})` : ""}`);
-  return [`Start in the ${folderName}, each in its own tab below the agent:`, ...lines].join("\n");
+/** The configuration Run starts: the one marked default, or the first. */
+export function defaultConfiguration(configurations: RunConfiguration[]): RunConfiguration | null {
+  return configurations.find((c) => c.isDefault) ?? configurations[0] ?? null;
+}
+
+/** Why Run would start nothing, or null when it has commands to start. Run never falls
+ *  back to other commands than the default configuration's. */
+export function nothingToRun(configurations: RunConfiguration[]): string | null {
+  const config = defaultConfiguration(configurations);
+  if (!config) return "No run commands yet: set them up with Run commands on the repository's page";
+  if (!config.commands.length) {
+    return `The run configuration ${config.name} has no commands yet: add them with Run commands on the repository's page`;
+  }
+  return null;
+}
+
+/** The Run button's tooltip: the configuration it will start and its commands, or why
+ *  there's nothing to start. */
+export function runButtonTitle(configurations: RunConfiguration[], folderName: string): string {
+  const config = defaultConfiguration(configurations);
+  if (!config || !config.commands.length) return nothingToRun(configurations)!;
+  const lines = config.commands.map((c) => `${c.name}: ${c.command}${c.folder ? ` (in ${c.folder})` : ""}`);
+  return [`Start ${config.name} in the ${folderName}, each command in its own tab below the agent:`, ...lines].join("\n");
+}
+
+/** Every configuration's commands, in order. */
+export function allCommands(configurations: RunConfiguration[]): RunCommand[] {
+  return configurations.flatMap((c) => c.commands);
+}
+
+/** The configurations with `commands` as the default's commands, until the Run commands
+ *  dialog edits configurations itself: a repository with none gets "Dev" when there are
+ *  commands to keep. */
+export function withDefaultCommands(configurations: RunConfiguration[], commands: RunCommand[]): RunConfiguration[] {
+  const config = defaultConfiguration(configurations);
+  if (!config) return commands.length ? [{ name: "Dev", isDefault: true, commands }] : [];
+  return configurations.map((c) => (c === config ? { ...c, commands } : c));
 }
 
 /** One tab of the Run panel. */

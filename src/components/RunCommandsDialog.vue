@@ -1,17 +1,26 @@
 <script setup lang="ts">
 // Edits a repository's dev commands (backlog #22): stored in the app's database, shared
-// by every session of the repository, started together by the Run button.
+// by every session of the repository, started together by the Run button. For now it
+// edits only the default run configuration's commands (backlog #45).
 import { onMounted, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2 } from "@lucide/vue";
 import { api, errorMessage } from "../api";
-import type { Repository, RunCommand } from "../types";
-import { blankCommand, moved, relativeFolder, withoutBlankRows } from "../runCommands";
+import type { Repository, RunCommand, RunConfiguration } from "../types";
+import {
+  blankCommand,
+  defaultConfiguration,
+  moved,
+  relativeFolder,
+  withDefaultCommands,
+  withoutBlankRows,
+} from "../runCommands";
 import ModalShell from "./ModalShell.vue";
 
 const props = defineProps<{ repo: Repository }>();
-const emit = defineEmits<{ close: []; saved: [commands: RunCommand[]] }>();
+const emit = defineEmits<{ close: []; saved: [configurations: RunConfiguration[]] }>();
 
+const configurations = ref<RunConfiguration[]>([]);
 const rows = ref<RunCommand[]>([]);
 const loaded = ref(false);
 const error = ref<string | null>(null);
@@ -19,8 +28,9 @@ const busy = ref(false);
 
 onMounted(async () => {
   try {
-    const list = await api.listRunCommands(props.repo.id);
-    rows.value = list.length ? list : [blankCommand()];
+    configurations.value = await api.listRunConfigurations(props.repo.id);
+    const list = defaultConfiguration(configurations.value)?.commands ?? [];
+    rows.value = list.length ? list.map((c) => ({ ...c })) : [blankCommand()];
     loaded.value = true;
   } catch (e) {
     error.value = errorMessage(e);
@@ -50,7 +60,8 @@ async function save() {
   busy.value = true;
   error.value = null;
   try {
-    emit("saved", await api.setRunCommands(props.repo.id, withoutBlankRows(rows.value)));
+    const next = withDefaultCommands(configurations.value, withoutBlankRows(rows.value));
+    emit("saved", await api.setRunConfigurations(props.repo.id, next));
   } catch (e) {
     error.value = errorMessage(e);
   } finally {

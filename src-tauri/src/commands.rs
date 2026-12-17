@@ -537,23 +537,32 @@ fn wt_error(e: std::io::Error) -> AppError {
     AppError::Invalid(format!("could not open Windows Terminal (wt): {e}"))
 }
 
-/// The repository's dev commands, for the Run button.
+/// The repository's run configurations with their commands, for the Run button.
 #[tauri::command]
-pub fn list_run_commands(store: State<'_, StoreState>, repo_id: String) -> AppResult<Vec<run::RunCommand>> {
-    lock(&store)?.run_commands(&repo_id)
-}
-
-/// Replaces the repository's dev commands, and returns them as stored (trimmed).
-#[tauri::command]
-pub fn set_run_commands(
+pub fn list_run_configurations(
     store: State<'_, StoreState>,
     repo_id: String,
-    commands: Vec<run::RunCommand>,
-) -> AppResult<Vec<run::RunCommand>> {
-    let commands = run::validate(&commands)?;
+) -> AppResult<Vec<run::RunConfiguration>> {
+    lock(&store)?.run_configurations(&repo_id)
+}
+
+/// Replaces the repository's run configurations, and returns them as stored (trimmed,
+/// with a default).
+#[tauri::command]
+pub fn set_run_configurations(
+    store: State<'_, StoreState>,
+    repo_id: String,
+    configurations: Vec<run::RunConfiguration>,
+) -> AppResult<Vec<run::RunConfiguration>> {
+    let configurations = run::validate(&configurations)?;
+    // Until running commands are told apart by configuration as well as name, two
+    // configurations could start different commands under one name.
+    if configurations.len() > 1 {
+        return Err(AppError::Invalid("a repository can have only one run configuration for now".into()));
+    }
     let mut store = lock(&store)?;
-    store.set_run_commands(&repo_id, &commands)?;
-    store.run_commands(&repo_id)
+    store.set_run_configurations(&repo_id, &configurations)?;
+    store.run_configurations(&repo_id)
 }
 
 /// The session's run commands that have been started, and where each stands.
@@ -562,20 +571,23 @@ pub fn list_runs(runs: State<'_, RunManager>, session_id: String) -> Vec<run::Ru
     runs.states(&session_id)
 }
 
-/// Starts the repository's run commands in the session's worktree (or the main checkout,
-/// for the PM session), inside the app; those already running are left alone.
+/// Starts the commands of the repository's run configuration named `configuration` in
+/// the session's worktree (or the main checkout, for the PM session), inside the app;
+/// those already running are left alone, as are other configurations' commands.
 #[tauri::command(async)]
 pub fn start_runs(
     store: State<'_, StoreState>,
     runs: State<'_, RunManager>,
     session_id: String,
+    configuration: String,
     cols: u16,
     rows: u16,
 ) -> AppResult<()> {
-    let (worktree, commands) = session_run_commands(&store, &session_id)?;
+    let (worktree, configurations) = session_run_configurations(&store, &session_id)?;
+    let commands = &run::configuration(&configurations, &configuration)?.commands;
     // Every folder is checked before anything starts.
     let dirs = commands.iter().map(|c| run::folder(&worktree, c)).collect::<AppResult<Vec<_>>>()?;
-    for (dir, c) in dirs.iter().zip(&commands) {
+    for (dir, c) in dirs.iter().zip(commands) {
         runs.start(&session_id, dir, c, cols, rows)?;
     }
     Ok(())
@@ -592,9 +604,10 @@ pub fn restart_run(
     cols: u16,
     rows: u16,
 ) -> AppResult<()> {
-    let (worktree, commands) = session_run_commands(&store, &session_id)?;
-    let c = commands
+    let (worktree, configurations) = session_run_configurations(&store, &session_id)?;
+    let c = configurations
         .iter()
+        .flat_map(|c| &c.commands)
         .find(|c| c.name == name)
         .ok_or_else(|| AppError::Invalid(format!("this repository has no run command named {name}")))?;
     let dir = run::folder(&worktree, c)?;
@@ -632,16 +645,19 @@ pub fn resize_run(
     runs.resize(&session_id, &name, cols, rows)
 }
 
-/// The folder the session's commands run in, and the repository's commands.
-fn session_run_commands(store: &State<'_, StoreState>, session_id: &str) -> AppResult<(PathBuf, Vec<run::RunCommand>)> {
+/// The folder the session's commands run in, and the repository's run configurations.
+fn session_run_configurations(
+    store: &State<'_, StoreState>,
+    session_id: &str,
+) -> AppResult<(PathBuf, Vec<run::RunConfiguration>)> {
     let store = lock(store)?;
     let session = store.get_session(session_id)?;
-    let commands = store.run_commands(&session.repo_id)?;
+    let configurations = store.run_configurations(&session.repo_id)?;
     drop(store);
-    if commands.is_empty() {
-        return Err(AppError::Invalid("this repository has no run commands yet".into()));
+    if configurations.is_empty() {
+        return Err(AppError::Invalid("this repository has no run configurations yet".into()));
     }
-    Ok((existing_dir(Path::new(&session.worktree_path))?.to_path_buf(), commands))
+    Ok((existing_dir(Path::new(&session.worktree_path))?.to_path_buf(), configurations))
 }
 
 /// Opens the session's folder (its worktree, or the main checkout for the PM session) in

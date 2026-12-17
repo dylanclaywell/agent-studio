@@ -7,7 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { newTerminal, type SessionTerminal } from "./terminals";
 import { runStatusLabel } from "./runCommands";
-import type { RunState } from "./types";
+import type { RunConfiguration, RunState } from "./types";
 
 /** Each session's started commands, by session id. */
 export const runStates = reactive(new Map<string, RunState[]>());
@@ -80,14 +80,19 @@ export async function loadRuns(sessionId: string): Promise<void> {
   runStates.set(sessionId, await api.listRuns(sessionId));
 }
 
-/** Starts every one of `names` that isn't running, in terminals of `cols` x `rows`. A
- *  command started again shows only its new output. */
-export async function startRuns(sessionId: string, names: string[], cols: number, rows: number): Promise<void> {
+/** Starts every command of `configuration` that isn't running, in terminals of `cols`
+ *  x `rows`. A command started again shows only its new output. */
+export async function startRuns(
+  sessionId: string,
+  configuration: RunConfiguration,
+  cols: number,
+  rows: number,
+): Promise<void> {
   await startListening();
-  for (const name of names) {
+  for (const { name } of configuration.commands) {
     if (!isRunning(sessionId, name)) runTerminal(sessionId, name).term.reset();
   }
-  await api.startRuns(sessionId, cols, rows);
+  await api.startRuns(sessionId, configuration.name, cols, rows);
 }
 
 /** Stops the command if it's running and starts it again, showing only its new output. */

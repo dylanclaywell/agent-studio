@@ -13,10 +13,10 @@ import OutboxBanner from "./OutboxBanner.vue";
 import { ArrowLeft, Ban, Code, Ellipsis, ExternalLink, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
 import HeaderMenu, { type HeaderMenuItem } from "./HeaderMenu.vue";
-import { runButtonTitle } from "../runCommands";
+import { allCommands, defaultConfiguration, nothingToRun, runButtonTitle } from "../runCommands";
 import { loadRuns, runStates } from "../runs";
 import { attention } from "../attention";
-import type { RunCommand } from "../types";
+import type { RunConfiguration } from "../types";
 
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; review: [] }>();
@@ -83,31 +83,34 @@ async function report(action: Promise<void>) {
   }
 }
 
-// The repository's dev commands (backlog #22), edited on the repository's page.
-const runCommands = ref<RunCommand[]>([]);
+// The repository's run configurations (backlog #22, #45), edited on the repository's page.
+const runConfigurations = ref<RunConfiguration[]>([]);
 watch(
   () => props.session.repoId,
   (repoId) => {
-    api.listRunCommands(repoId).then(
-      (list) => (runCommands.value = list),
+    api.listRunConfigurations(repoId).then(
+      (list) => (runConfigurations.value = list),
       (e) => (error.value = errorMessage(e)),
     );
   },
   { immediate: true },
 );
-// Their output is in a panel below the terminal (backlog #27). Run opens it and starts
-// every command that isn't running; it stays, collapsible, once any has started.
+// Their output is in a panel below the terminal (backlog #27). Run opens it and starts the
+// default configuration's commands that aren't running; it stays, collapsible, once any
+// has started.
 const runPanelOpen = ref(false);
 const runPanel = ref<InstanceType<typeof RunPanel> | null>(null);
 async function runDev() {
-  if (!runCommands.value.length) {
-    error.value = runButtonTitle([], folderName.value);
+  const config = defaultConfiguration(runConfigurations.value);
+  const nothing = nothingToRun(runConfigurations.value);
+  if (!config || nothing) {
+    error.value = nothing;
     return;
   }
   error.value = null;
   runPanelOpen.value = true;
   await nextTick();
-  await runPanel.value?.startAll();
+  await runPanel.value?.start(config);
 }
 // Coming back to a session whose commands have started shows them again.
 watch(
@@ -283,7 +286,7 @@ onUnmounted(() => {
       </button>
       <button
         class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
-        :title="runButtonTitle(runCommands, folderName)"
+        :title="runButtonTitle(runConfigurations, folderName)"
         @click="runDev"
       >
         <Rocket class="size-3.5" /> Run
@@ -395,7 +398,7 @@ onUnmounted(() => {
       ref="runPanel"
       class="isolate"
       :session-id="session.id"
-      :commands="runCommands"
+      :commands="allCommands(runConfigurations)"
     />
   </div>
 </template>

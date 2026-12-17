@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  allCommands,
   blankCommand,
+  defaultConfiguration,
   moved,
+  nothingToRun,
   relativeFolder,
   repoRuns,
   runButtonTitle,
@@ -9,12 +12,16 @@ import {
   runningNames,
   runStatusLabel,
   runTabs,
+  withDefaultCommands,
   withoutBlankRows,
 } from "./runCommands";
 import type { Session } from "./types";
 
 const api = { name: "API", folder: "src/Server", command: "dotnet watch run" };
 const client = { name: "Client", folder: "", command: "pnpm dev" };
+const tests = { name: "Tests", folder: "web", command: "pnpm vitest" };
+const dev = { name: "Dev", isDefault: true, commands: [api, client] };
+const unit = { name: "Unit", isDefault: false, commands: [tests] };
 
 describe("run commands", () => {
   it("move one place up or down, and not past either end", () => {
@@ -37,11 +44,38 @@ describe("run commands", () => {
     expect(relativeFolder("C:\\repo", "D:\\elsewhere")).toBeNull();
   });
 
-  it("list what Run will start in its tooltip", () => {
-    expect(runButtonTitle([api, client], "worktree")).toBe(
-      "Start in the worktree, each in its own tab below the agent:\nAPI: dotnet watch run (in src/Server)\nClient: pnpm dev",
+  it("name the configuration Run will start and list its commands in its tooltip", () => {
+    expect(runButtonTitle([unit, dev], "worktree")).toBe(
+      "Start Dev in the worktree, each command in its own tab below the agent:\nAPI: dotnet watch run (in src/Server)\nClient: pnpm dev",
     );
     expect(runButtonTitle([], "checkout")).toMatch(/^No run commands yet/);
+  });
+
+  it("start the default configuration, or the first when none is marked", () => {
+    expect(defaultConfiguration([unit, dev])).toBe(dev);
+    expect(defaultConfiguration([unit, { ...dev, isDefault: false }])).toBe(unit);
+    expect(defaultConfiguration([])).toBeNull();
+  });
+
+  it("say why Run has nothing to start, and never fall back to other commands", () => {
+    expect(nothingToRun([dev, unit])).toBeNull();
+    expect(nothingToRun([])).toMatch(/^No run commands yet: set them up with Run commands/);
+    const empty = { name: "Dev", isDefault: true, commands: [] };
+    expect(nothingToRun([empty, unit])).toBe(
+      "The run configuration Dev has no commands yet: add them with Run commands on the repository's page",
+    );
+    expect(runButtonTitle([empty, unit], "worktree")).toBe(nothingToRun([empty, unit]));
+  });
+
+  it("list every configuration's commands, in order", () => {
+    expect(allCommands([dev, unit])).toEqual([api, client, tests]);
+  });
+
+  it("put the dialog's commands in the default configuration, keeping its name and the others", () => {
+    expect(withDefaultCommands([unit, dev], [client])).toEqual([unit, { ...dev, commands: [client] }]);
+    expect(withDefaultCommands([dev], [])).toEqual([{ ...dev, commands: [] }]);
+    expect(withDefaultCommands([], [api])).toEqual([{ name: "Dev", isDefault: true, commands: [api] }]);
+    expect(withDefaultCommands([], [])).toEqual([]);
   });
 
   it("list the repository's commands as tabs, then started ones since removed", () => {

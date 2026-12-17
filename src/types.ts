@@ -333,6 +333,15 @@ export interface RunCommand {
   command: string;
 }
 
+/** A named set of run commands, started together (backlog #45). */
+export interface RunConfiguration {
+  /** Unique within the repository, ignoring case, e.g. "Dev". */
+  name: string;
+  /** What Run starts; exactly one of a repository's configurations. */
+  isDefault: boolean;
+  commands: RunCommand[];
+}
+
 /** A planning skill file's state: see plugin.rs's FileState. */
 export type PlanningSkillState = "default" | "edited" | "editedNewerDefault" | "deleted";
 

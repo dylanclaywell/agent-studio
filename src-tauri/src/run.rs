@@ -31,10 +31,65 @@ pub struct RunCommand {
     pub command: String,
 }
 
+/// A named set of run commands, started together (backlog #45). Each configuration owns
+/// its commands; one of the repository's configurations is the default, which Run starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunConfiguration {
+    /// Unique within the repository, ignoring case, e.g. `Dev`.
+    pub name: String,
+    pub is_default: bool,
+    /// In the order they start, and their tabs appear.
+    pub commands: Vec<RunCommand>,
+}
+
+/// Trims each configuration and checks it before it is stored: a name is required and
+/// unique within the repository, ignoring case, and each one's commands pass
+/// [`validate_commands`]. Exactly one is the default: the first, if none was marked.
+pub fn validate(configurations: &[RunConfiguration]) -> AppResult<Vec<RunConfiguration>> {
+    let mut configurations = configurations
+        .iter()
+        .map(|c| {
+            let name = c.name.trim().to_string();
+            if name.is_empty() {
+                return Err(AppError::Invalid("every run configuration needs a name".into()));
+            }
+            let commands = validate_commands(&c.commands)?;
+            Ok(RunConfiguration { name, is_default: c.is_default, commands })
+        })
+        .collect::<AppResult<Vec<_>>>()?;
+    for (i, c) in configurations.iter().enumerate() {
+        if configurations[..i].iter().any(|d| d.name.eq_ignore_ascii_case(&c.name)) {
+            return Err(AppError::Invalid(format!("two run configurations are named {}", c.name)));
+        }
+    }
+    if configurations.iter().filter(|c| c.is_default).count() > 1 {
+        return Err(AppError::Invalid("only one run configuration can be the default".into()));
+    }
+    if !configurations.iter().any(|c| c.is_default)
+        && let Some(first) = configurations.first_mut()
+    {
+        first.is_default = true;
+    }
+    Ok(configurations)
+}
+
+/// The configuration named `name`, with commands to start.
+pub fn configuration<'a>(configurations: &'a [RunConfiguration], name: &str) -> AppResult<&'a RunConfiguration> {
+    let c = configurations
+        .iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| AppError::Invalid(format!("this repository has no run configuration named {name}")))?;
+    if c.commands.is_empty() {
+        return Err(AppError::Invalid(format!("the run configuration {name} has no commands yet")));
+    }
+    Ok(c)
+}
+
 /// Trims each command and checks it before it is stored: a name and a command are
 /// required, names are unique (a running command is known by its name), and the folder
 /// must stay inside the worktree.
-pub fn validate(commands: &[RunCommand]) -> AppResult<Vec<RunCommand>> {
+pub fn validate_commands(commands: &[RunCommand]) -> AppResult<Vec<RunCommand>> {
     let commands = commands
         .iter()
         .map(|c| {
@@ -335,8 +390,51 @@ mod tests {
         assert!(!encoded.contains(';') && !encoded.contains('"'));
     }
 
+    fn config(name: &str, is_default: bool, commands: &[RunCommand]) -> RunConfiguration {
+        RunConfiguration { name: name.into(), is_default, commands: commands.to_vec() }
+    }
+
+    #[test]
+    fn configurations_are_trimmed_and_named_uniquely() {
+        let ok = validate(&[config(" Dev ", true, &[rc(" API ", "src", " dotnet run ")])]).unwrap();
+        assert_eq!(ok, [config("Dev", true, &[rc("API", "src", "dotnet run")])]);
+
+        assert!(validate(&[config("  ", true, &[])]).is_err());
+        let err = validate(&[config("Dev", true, &[]), config(" dev ", false, &[])]).unwrap_err().to_string();
+        assert!(err.contains("two run configurations are named dev"), "{err}");
+        // A configuration's commands are checked as before.
+        assert!(validate(&[config("Dev", true, &[rc("x", "../other", "y")])]).is_err());
+        // An empty configuration can be saved.
+        assert_eq!(validate(&[config("Dev", true, &[])]).unwrap(), [config("Dev", true, &[])]);
+        assert_eq!(validate(&[]).unwrap(), []);
+    }
+
+    #[test]
+    fn one_configuration_is_the_default_the_first_unless_another_is_marked() {
+        let defaults = |list: &[RunConfiguration]| validate(list).unwrap().iter().map(|c| c.is_default).collect::<Vec<_>>();
+        assert_eq!(defaults(&[config("A", false, &[]), config("B", false, &[])]), [true, false]);
+        assert_eq!(defaults(&[config("A", false, &[]), config("B", true, &[])]), [false, true]);
+        assert!(validate(&[config("A", true, &[]), config("B", true, &[])]).is_err());
+    }
+
+    #[test]
+    fn only_the_chosen_configurations_commands_are_started() {
+        let list = [
+            config("Dev", true, &[rc("API", "src", "dotnet run"), rc("Client", "web", "pnpm dev")]),
+            config("Tests", false, &[rc("Tests", "web", "pnpm vitest")]),
+            config("Empty", false, &[]),
+        ];
+        assert_eq!(configuration(&list, "Tests").unwrap().commands, [rc("Tests", "web", "pnpm vitest")]);
+        assert_eq!(configuration(&list, "Dev").unwrap().commands.len(), 2);
+        let err = configuration(&list, "Empty").unwrap_err().to_string();
+        assert!(err.contains("Empty has no commands"), "{err}");
+        let err = configuration(&list, "Storybook").unwrap_err().to_string();
+        assert!(err.contains("no run configuration named Storybook"), "{err}");
+    }
+
     #[test]
     fn validation_trims_and_keeps_folders_inside_the_worktree() {
+        let validate = validate_commands;
         let ok = validate(&[rc(" API ", " /src\\Server/ ", " dotnet run "), rc("Root", "", "pnpm dev")]).unwrap();
         assert_eq!(ok[0], rc("API", "src\\Server", "dotnet run"));
         assert_eq!(ok[1], rc("Root", "", "pnpm dev"));
@@ -351,7 +449,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_because_a_running_command_is_known_by_its_name() {
-        let err = validate(&[rc("API", "", "a"), rc(" api ", "", "b")]).unwrap_err().to_string();
+        let err = validate_commands(&[rc("API", "", "a"), rc(" api ", "", "b")]).unwrap_err().to_string();
         assert!(err.contains("two run commands are named api"), "{err}");
     }
 

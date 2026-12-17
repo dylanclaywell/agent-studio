@@ -14,7 +14,7 @@ use crate::attention::{self, AttentionItem, NewItem};
 use crate::comments::{Anchor, NewComment, ReviewComment, Side, TextRef, ThreadMessage};
 use crate::error::{AppError, AppResult};
 use crate::reviews::{Review, SubmittedComment};
-use crate::run::RunCommand;
+use crate::run::{RunCommand, RunConfiguration};
 use crate::staged::{NewStaged, StagedSession};
 
 const MIGRATIONS: &[&str] = &[
@@ -160,6 +160,32 @@ const MIGRATIONS: &[&str] = &[
         UNIQUE (repo_id, branch_name)
     );
     CREATE UNIQUE INDEX staged_one_per_task ON staged_sessions(repo_id, task_id) WHERE task_id IS NOT NULL;",
+    // 18: named run configurations (backlog #45), each owning its run commands; one per
+    // repository is the default. A repository's existing commands become its "Dev".
+    "CREATE TABLE run_configurations (
+        repo_id    TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+        position   INTEGER NOT NULL,
+        name       TEXT NOT NULL,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (repo_id, position)
+    );
+    CREATE UNIQUE INDEX run_configurations_one_default ON run_configurations(repo_id) WHERE is_default = 1;
+    INSERT INTO run_configurations (repo_id, position, name, is_default)
+        SELECT DISTINCT repo_id, 0, 'Dev', 1 FROM run_commands;
+    CREATE TABLE run_commands_18 (
+        repo_id       TEXT NOT NULL,
+        configuration INTEGER NOT NULL,
+        position      INTEGER NOT NULL,
+        name          TEXT NOT NULL,
+        folder        TEXT NOT NULL,
+        command       TEXT NOT NULL,
+        PRIMARY KEY (repo_id, configuration, position),
+        FOREIGN KEY (repo_id, configuration) REFERENCES run_configurations(repo_id, position) ON DELETE CASCADE
+    );
+    INSERT INTO run_commands_18 (repo_id, configuration, position, name, folder, command)
+        SELECT repo_id, 0, position, name, folder, command FROM run_commands;
+    DROP TABLE run_commands;
+    ALTER TABLE run_commands_18 RENAME TO run_commands;",
 ];
 
 /// The `app_settings` key of the app-wide Claude config folder.
@@ -394,27 +420,50 @@ impl Store {
         }
     }
 
-    /// The repository's dev commands, in the order they were saved.
-    pub fn run_commands(&self, repo_id: &str) -> AppResult<Vec<RunCommand>> {
+    /// The repository's run configurations with their commands, each in the order saved.
+    pub fn run_configurations(&self, repo_id: &str) -> AppResult<Vec<RunConfiguration>> {
         let mut stmt = self.conn.prepare(
-            "SELECT name, folder, command FROM run_commands WHERE repo_id = ?1 ORDER BY position",
+            "SELECT name, is_default FROM run_configurations WHERE repo_id = ?1 ORDER BY position",
         )?;
         let rows = stmt.query_map([repo_id], |row| {
-            Ok(RunCommand { name: row.get(0)?, folder: row.get(1)?, command: row.get(2)? })
+            Ok(RunConfiguration { name: row.get(0)?, is_default: row.get(1)?, commands: Vec::new() })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut configurations: Vec<RunConfiguration> = rows.collect::<Result<_, _>>()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT configuration, name, folder, command FROM run_commands
+             WHERE repo_id = ?1 ORDER BY configuration, position",
+        )?;
+        let rows = stmt.query_map([repo_id], |row| {
+            let at: i64 = row.get(0)?;
+            Ok((at, RunCommand { name: row.get(1)?, folder: row.get(2)?, command: row.get(3)? }))
+        })?;
+        for row in rows {
+            let (at, command) = row?;
+            if let Some(c) = configurations.get_mut(at as usize) {
+                c.commands.push(command);
+            }
+        }
+        Ok(configurations)
     }
 
-    /// Replaces the repository's dev commands with `commands`, in that order.
-    pub fn set_run_commands(&mut self, repo_id: &str, commands: &[RunCommand]) -> AppResult<()> {
+    /// Replaces the repository's run configurations and their commands, in that order.
+    pub fn set_run_configurations(&mut self, repo_id: &str, configurations: &[RunConfiguration]) -> AppResult<()> {
         self.get_repository(repo_id)?;
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM run_commands WHERE repo_id = ?1", [repo_id])?;
-        for (i, c) in commands.iter().enumerate() {
+        // Their commands go with them (ON DELETE CASCADE).
+        tx.execute("DELETE FROM run_configurations WHERE repo_id = ?1", [repo_id])?;
+        for (i, c) in configurations.iter().enumerate() {
             tx.execute(
-                "INSERT INTO run_commands (repo_id, position, name, folder, command) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![repo_id, i as i64, c.name, c.folder, c.command],
+                "INSERT INTO run_configurations (repo_id, position, name, is_default) VALUES (?1, ?2, ?3, ?4)",
+                params![repo_id, i as i64, c.name, c.is_default],
             )?;
+            for (j, command) in c.commands.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO run_commands (repo_id, configuration, position, name, folder, command)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![repo_id, i as i64, j as i64, command.name, command.folder, command.command],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -1434,25 +1483,83 @@ mod tests {
         assert!(matches!(err, AppError::Invalid(_)), "got {err:?}");
     }
 
+    /// Run commands from before configurations (migration 18) become each repository's
+    /// default configuration, "Dev", in their order; a repository without any gets none.
     #[test]
-    fn run_commands_are_replaced_in_order_and_kept_per_repository() {
+    fn version_17_run_commands_become_a_default_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            for sql in &MIGRATIONS[..17] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 17).unwrap();
+            conn.execute_batch(
+                "INSERT INTO repositories (id, path, name, default_base) VALUES
+                     ('r', 'C:\\r', 'r', 'main'), ('s', 'C:\\s', 's', 'main'), ('t', 'C:\\t', 't', 'main');
+                 INSERT INTO run_commands (repo_id, position, name, folder, command) VALUES
+                     ('r', 1, 'Client', 'web', 'pnpm dev'),
+                     ('r', 0, 'API', 'src/Server', 'dotnet watch run'),
+                     ('s', 0, 'Docs', '', 'pnpm docs');",
+            )
+            .unwrap();
+        }
+        let mut store = Store::open(&db).unwrap();
+        let rc = |name: &str, folder: &str, command: &str| RunCommand {
+            name: name.into(),
+            folder: folder.into(),
+            command: command.into(),
+        };
+        let dev = |commands: Vec<RunCommand>| RunConfiguration { name: "Dev".into(), is_default: true, commands };
+        assert_eq!(
+            store.run_configurations("r").unwrap(),
+            [dev(vec![rc("API", "src/Server", "dotnet watch run"), rc("Client", "web", "pnpm dev")])]
+        );
+        assert_eq!(store.run_configurations("s").unwrap(), [dev(vec![rc("Docs", "", "pnpm docs")])]);
+        assert!(store.run_configurations("t").unwrap().is_empty());
+        // The rebuilt table still goes with its repository.
+        store.set_run_configurations("t", &[dev(vec![])]).unwrap();
+        store.delete_repository("r").unwrap();
+        let left: i64 = store.conn.query_row("SELECT COUNT(*) FROM run_commands", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn run_configurations_are_replaced_in_order_and_kept_per_repository() {
         let mut store = Store::open_in_memory().unwrap();
         let a = store.insert_repository("C:\\a", "a", "main").unwrap();
         let b = store.insert_repository("C:\\b", "b", "main").unwrap();
         let rc = |name: &str| RunCommand { name: name.into(), folder: "src".into(), command: "pnpm dev".into() };
-        assert!(store.run_commands(&a.id).unwrap().is_empty());
+        let config = |name: &str, is_default: bool, commands: &[RunCommand]| RunConfiguration {
+            name: name.into(),
+            is_default,
+            commands: commands.to_vec(),
+        };
+        assert!(store.run_configurations(&a.id).unwrap().is_empty());
 
-        store.set_run_commands(&a.id, &[rc("API"), rc("Client")]).unwrap();
-        store.set_run_commands(&b.id, &[rc("Other")]).unwrap();
-        assert_eq!(store.run_commands(&a.id).unwrap(), [rc("API"), rc("Client")]);
+        let first = [config("Dev", true, &[rc("API"), rc("Client")]), config("Tests", false, &[rc("Tests")])];
+        store.set_run_configurations(&a.id, &first).unwrap();
+        store.set_run_configurations(&b.id, &[config("Dev", true, &[rc("Other")])]).unwrap();
+        assert_eq!(store.run_configurations(&a.id).unwrap(), first);
 
-        store.set_run_commands(&a.id, &[rc("Client"), rc("API"), rc("Docs")]).unwrap();
-        assert_eq!(store.run_commands(&a.id).unwrap(), [rc("Client"), rc("API"), rc("Docs")]);
-        store.set_run_commands(&a.id, &[]).unwrap();
-        assert!(store.run_commands(&a.id).unwrap().is_empty());
-        assert_eq!(store.run_commands(&b.id).unwrap(), [rc("Other")]);
+        // Reordered, renamed, one left empty: the new set replaces the old one whole.
+        let second = [
+            config("Unit tests", true, &[rc("Tests")]),
+            config("Empty", false, &[]),
+            config("Dev", false, &[rc("Client"), rc("API"), rc("Docs")]),
+        ];
+        store.set_run_configurations(&a.id, &second).unwrap();
+        assert_eq!(store.run_configurations(&a.id).unwrap(), second);
+        store.set_run_configurations(&a.id, &[]).unwrap();
+        assert!(store.run_configurations(&a.id).unwrap().is_empty());
+        assert_eq!(store.run_configurations(&b.id).unwrap(), [config("Dev", true, &[rc("Other")])]);
 
-        assert!(store.set_run_commands("missing", &[rc("x")]).is_err());
+        // Two defaults are refused by the schema too, and leave what was there.
+        let two = [config("A", true, &[]), config("B", true, &[])];
+        assert!(store.set_run_configurations(&b.id, &two).is_err());
+        assert_eq!(store.run_configurations(&b.id).unwrap().len(), 1);
+        assert!(store.set_run_configurations("missing", &[config("x", true, &[])]).is_err());
     }
 
     #[test]
@@ -1460,11 +1567,15 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let a = store.insert_repository("C:\\a", "a", "main").unwrap();
         let b = store.insert_repository("C:\\b", "b", "main").unwrap();
-        let rc = RunCommand { name: "API".into(), folder: "src".into(), command: "pnpm dev".into() };
+        let dev = RunConfiguration {
+            name: "Dev".into(),
+            is_default: true,
+            commands: vec![RunCommand { name: "API".into(), folder: "src".into(), command: "pnpm dev".into() }],
+        };
         let pm_a = store.insert_pm_session(&new_session(&a.id, "C:\\a", &[])).unwrap();
         let pm_b = store.insert_pm_session(&new_session(&b.id, "C:\\b", &[])).unwrap();
         for (repo, pm) in [(&a, &pm_a), (&b, &pm_b)] {
-            store.set_run_commands(&repo.id, &[rc.clone()]).unwrap();
+            store.set_run_configurations(&repo.id, &[dev.clone()]).unwrap();
             let item = NewItem {
                 kind: attention::kind::QUESTION,
                 summary: "waiting".into(),
@@ -1478,11 +1589,11 @@ mod tests {
 
         assert_eq!(store.list_repositories().unwrap(), [b.clone()]);
         assert!(store.get_session(&pm_a.id).is_err());
-        assert!(store.run_commands(&a.id).unwrap().is_empty());
+        assert!(store.run_configurations(&a.id).unwrap().is_empty());
         let open = store.open_attention().unwrap();
         assert_eq!(open.iter().map(|i| &i.session_id).collect::<Vec<_>>(), [&pm_b.id]);
         assert_eq!(store.pm_session(&b.id).unwrap(), Some(pm_b));
-        assert_eq!(store.run_commands(&b.id).unwrap(), [rc]);
+        assert_eq!(store.run_configurations(&b.id).unwrap(), [dev]);
         assert!(store.delete_repository(&a.id).is_err(), "already gone");
     }
 

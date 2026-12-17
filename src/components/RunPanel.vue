@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The Run panel (backlog #27), below the agent's terminal: one tab per run command of
-// the session, each with its status, Stop and Restart, and its output in a terminal.
+// the repository (`commands`: every configuration's), each with its status, Stop and Restart, and its output in a terminal.
 // Collapsing it leaves only the tabs, so the commands' status stays in view; dragging
 // its top edge resizes it.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -10,7 +10,7 @@ import { runFailed, runningNames, runStatusLabel, runTabs } from "../runCommands
 import { loadRuns, restartRun, runPanelExpanded, runStates, runTerminal, startRuns, stopRun, stopRuns } from "../runs";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import ResizeHandle from "./ResizeHandle.vue";
-import type { RunCommand } from "../types";
+import type { RunCommand, RunConfiguration } from "../types";
 
 const props = defineProps<{ sessionId: string; commands: RunCommand[] }>();
 const height = usePanelWidth(PANEL_WIDTHS.runPanel);
@@ -76,13 +76,13 @@ async function report(names: string[], action: () => Promise<void>) {
 
 const running = computed(() => runningNames(tabs.value));
 
-/** Starts every command that isn't running (the Run button). */
-async function startAll() {
+/** Starts every command of `configuration` that isn't running (the Run button). */
+async function start(configuration: RunConfiguration) {
   runPanelExpanded.value = true;
   await nextTick();
   attach();
   const { cols, rows } = size();
-  await report([], () => startRuns(props.sessionId, props.commands.map((c) => c.name), cols, rows));
+  await report([], () => startRuns(props.sessionId, configuration, cols, rows));
 }
 
 function restart(name: string) {
@@ -99,7 +99,7 @@ function stopAll() {
   report(running.value, () => stopRuns(props.sessionId));
 }
 
-defineExpose({ startAll });
+defineExpose({ start });
 
 watch(() => tab.value?.name, () => nextTick(attach));
 watch(runPanelExpanded, () => nextTick(fitShown));
