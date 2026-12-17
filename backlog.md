@@ -33,7 +33,6 @@
 - [ ] [#42: Make separate reviews easy to tell apart](#task-42)
 - [ ] [#43: Take review replies through an MCP tool instead of parsing them from text](#task-43)
 - [ ] [#45: Named run configurations, with a split Run button to choose one](#task-45)
-- [ ] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
 - [ ] [#49: Let a server started with pnpm finish shutting down when its run command is stopped](#task-49)
 
@@ -51,6 +50,7 @@
 - [x] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 - [x] [#40: Open the matching view when a desktop notification is clicked](#task-40)
 - [x] [#44: Remember each repository's open screen when switching between repositories](#task-44)
+- [x] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [x] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
 
 ## CLOSED
@@ -610,7 +610,7 @@ Relates to #46 (header buttons colliding): the split button makes the terminal h
 
 <a id="task-46"></a>
 ### #46: Keep header buttons from colliding when the window is narrow
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-17
 * **Description:** The header rows hold more buttons than fit when the window is narrow or the sidebar is wide, and they collide. More are coming (the split Run button, #39's permission mode), so this needs a shared solution rather than trimming one header.
 **Cause, from the code:** each header is a single flex row whose buttons never shrink or wrap. Only the title gives way, and once it has shrunk to nothing the rest overflows. The window can be as narrow as 900px, and the sidebar takes up to 40% of that.
@@ -625,6 +625,7 @@ Relates to #46 (header buttons colliding): the split button makes the terminal h
 - The same approach in all three headers.
 **Suggested approach, to settle when planning:** in steps as the header narrows, first drop secondary buttons to icons only (keeping their tooltip and an accessible name), then move the least used ones into a "More" menu. CSS container queries cover the first step without measuring in code. Primary actions (Submit review, Approve, Run, New feature) keep their labels longest. Wrapping to a second row is simpler, but takes height from the terminal and resizes it.
 **Check:** in the running app at several widths with the sidebar wide, narrow and collapsed, including the longest states (draft counts, unanswered threads, plan count).
+* **Resolution:** All three headers respond to their own width through CSS container queries: secondary buttons drop to icons, then the least used move into a More menu (terminal and review; the repository page didn't need one). Widths are worked out for the longest labels at the narrowest header (540px), so adding a header button means rechecking them: about 24px is reserved in the terminal header for #45's chevron, nothing for #39. OpenMenu.vue became HeaderMenu.vue, which #45 can reuse.
 
 <a id="task-47"></a>
 ### #47: Let agents run the repository's run configurations through the app
