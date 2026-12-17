@@ -31,6 +31,7 @@
 - [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
 - [ ] [#41: Edit a repository's default permission mode](#task-41)
 - [ ] [#42: Make separate reviews easy to tell apart](#task-42)
+- [ ] [#43: Take review replies through an MCP tool instead of parsing them from text](#task-43)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -541,6 +542,24 @@ Left out for now: collapsing older reviews.
 To handle: the number comes from all of the session's reviews, so the Open/All filter doesn't change it and both views agree. The Files card is plain DOM (`threadCard.ts`) shared with the Conversation view, where repeating the review on every card isn't needed.
 Pointers: `ConversationView.vue`, `conversation.ts`, `threadCard.ts`. `ReviewComment.reviewId` already links a comment to its review.
 Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the filter, and the review shown on a Files card. The look in light and dark needs a check in the running app, by the user.
+
+<a id="task-43"></a>
+### #43: Take review replies through an MCP tool instead of parsing them from text
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** The agent answers review comments by calling a tool the app serves, instead of writing a `[REVIEW REPLY]` block that the app parses from the turn's final message. Reviews, approvals and thread answers still go to the agent as text through the outbox; only the replies change route.
+**Why:** replies arrive structured, with paragraphs and code blocks intact. The app can reject a bad call (unknown comment ID, empty reply) so the agent corrects it in the same turn, where a malformed block is lost silently. Replies made before an interrupt are kept; `Stop` doesn't fire on Esc, so they're lost today.
+**Decided**
+- The tool replaces the block and its parser; they don't run side by side.
+- Replies show in their threads as they arrive, but comments are marked addressed, and the user notified, only when the turn ends.
+**Scope**
+1. Check first, with the installed CLI: an allow rule for this one tool in the per-launch settings file stops permission prompts in each permission mode the app offers, plan mode included. The user's allow rules for other MCP servers already hold on this machine, so this is expected to work. If it doesn't, stop and discuss: a prompt per reply is worse than the block.
+2. Serve the tool to feature sessions, e.g. `reply_to_review({ replies: [{ id: "C1", body: "..." }] })`. The app's MCP server (`mcp.rs`) is only given to the project manager today (`commands.rs`), for `stage_session`; feature sessions shouldn't get that one.
+3. Change the review, approval-with-comments and thread messages (`reviews.rs`) to ask for the tool, and remove the block and `parse_reply`. Update section 7 of draft-design.md to match.
+4. When a turn ends and comments it was asked about have no reply, show that on their threads, so a missing reply (tool unavailable, call denied) isn't silent.
+**To settle when planning**
+- What happens to comments left without a reply after an interrupt.
+- Whether a second reply to the same comment in one turn replaces the first or adds to the thread.
 
 ## Epics
 
