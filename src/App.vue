@@ -45,6 +45,9 @@ const shownStaged = computed(() => stagedIn(staged.items, selectedRepoId.value))
 const waitingRepos = computed(() => repoAttention(allSessions.value, attention.items, staged.items));
 /** As in the window title: open items and staged sessions, in every repository. */
 const waitingCount = computed(() => attention.items.length + staged.items.length);
+// The repository page's header gives way in steps as it narrows, as the terminal's does
+// (TerminalView.vue): these buttons drop to their icons, then the waiting count to its number.
+const ICON_ONLY = "@max-[900px]/header:sr-only";
 const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 
@@ -288,14 +291,15 @@ onMounted(async () => {
     </main>
 
     <main v-else class="flex min-w-0 flex-1 flex-col">
+      <div class="@container/header shrink-0">
       <header
-        class="flex items-center justify-between border-b border-ink-200 px-6 py-3 dark:border-ink-800"
+        class="flex items-center justify-between border-b border-ink-200 px-6 py-3 @max-[660px]/header:px-3 dark:border-ink-800"
       >
         <div class="min-w-0">
           <h1 class="truncate text-base font-semibold">
             {{ selectedRepo?.name ?? "All repositories" }}
           </h1>
-          <p v-if="selectedRepo" class="truncate text-xs text-ink-500">{{ selectedRepo.path }}</p>
+          <p v-if="selectedRepo" class="truncate text-xs text-ink-500" :title="selectedRepo.path">{{ selectedRepo.path }}</p>
         </div>
         <nav v-if="selectedRepo" class="ml-4 flex shrink-0 gap-1 text-sm">
           <button
@@ -308,42 +312,43 @@ onMounted(async () => {
             {{ v === "sessions" ? "Sessions" : "Backlog" }}
           </button>
           <button
-            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
+            class="inline-flex min-h-7 items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
             title="The repository's dev commands, which a session's Run button starts in its worktree"
             @click="editingRunCommands = selectedRepo ?? null"
           >
-            <Rocket class="size-3.5" /> Run commands
+            <Rocket class="size-3.5" /> <span :class="ICON_ONLY">Run commands</span>
           </button>
           <button
-            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
+            class="inline-flex min-h-7 items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
             title="This repository's settings, such as the Claude config folder its agents use"
             @click="editingRepoSettings = selectedRepo ?? null"
           >
-            <SlidersHorizontal class="size-3.5" /> Repo settings
+            <SlidersHorizontal class="size-3.5" /> <span :class="ICON_ONLY">Repo settings</span>
           </button>
           <button
-            class="inline-flex items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
+            class="inline-flex min-h-7 items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
             title="Stop tracking this repository in Agent Studio; nothing in its folder changes"
             @click="removingRepo = selectedRepo ?? null"
           >
-            <Trash2 class="size-3.5" /> Remove
+            <Trash2 class="size-3.5" /> <span :class="ICON_ONLY">Remove</span>
           </button>
         </nav>
         <span
           v-if="waitingCount"
           class="mr-auto ml-3 shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
-          title="Open items and staged sessions, across all repositories"
+          :title="`${waitingCount} waiting on you: open items and staged sessions, across all repositories`"
         >
-          {{ waitingCount }} waiting on you
+          {{ waitingCount }}<span class="@max-[660px]/header:sr-only"> waiting on you</span>
         </span>
         <button
           :disabled="repos.length === 0"
-          class="rounded bg-accent font-medium hover:bg-accent-strong px-3 py-1.5 text-sm text-accent-ink disabled:opacity-40"
+          class="ml-3 shrink-0 rounded bg-accent font-medium hover:bg-accent-strong px-3 py-1.5 text-sm text-accent-ink disabled:opacity-40"
           @click="showNewFeature = true"
         >
           New feature
         </button>
       </header>
+      </div>
 
       <section v-if="showBacklog && selectedRepo" class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <BacklogView :key="selectedRepo.id" :repo="selectedRepo" @start="startTask" />

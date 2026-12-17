@@ -57,6 +57,7 @@ vi.mock("./components/SettingsDialog.vue", () => stub("settings"));
 vi.mock("./components/NewFeatureDialog.vue", () => stub("new feature"));
 
 const { default: App } = await import("./App.vue");
+const { attention } = await import("./attention");
 
 let app: VueApp;
 let root: HTMLElement;
@@ -193,5 +194,27 @@ describe("a notification click", () => {
     await press(dialog);
     await click({ view: "terminal", sessionId: "b" });
     expect(shown()).toEqual(expect.arrayContaining(["terminal b", `${dialog.toLowerCase()} r1`]));
+  });
+});
+
+describe("the repository page's header", () => {
+  afterEach(() => attention.items.splice(0));
+
+  it("keeps its buttons' names and what is waiting in words, whatever the width hides", async () => {
+    await press("one");
+    attention.items.push({ id: "i", sessionId: "a" } as (typeof attention.items)[number]);
+    await nextTick();
+    const header = root.querySelector("main header")!;
+    expect([...header.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual([
+      "Sessions", "Backlog", "Run commands", "Repo settings", "Remove", "New feature",
+    ]);
+    const waiting = header.querySelector('[title*="waiting on you"]')!;
+    expect(waiting.textContent?.trim()).toBe("1 waiting on you");
+    expect(waiting.getAttribute("title")).toMatch(/^1 waiting on you:/);
+  });
+
+  it("gives the repository's full path in a tooltip", async () => {
+    await press("one");
+    expect(root.querySelector("main header p")!.getAttribute("title")).toBe("C:/one");
   });
 });
