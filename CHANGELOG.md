@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.11.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.10.0...agent-studio-v0.11.0) (2026-12-17)
+
+
+### Features
+
+* keep review text when its file leaves the changes ([695bcd7](https://github.com/dylanclaywell/agent-studio/commit/695bcd7081de699534d21b18041febb142702952))
+* keep text being typed in a review ([e31efa8](https://github.com/dylanclaywell/agent-studio/commit/e31efa84cafb06e4b79812724e39ebfba1fde466))
+* open the matching view when a notification is clicked ([fab5299](https://github.com/dylanclaywell/agent-studio/commit/fab52998be4dfd0dca1d35e379ec44ceb9d55f78))
+* remember each repository's open screen ([7593eee](https://github.com/dylanclaywell/agent-studio/commit/7593eeec5bc88451d67ad06cff0fd0e77226d49e))
+* reopen a review where it was left ([3ce59ad](https://github.com/dylanclaywell/agent-studio/commit/3ce59ad741bacf17c73351b0d2088b076d149ab7))
+
+
+### Bug Fixes
+
+* keep the repository page header's buttons from colliding ([7c087eb](https://github.com/dylanclaywell/agent-studio/commit/7c087eb02e24154624ecb1ce6356754ee7c13acf))
+* keep the review header's buttons from colliding ([480227a](https://github.com/dylanclaywell/agent-studio/commit/480227a1394e98f214bb598a3b0c4ce1d6a0c7d7))
+* keep the terminal header's buttons from colliding ([f42279e](https://github.com/dylanclaywell/agent-studio/commit/f42279ed7cfd833492e88bbe2e993d9741a93764))
+* stop a run command promptly at the batch file prompt ([23992a2](https://github.com/dylanclaywell/agent-studio/commit/23992a2a16bb6bef226ab0b00e7dd67810f81ff9))
+
 ## [0.10.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.9.0...agent-studio-v0.10.0) (2026-12-15)
 
 
