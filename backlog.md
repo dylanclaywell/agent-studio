@@ -30,6 +30,7 @@
 - [ ] [#38: macOS: bundle a .app/.dmg and build it in the release workflow](#task-38)
 - [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
 - [ ] [#41: Edit a repository's default permission mode](#task-41)
+- [ ] [#42: Make separate reviews easy to tell apart](#task-42)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -521,6 +522,25 @@ Proposed, to confirm when planning:
 - The project manager uses the current default the next time its terminal opens; a running one isn't touched.
 - If task 39 lets the user pick a mode for the project manager's own session, or restores its last reported mode, settle which wins over the repository default.
 Tests: setting and clearing the default, rejecting an unknown mode, a new session using it, and an existing project manager session picking up a change.
+
+<a id="task-42"></a>
+### #42: Make separate reviews easy to tell apart
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** Asked for 2026-12-17. In the review screen's Conversation view it's hard to see where one review ends and the next begins; the user had to look twice to be sure they were reading the right review's comments. Every review has the same small "Review" heading with a relative time, separated only by a thin line and a little space, while the code snippets and thread cards below are much heavier. The heading also scrolls away.
+Decided:
+- Number the reviews in the order they were sent ("Review 1", "Review 2") and mark the most recent one "Latest".
+- A review's heading stays at the top of the view while its comments scroll.
+- Give each review a stronger heading and an outlined block around its comments.
+- Thread cards in the Files view say which review the comment came from, at all times, not only before the agent replies.
+- Reviews stay oldest first, with unsent drafts last.
+Proposed, to confirm when planning:
+- Approvals keep the "Approved" title and don't take a number, but can be the one marked "Latest". A comment sent with an approval says "Approval" on its Files card.
+- The drafts section gets the same block and sticky heading, with no number.
+Left out for now: collapsing older reviews.
+To handle: the number comes from all of the session's reviews, so the Open/All filter doesn't change it and both views agree. The Files card is plain DOM (`threadCard.ts`) shared with the Conversation view, where repeating the review on every card isn't needed.
+Pointers: `ConversationView.vue`, `conversation.ts`, `threadCard.ts`. `ReviewComment.reviewId` already links a comment to its review.
+Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the filter, and the review shown on a Files card. The look in light and dark needs a check in the running app, by the user.
 
 ## Epics
 
