@@ -32,7 +32,6 @@
 - [ ] [#41: Edit a repository's default permission mode](#task-41)
 - [ ] [#42: Make separate reviews easy to tell apart](#task-42)
 - [ ] [#43: Take review replies through an MCP tool instead of parsing them from text](#task-43)
-- [ ] [#44: Remember each repository's open screen when switching between repositories](#task-44)
 - [ ] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [ ] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
@@ -51,6 +50,7 @@
 - [x] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 - [x] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 - [x] [#40: Open the matching view when a desktop notification is clicked](#task-40)
+- [x] [#44: Remember each repository's open screen when switching between repositories](#task-44)
 - [x] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
 
 ## CLOSED
@@ -569,7 +569,7 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 
 <a id="task-44"></a>
 ### #44: Remember each repository's open screen when switching between repositories
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-17
 * **Description:** Leaving a repository while a session's review (or terminal) is open, doing something in another repository, then coming back lands on the session list instead of the screen that was open. It's most confusing while waiting on a review.
 **Cause:** `App.vue` keeps one `openSessionId`, `openView` and `repoView` for the whole app. Switching repositories only hides the open session (it is looked up among the selected repository's sessions), so coming straight back does restore it. Opening a session in the other repository overwrites it, though, and the first one is forgotten. The Sessions/Backlog tab is shared the same way: choosing Backlog in one repository shows Backlog in the next.
@@ -584,6 +584,7 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 - The review screen is rebuilt when it reopens, so the selected file, commit range and Files/Conversation tab reset. Restoring at least the selected file and tab may be needed for it to feel like the same place.
 - Comment text still being typed in the review is lost when switching repositories in the sidebar. Notification clicks already avoid this by checking `reviewView.writing`; the sidebar doesn't. Either keep the text or guard the switch.
 **Tests:** Vitest coverage for switching away, opening a session in another repository and coming back; for the per-repository backlog tab; and for a removed session.
+* **Resolution:** Shipped. Each repository returns to its own screen, "All repositories" included, and Back always goes to the session list. A review reopens on its file, commit range and Files/Conversation tab, with any text still being typed. If that text's file or commit has left the changes, it's shown above the diff to copy or discard. Notification clicks now open their target even while text is being written. All in memory only.
 
 <a id="task-45"></a>
 ### #45: Named run configurations, with a split Run button to choose one

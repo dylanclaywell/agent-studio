@@ -113,12 +113,8 @@ function openIn(show: "terminal" | "review", session: Session) {
 const openReview = (session: Session) => openIn("review", session);
 const openTerminal = (session: Session) => openIn("terminal", session);
 
-const reviewView = ref<InstanceType<typeof ReviewView> | null>(null);
-
 /** Shows what a clicked notification is about. The backend has brought the window forward. */
 function openNotification(target: NotificationTarget) {
-  // Leaving the review would lose the text; the session still shows as waiting.
-  if (reviewView.value?.writing) return;
   const view = viewFor(target, allSessions.value, repos.value, selectedRepoId.value);
   selectedRepoId.value = view.repoId;
   if (view.show === "terminal") openTerminal(view.session);
@@ -277,7 +273,6 @@ onMounted(async () => {
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
       <ReviewView
         v-if="screen.show === 'review'"
-        ref="reviewView"
         :key="`review-${openSession.id}`"
         :session="openSession"
         @back="showList('sessions')"

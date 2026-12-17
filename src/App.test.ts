@@ -31,14 +31,12 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 // Each view shows as its name and what it was given; the sidebar and dialogs not tested
 // here show nothing.
-const { writing } = vi.hoisted(() => ({ writing: { value: false } }));
 function stub(name: string, prop?: "session" | "repo", events: string[] = []) {
   return {
     default: defineComponent({
       props: ["session", "repo"],
       emits: events,
-      setup(props, { expose, emit }) {
-        expose({ writing: writing.value });
+      setup(props, { emit }) {
         return () => [
           h("div", { class: "stub" }, prop ? `${name} ${props[prop].id}` : name),
           ...events.map((e) => h("button", { onClick: () => emit(e) }, e)),
@@ -74,7 +72,6 @@ async function press(label: string) {
 }
 
 beforeEach(async () => {
-  writing.value = false;
   sessions = allSessions;
   handlers.clear();
   root = document.body.appendChild(document.createElement("div"));
@@ -182,10 +179,12 @@ describe("a notification click", () => {
     expect(shown()).toContain("dashboard");
   });
 
-  it("leaves a review with unsaved text open", async () => {
-    writing.value = true;
+  it("leaves an open review, which keeps its unsaved text", async () => {
+    await press("one");
     await click({ view: "review", sessionId: "a" });
     await click({ view: "terminal", sessionId: "b" });
+    expect(shown()).toContain("terminal b");
+    await press("one");
     expect(shown()).toContain("review a");
   });
 

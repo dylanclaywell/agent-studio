@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-// Where a reopened review returns to, and whether it holds unsaved text, which keeps a
-// notification click from leaving it.
-import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
+// Where a reopened review returns to, and what becomes of the text being typed in it.
+import { createApp, defineComponent, h, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dropReviewPlace } from "../reviewPlace";
 import { rangeKey } from "../review";
@@ -82,7 +81,6 @@ const session = { id: "s", branchName: "b", baseBranch: "main", status: "IDLE" }
 
 let app: App;
 let root: HTMLElement;
-const view = ref<{ writing: boolean } | null>(null);
 const button = (label: string) =>
   [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
 async function press(label: string) {
@@ -93,7 +91,7 @@ async function press(label: string) {
 
 function open(s = session) {
   root = document.body.appendChild(document.createElement("div"));
-  app = createApp({ setup: () => () => h(ReviewView, { ref: view, session: s }) });
+  app = createApp({ setup: () => () => h(ReviewView, { session: s }) });
   app.mount(root);
 }
 function close() {
@@ -121,7 +119,6 @@ beforeEach(async () => {
   files = { all: ["a.ts", "b.ts", "c.ts"], uncommitted: ["c.ts"], "commit:abc123": ["a.ts", "b.ts"] };
   open();
   await vi.waitFor(() => expect(button("Comment")).toBeDefined());
-  expect(view.value!.writing).toBe(false);
 });
 afterEach(() => {
   close();
@@ -293,21 +290,86 @@ describe("text being typed", () => {
   });
 });
 
-it("holds a comment being written until it's cancelled", async () => {
-  await press("Comment");
-  expect(view.value!.writing).toBe(true);
-  await press("Cancel comment");
-  expect(view.value!.writing).toBe(false);
-});
+describe("a comment whose file leaves the changes", () => {
+  const copied = vi.fn(async (_: string) => {});
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: copied } });
+    files.uncommitted = ["a.ts", "b.ts"];
+    await press("Refresh");
+    await shows("uncommitted a.ts");
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
-it("holds the open submit panel", async () => {
-  await press("Approve");
-  expect(view.value!.writing).toBe(true);
-});
+  it("has its text set aside to copy or discard", async () => {
+    await press("Comment");
+    await type("half a thought");
+    close();
+    files.uncommitted = [];
+    open();
+    await shows("all a.ts");
+    expect(box()).toBeNull();
+    expect(root.textContent).toContain("Your unsaved comment on a.ts, line 1,");
+    expect(root.textContent).toContain("half a thought");
+    await press("Copy");
+    await vi.waitFor(() => expect(button("Copied")).toBeDefined());
+    expect(copied).toHaveBeenCalledWith("half a thought");
+    await reopen();
+    expect(root.textContent).toContain("half a thought");
+    await press("Discard");
+    expect(root.textContent).not.toContain("half a thought");
+  });
 
-it("holds a reply being written in the Conversation view", async () => {
-  await press("Conversation");
-  expect(view.value!.writing).toBe(false);
-  await press("Reply");
-  expect(view.value!.writing).toBe(true);
+  it("is set aside when only its file is gone, or its commit", async () => {
+    await press("Comment");
+    await type("first");
+    files.uncommitted = ["b.ts"];
+    await press("Refresh");
+    await shows("uncommitted b.ts");
+    expect(root.textContent).toContain("first");
+    pick("commit:abc123");
+    await shows("commit:abc123 b.ts");
+    await press("Comment");
+    await type("second");
+    commits = [];
+    await press("Refresh");
+    await shows("uncommitted b.ts");
+    expect(root.textContent).toContain("first");
+    expect(root.textContent).toContain("second");
+  });
+
+  it("isn't set aside with nothing new in it", async () => {
+    await press("Edit in diff");
+    files.uncommitted = [];
+    await press("Refresh");
+    await shows("all a.ts");
+    expect(button("Discard")).toBeUndefined();
+  });
+
+  it("holds the range while its file is still there", async () => {
+    files.uncommitted = [];
+    await press("Refresh");
+    await shows("all a.ts");
+    await press("Comment");
+    await type("half a thought");
+    files.uncommitted = ["c.ts"];
+    await press("Refresh");
+    await new Promise((r) => setTimeout(r));
+    expect(diff()).toBe("all a.ts");
+    expect(box()!.value).toBe("half a thought");
+  });
+
+  it("is dropped from there if it was being saved and that worked", async () => {
+    let finish = () => {};
+    api.addComment.mockReturnValueOnce(new Promise<void>((r) => (finish = r)));
+    await press("Comment");
+    await type("half a thought");
+    await press("Save comment");
+    files.uncommitted = [];
+    await press("Refresh");
+    await shows("all a.ts");
+    expect(button("Discard")).toBeDefined();
+    finish();
+    await vi.waitFor(() => expect(button("Discard")).toBeUndefined());
+  });
 });

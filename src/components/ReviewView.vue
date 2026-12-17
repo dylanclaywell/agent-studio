@@ -20,6 +20,7 @@ import {
   fileName,
   groupByFolder,
   keepSelection,
+  linesLabel,
   reviewCounts,
   saveLayout,
   savedLayout,
@@ -47,7 +48,9 @@ const emit = defineEmits<{ back: []; terminal: [] }>();
 
 // These outlive the view, so the review reopens where it was left. App.vue mounts a new
 // view for each session.
-const { view, selected, picked, range, composer, threadComposer, submit } = toRefs(reviewPlace(props.session.id));
+const { view, selected, picked, range, composer, setAside, threadComposer, submit } = toRefs(
+  reviewPlace(props.session.id),
+);
 
 const changes = ref<ChangeSet | null>(null);
 const error = ref<string | null>(null);
@@ -80,14 +83,21 @@ async function reload() {
     if (run !== latest) return;
     commits.value = list;
     picked.value = keepRange(picked.value, list);
-    let r: ReviewRange = picked.value ?? { kind: "uncommitted" };
+    // A comment being written holds the range it's on, which the default might leave.
+    const held = composer.value && keepRange(range.value, list);
+    let r: ReviewRange = picked.value ?? held ?? { kind: "uncommitted" };
     let set = await api.listChanges(props.session.id, r);
-    if (!picked.value && set.files.length === 0) {
+    if (!picked.value && r.kind !== "all" && set.files.length === 0) {
       r = { kind: "all" };
       set = await api.listChanges(props.session.id, r);
     }
     if (run !== latest) return;
-    if (rangeKey(r) !== rangeKey(range.value)) composer.value = null;
+    const c = composer.value;
+    if (c && (rangeKey(r) !== rangeKey(range.value) || !set.files.some((f) => f.path === c.filePath))) {
+      // An edit not changed yet is still in its comment.
+      if (c.body.trim() && (c.reply || c.body !== c.comment?.body)) setAside.value.push(c);
+      composer.value = null;
+    }
     range.value = r;
     changes.value = set;
     selected.value = keepSelection(set.files, selected.value);
@@ -204,12 +214,21 @@ const inlineComposer = computed(() => {
     busy: c.busy,
   };
 });
-const conversation = ref<InstanceType<typeof ConversationView> | null>(null);
-/** A comment, reply or review is being written, which leaving this view would lose. */
-const writing = computed(
-  () => composer.value !== null || submit.value !== null || (conversation.value?.composing ?? false),
-);
-defineExpose({ writing });
+
+/** Drops a comment that was set aside: its text isn't wanted, or it was saved after all. */
+function discardAside(c: Composer) {
+  setAside.value = setAside.value.filter((x) => x !== c);
+}
+/** The set-aside comment last copied, whose button says so. */
+const copied = ref<Composer | null>(null);
+async function copyAside(c: Composer) {
+  try {
+    await navigator.clipboard.writeText(c.body);
+    copied.value = c;
+  } catch (e) {
+    error.value = errorMessage(e);
+  }
+}
 
 /** Opens a composer in place of any other. Asking for the one already open keeps its text. */
 function openComposer(next: Omit<Composer, "body" | "error" | "busy">, body = "") {
@@ -247,6 +266,7 @@ async function composerAction(action: () => Promise<unknown>) {
   try {
     await action();
     if (composer.value === c) composer.value = null;
+    discardAside(c);
     await loadComments();
   } catch (e) {
     c.error = errorMessage(e);
@@ -460,11 +480,30 @@ const STATUS_COLORS: Record<string, string> = {
       </button>
     </p>
 
+    <div
+      v-for="(c, i) in setAside"
+      :key="i"
+      class="flex items-start gap-2 border-b border-ink-200 px-6 py-2 text-xs dark:border-ink-800"
+    >
+      <div class="min-w-0 flex-1">
+        <p class="text-amber-700 dark:text-amber-400">
+          Your unsaved {{ c.reply ? "reply" : "comment" }} on {{ c.filePath }}, {{ linesLabel(c.range) }}, has no place
+          any more: the file is no longer in the changes it was written on.
+        </p>
+        <p class="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap select-text">{{ c.body }}</p>
+      </div>
+      <button class="rounded px-2 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800" @click="copyAside(c)">
+        {{ copied === c ? "Copied" : "Copy" }}
+      </button>
+      <button class="rounded px-2 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800" @click="discardAside(c)">
+        Discard
+      </button>
+    </div>
+
     <OutboxBanner :session-id="session.id" />
 
     <div v-if="view === 'conversation'" class="flex min-h-0 flex-1 flex-col">
       <ConversationView
-        ref="conversation"
         :session-id="session.id"
         :reviews="reviews"
         :comments="comments"

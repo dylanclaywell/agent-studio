@@ -61,7 +61,6 @@ async function act(action: () => Promise<unknown>) {
 
 /** Replying in a thread, or editing a draft, under its card. Outlives the view. */
 const { threadComposer: composer } = toRefs(reviewPlace(props.sessionId));
-defineExpose({ composing: computed(() => composer.value !== null) });
 
 function openComposer(c: ReviewComment, mode: "reply" | "edit") {
   composer.value = { id: c.id, mode, body: mode === "edit" ? c.body : "", error: null, busy: false };

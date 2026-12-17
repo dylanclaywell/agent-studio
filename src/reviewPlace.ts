@@ -46,6 +46,8 @@ export interface ReviewPlace {
   /** The part shown: the one picked, or what the default came to. */
   range: ReviewRange;
   composer: Composer | null;
+  /** Comments still being written when their file left the changes shown. */
+  setAside: Composer[];
   threadComposer: ThreadComposer | null;
   submit: Submit | null;
 }
@@ -62,6 +64,7 @@ export function reviewPlace(sessionId: string): ReviewPlace {
       picked: null,
       range: { kind: "all" },
       composer: null,
+      setAside: [],
       threadComposer: null,
       submit: null,
     });
