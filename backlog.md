@@ -32,6 +32,11 @@
 - [ ] [#41: Edit a repository's default permission mode](#task-41)
 - [ ] [#42: Make separate reviews easy to tell apart](#task-42)
 - [ ] [#43: Take review replies through an MCP tool instead of parsing them from text](#task-43)
+- [ ] [#44: Remember each repository's open screen when switching between repositories](#task-44)
+- [ ] [#45: Named run configurations, with a split Run button to choose one](#task-45)
+- [ ] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
+- [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
+- [ ] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -560,6 +565,104 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 **To settle when planning**
 - What happens to comments left without a reply after an interrupt.
 - Whether a second reply to the same comment in one turn replaces the first or adds to the thread.
+
+<a id="task-44"></a>
+### #44: Remember each repository's open screen when switching between repositories
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** Leaving a repository while a session's review (or terminal) is open, doing something in another repository, then coming back lands on the session list instead of the screen that was open. It's most confusing while waiting on a review.
+**Cause:** `App.vue` keeps one `openSessionId`, `openView` and `repoView` for the whole app. Switching repositories only hides the open session (it is looked up among the selected repository's sessions), so coming straight back does restore it. Opening a session in the other repository overwrites it, though, and the first one is forgotten. The Sessions/Backlog tab is shared the same way: choosing Backlog in one repository shows Backlog in the next.
+**Wanted:**
+- Each repository remembers its own screen: session list, backlog, or an open session with its terminal or review. Selecting the repository in the sidebar returns to it.
+- Back still goes to the session list, and that is then what the repository remembers.
+- A remembered session that has since been removed falls back to the session list.
+- Clicking a notification still opens what it is about, and that becomes the repository's remembered screen.
+- Kept in memory only; a restart starts at the session list as it does now.
+- "All repositories" keeps to the simplest behavior that works, since that view may be removed.
+**To decide when planning:**
+- The review screen is rebuilt when it reopens, so the selected file, commit range and Files/Conversation tab reset. Restoring at least the selected file and tab may be needed for it to feel like the same place.
+- Comment text still being typed in the review is lost when switching repositories in the sidebar. Notification clicks already avoid this by checking `reviewView.writing`; the sidebar doesn't. Either keep the text or guard the switch.
+**Tests:** Vitest coverage for switching away, opening a session in another repository and coming back; for the per-repository backlog tab; and for a removed session.
+
+<a id="task-45"></a>
+### #45: Named run configurations, with a split Run button to choose one
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** Run starts every one of the repository's run commands at once, so a command that is only wanted sometimes (tests, Storybook, the API against another environment) can't be added without starting it every time. Let a repository have several named run configurations, and make Run a split button: the main part starts the default configuration, and a connected chevron opens a menu of the others.
+**Decided:**
+- A configuration is a name and any number of run commands, started together. One of the repository's configurations is the default.
+- Named configurations were chosen over a "Starts with Run" checkbox on each command: more to build, but each set of commands starts with one click.
+**Wanted:**
+- Clicking Run starts the default configuration in the Run panel below the terminal. Its tooltip names the configuration and lists its commands.
+- The chevron opens a menu of all the repository's configurations, the default marked; choosing one starts it. It doesn't change the default.
+- Configurations are added, renamed, reordered and removed in the Run commands dialog on the repository's page, which also sets the default.
+- Existing repositories behave as before: their current commands become one configuration, the default.
+- The Run panel shows and starts only what was asked for. Stop, Restart and Stop all otherwise work as now.
+**To decide when planning:**
+- Whether configurations share commands. Recommended: the repository keeps one list of commands and a configuration picks from it, so a command used in two configurations is defined once and is the same tab in the panel. If each configuration had its own commands, two could use the same name for different things, and running commands are identified by session and name.
+- What starting a configuration does to commands already running from another one. Recommended: leave them running, as Run does today, and start only what isn't running. Two configurations that use the same port would then need the first one stopped by hand.
+- What happens when the default is removed. Recommended: the first remaining configuration becomes the default.
+**Where it is now:** `start_runs` in `commands.rs` starts every command of the repository, and would take a configuration; `restart_run` starts a single one by name. Commands are stored in the `run_commands` table and replaced as a whole on save (`set_run_commands` in `store.rs`). The button is in `TerminalView.vue`, the panel in `RunPanel.vue` (`startAll`), the editor in `RunCommandsDialog.vue`. `OpenMenu.vue` has the menu behavior to reuse. Needs a migration, so watch for another branch adding the same migration number.
+**Tests:** Rust tests for the migration (existing commands end up in one default configuration), for storing configurations, and for starting only the chosen one's commands; Vitest for the menu and the dialog's editing logic.
+Relates to #46 (header buttons colliding): the split button makes the terminal header slightly wider.
+
+<a id="task-46"></a>
+### #46: Keep header buttons from colliding when the window is narrow
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** The header rows hold more buttons than fit when the window is narrow or the sidebar is wide, and they collide. More are coming (the split Run button, #39's permission mode), so this needs a shared solution rather than trimming one header.
+**Cause, from the code:** each header is a single flex row whose buttons never shrink or wrap. Only the title gives way, and once it has shrunk to nothing the rest overflows. The window can be as narrow as 900px, and the sidebar takes up to 40% of that.
+**Headers affected:**
+- Terminal (`TerminalView.vue`): Sessions, Agent/Review, title, End/Start agent, Run, Open, Plan, Info.
+- Review (`ReviewView.vue`): Sessions, Agent/Review, title, Files/Conversation, Split/Inline, Submit review, Approve, Refresh.
+- Repository page (`App.vue`): name, Sessions, Backlog, Run commands, Repo settings, Remove, the waiting count, New feature.
+**Wanted:**
+- Nothing overlaps or is cut off at the minimum window size with the sidebar at its widest, and every action stays reachable.
+- The title keeps a readable minimum width.
+- It responds to the header's own width, not the window's, since the sidebar can be resized and collapsed.
+- The same approach in all three headers.
+**Suggested approach, to settle when planning:** in steps as the header narrows, first drop secondary buttons to icons only (keeping their tooltip and an accessible name), then move the least used ones into a "More" menu. CSS container queries cover the first step without measuring in code. Primary actions (Submit review, Approve, Run, New feature) keep their labels longest. Wrapping to a second row is simpler, but takes height from the terminal and resizes it.
+**Check:** in the running app at several widths with the sidebar wide, narrow and collapsed, including the longest states (draft counts, unanswered threads, plan count).
+
+<a id="task-47"></a>
+### #47: Let agents run the repository's run configurations through the app
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** Follow-up to #45. Agents tend to start the repository's apps on their own, in a background shell the app knows nothing about. The user can't stop those from the app, only by asking the agent, and the agent often ends just the shell: with Vite, the npm/pnpm command goes away and the Vite server stays, holding its port. Give agents tools to run the configurations the user allows, so what they start appears in the Run panel, can be stopped there by the user, and ends with everything it started.
+**Wanted:**
+- Each run configuration has an "Allow AI to call" checkbox in the Run commands dialog, off by default.
+- The app serves the agent tools to list the allowed configurations (names, folders and full commands), start one, stop it, and read its status and recent output. Without the output, an agent would have reason to start its own copy to see a build error or the port.
+- They run through the same `RunManager` as the Run button: one copy per session, the same tabs, Stop and Restart, the same Job Object. Starting one that is already running reports that rather than starting a second.
+- The agent chooses a configuration by name and can't pass or change a command. Configurations that aren't allowed are neither listed nor started.
+- Starting returns promptly rather than waiting for a server to exit.
+- The session's system prompt tells the agent to use these tools instead of starting the apps in its own shell, when the repository has allowed configurations.
+- What an agent starts shows in the Run panel without the user having clicked Run.
+**Limits:** this steers agents, it doesn't prevent them from starting a server in their own shell. Blocking that would need a hook that returns a decision, which the app doesn't do. Servers an agent still starts itself aren't in the app's job and remain its own to stop.
+**To decide when planning:**
+- Whether an agent may stop or restart something the user started. Recommended: yes for allowed configurations, since it needs to restart after some changes, with the panel showing it happened.
+- How much output to return, and whether the app has to start keeping it: check what the backend holds today, as output is sent to the frontend as events.
+- Whether the project manager gets the tools too. Recommended: feature sessions only at first.
+**Check first:** with the installed CLI, that an allow rule for these tools in the per-launch settings file stops permission prompts in every permission mode the app offers. The checkbox is the user's permission, so a prompt on every call would defeat it. #43 needs the same check.
+**Where it is now:** `mcp.rs` serves the app's tools, but only the project manager gets the MCP config (`commands.rs`), for `stage_session`, which feature sessions shouldn't get. #43 also needs tools served to feature sessions, so whichever is built first does that part.
+**Tests:** Rust tests that only allowed configurations are listed and started, that a second start doesn't duplicate, and that feature sessions don't get `stage_session`; Vitest for the checkbox.
+
+<a id="task-48"></a>
+### #48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** Stopping some run commands (seen with Vite) shows a prompt asking whether to stop, and nothing more happens until the app's timeout ends the process.
+**Likely cause, to confirm first:** Stop sends Ctrl+C and gives the command 5 seconds (`GRACE` in `run.rs`) before closing its job. On Windows, pnpm and npm are usually `.cmd` files run by `cmd.exe`. The server exits on Ctrl+C, but `cmd.exe` then asks "Terminate batch job (Y/N)?" and waits for an answer nobody gives, so every Stop takes the full 5 seconds. Closing the job does end everything, so this is a delay, not a leftover process.
+This is separate from an agent leaving Vite running (#47): there the agent ends only the shell and the server survives, with no job to catch it.
+**Wanted:**
+- Stopping such a command ends soon after the server itself has exited, without the user answering the prompt.
+- Commands that shut down cleanly on Ctrl+C (`dotnet watch`) still get their time to do so.
+- No process is left running, as now.
+- The same for Restart, Stop all and teardown. Stop all and teardown stop commands one at a time, so the delays add up there.
+**Options, to test against a real `pnpm dev`:**
+- Close the job as soon as only shells (`cmd.exe`, PowerShell, the console host) are left in it. Doesn't depend on the prompt's wording, which Windows translates; needs the job's process list.
+- Send a second Ctrl+C shortly after the first, or answer the prompt. Simpler, but a second Ctrl+C can cut short a server's clean shutdown.
+- A shorter grace period. Simplest, but it takes time away from every command.
+**Tests:** a regression test with a small `.cmd` file that runs a program ending on Ctrl+C, which Stop should end well within the grace period.
 
 ## Epics
 
