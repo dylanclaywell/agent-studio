@@ -29,6 +29,7 @@
 - [ ] [#37: macOS: list installed fonts with Core Text, with Mac monospace fallbacks](#task-37)
 - [ ] [#38: macOS: bundle a .app/.dmg and build it in the release workflow](#task-38)
 - [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
+- [ ] [#41: Edit a repository's default permission mode](#task-41)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -504,6 +505,22 @@ Tests: which mode a launch uses for each combination of picked and reported mode
 **Out of scope:** clicks from the Windows Action Center. The plugin only reports a click while the toast is on screen; more would need the app registered with Windows as a notification activator.
 **Tests:** Rust tests for the target of each kind of notice; Vitest for mapping a target to a view, including a missing session and one in another repository.
 * **Resolution:** Shipped. A click opens the session's terminal or review, or the repository's dashboard for a staged session. With unsaved review text it only brings the window forward. Clicks from the Action Center aren't reported on Windows.
+
+<a id="task-41"></a>
+### #41: Edit a repository's default permission mode
+* **Status:** TODO
+* **Created:** 2026-12-16
+* **Description:** Asked for 2026-12-16. New sessions and the project manager already fall back to the repository's `default_permission_mode`, then to `defaultMode` in the user's Claude settings (`modes::resolve`), but nothing in the app sets that column, so it is always empty.
+Decided:
+- Repository settings (`RepoSettingsDialog.vue`) gets a permission mode picker with the working modes, plus a "Use my Claude default" option that clears the repository's default.
+- The New Feature dialog starts on the repository's default; the user can still pick another mode for that session.
+- The project manager shares this default; it has no separate setting for now.
+- Existing feature sessions keep their mode. Changing one session's mode is task 39.
+To handle: the project manager's session is created once per repository and its mode is stored then (`pm::ensure_on`), so an existing project manager would never pick up a changed default.
+Proposed, to confirm when planning:
+- The project manager uses the current default the next time its terminal opens; a running one isn't touched.
+- If task 39 lets the user pick a mode for the project manager's own session, or restores its last reported mode, settle which wins over the repository default.
+Tests: setting and clearing the default, rejecting an unknown mode, a new session using it, and an existing project manager session picking up a change.
 
 ## Epics
 
