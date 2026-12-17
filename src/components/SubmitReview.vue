@@ -13,7 +13,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ submit: [summary: string]; cancel: [] }>();
 
-const summary = ref("");
+/** Kept by the parent as it's typed, so the text outlives this component. */
+const summary = defineModel<string>("summary", { required: true });
 const box = ref<HTMLTextAreaElement | null>(null);
 onMounted(async () => {
   await nextTick();

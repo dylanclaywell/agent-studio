@@ -28,7 +28,7 @@ import {
   type DiffLayout,
   type LineRange,
 } from "../review";
-import { reviewPlace } from "../reviewPlace";
+import { reviewPlace, type Composer } from "../reviewPlace";
 import DiffView from "./DiffView.vue";
 import ConversationView from "./ConversationView.vue";
 import { missedReplies } from "../conversation";
@@ -47,7 +47,7 @@ const emit = defineEmits<{ back: []; terminal: [] }>();
 
 // These outlive the view, so the review reopens where it was left. App.vue mounts a new
 // view for each session.
-const { view, selected, picked, range } = toRefs(reviewPlace(props.session.id));
+const { view, selected, picked, range, composer, threadComposer, submit } = toRefs(reviewPlace(props.session.id));
 
 const changes = ref<ChangeSet | null>(null);
 const error = ref<string | null>(null);
@@ -136,27 +136,23 @@ const missed = computed(() => missedReplies(comments.value));
 
 // Submitting: the drafts go to the agent as one message. The panel and the composer
 // share the space under the diff; opening one closes the other.
-const submitOpen = ref(false);
-/** Whether the open panel approves rather than asks for changes. */
-const approving = ref(false);
-const submitError = ref<string | null>(null);
-const submitBusy = ref(false);
 /** Shown after a review is sent, until the next comment is started. */
 const sent = ref<number | null>(null);
 
 function openSubmit(approve: boolean) {
-  approving.value = approve;
   composer.value = null;
-  submitError.value = null;
-  submitOpen.value = true;
+  // Switching between Submit and Approve keeps the message.
+  submit.value = { approve, body: submit.value?.body ?? "", error: null, busy: false };
 }
 
 async function submitReview(summary: string) {
-  submitBusy.value = true;
+  const s = submit.value;
+  if (!s) return;
+  s.busy = true;
   try {
-    const approve = approving.value;
+    const approve = s.approve;
     const res = await api.submitReview(props.session.id, summary.trim() || null, approve);
-    submitOpen.value = false;
+    if (submit.value === s) submit.value = null;
     // After approving, the user carries on with the agent in its terminal.
     if (approve) {
       emit("terminal");
@@ -165,13 +161,14 @@ async function submitReview(summary: string) {
     sent.value = res.review.commentIds.length;
     await loadComments();
   } catch (e) {
-    submitError.value = errorMessage(e);
+    s.error = errorMessage(e);
   } finally {
-    submitBusy.value = false;
+    s.busy = false;
   }
 }
 
 function showView(v: "files" | "conversation") {
+  if (v !== view.value) threadComposer.value = null;
   view.value = v;
   // A composer belongs to the view it was opened in.
   composer.value = null;
@@ -191,18 +188,8 @@ function showInDiff(c: ReviewComment) {
   };
 }
 
-/** The comment being written or edited, shown under the diff. */
-interface Composer {
-  /** Replying in a sent comment's thread, rather than writing or editing a draft. */
-  reply?: boolean;
-  comment: ReviewComment | null;
-  filePath: string;
-  side: CommentSide;
-  range: LineRange;
-}
-const composer = ref<Composer | null>(null);
-// Opens inside the diff under its lines. Outdated comments have none there; they're
-// answered and edited in the Conversation view.
+// The comment being written opens inside the diff under its lines. Outdated comments have
+// none there; they're answered and edited in the Conversation view.
 const inlineComposer = computed(() => {
   const c = composer.value;
   if (!c || c.filePath !== selected.value || c.comment?.outdated) return null;
@@ -212,49 +199,59 @@ const inlineComposer = computed(() => {
     commentId: c.comment?.id ?? null,
     side: c.side,
     range: c.range,
-    initialBody: mode === "edit" ? (c.comment?.body ?? "") : "",
-    error: composerError.value,
-    busy: composerBusy.value,
+    body: c.body,
+    error: c.error,
+    busy: c.busy,
   };
 });
 const conversation = ref<InstanceType<typeof ConversationView> | null>(null);
 /** A comment, reply or review is being written, which leaving this view would lose. */
 const writing = computed(
-  () => composer.value !== null || submitOpen.value || (conversation.value?.composing ?? false),
+  () => composer.value !== null || submit.value !== null || (conversation.value?.composing ?? false),
 );
 defineExpose({ writing });
-const composerError = ref<string | null>(null);
-const composerBusy = ref(false);
+
+/** Opens a composer in place of any other. Asking for the one already open keeps its text. */
+function openComposer(next: Omit<Composer, "body" | "error" | "busy">, body = "") {
+  submit.value = null;
+  const c = composer.value;
+  if (
+    c &&
+    c.reply === next.reply &&
+    c.comment?.id === next.comment?.id &&
+    c.filePath === next.filePath &&
+    c.side === next.side &&
+    c.range.startLine === next.range.startLine &&
+    c.range.endLine === next.range.endLine
+  ) {
+    return;
+  }
+  composer.value = { ...next, body, error: null, busy: false };
+}
 
 function startComment(side: CommentSide, range: LineRange) {
   if (!selected.value) return;
-  composerError.value = null;
-  submitOpen.value = false;
   sent.value = null;
-  composer.value = { comment: null, filePath: selected.value, side, range };
+  openComposer({ reply: false, comment: null, filePath: selected.value, side, range });
 }
 
 function openComment(c: ReviewComment) {
-  composerError.value = null;
-  submitOpen.value = false;
-  composer.value = {
-    comment: c,
-    filePath: c.filePath,
-    side: c.side,
-    range: { startLine: c.startLine, endLine: c.endLine },
-  };
+  const range = { startLine: c.startLine, endLine: c.endLine };
+  openComposer({ reply: false, comment: c, filePath: c.filePath, side: c.side, range }, c.body);
 }
 
 async function composerAction(action: () => Promise<unknown>) {
-  composerBusy.value = true;
+  const c = composer.value;
+  if (!c) return;
+  c.busy = true;
   try {
     await action();
-    composer.value = null;
+    if (composer.value === c) composer.value = null;
     await loadComments();
   } catch (e) {
-    composerError.value = errorMessage(e);
+    c.error = errorMessage(e);
   } finally {
-    composerBusy.value = false;
+    c.busy = false;
   }
 }
 
@@ -280,15 +277,8 @@ function deleteComment() {
 
 /** Opens a reply under a sent comment's thread. */
 function startReply(c: ReviewComment) {
-  composerError.value = null;
-  submitOpen.value = false;
-  composer.value = {
-    reply: true,
-    comment: c,
-    filePath: c.filePath,
-    side: c.side,
-    range: { startLine: c.startLine, endLine: c.endLine },
-  };
+  const range = { startLine: c.startLine, endLine: c.endLine };
+  openComposer({ reply: true, comment: c, filePath: c.filePath, side: c.side, range });
 }
 
 async function resolveComment(c: ReviewComment) {
@@ -323,6 +313,10 @@ watch(selected, (path) => {
 });
 
 onMounted(reload);
+// A save started before the review was closed refreshes only the closed one, so when it
+// finishes the comments are loaded here too.
+const saving = () => [composer.value, threadComposer.value, submit.value].some((w) => w?.busy);
+if (saving()) watch(saving, () => loadComments(), { once: true });
 // A load still running must not change the place under a review opened since.
 onBeforeUnmount(() => latest++);
 // A turn ending (or any status change) may have changed files.
@@ -428,7 +422,7 @@ const STATUS_COLORS: Record<string, string> = {
       </div>
       <button
         class="inline-flex shrink-0 items-center gap-1 rounded bg-accent font-medium hover:bg-accent-strong px-2 py-1 text-xs text-accent-ink disabled:opacity-40"
-        :disabled="!counts.toSend || submitBusy"
+        :disabled="!counts.toSend || submit?.busy"
         :title="counts.toSend ? 'Send the draft comments to the agent as one message' : 'No draft comments to send'"
         @click="openSubmit(false)"
       >
@@ -436,7 +430,7 @@ const STATUS_COLORS: Record<string, string> = {
       </button>
       <button
         class="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-400 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:border-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950"
-        :disabled="submitBusy"
+        :disabled="submit?.busy"
         title="Tell the agent the changes are approved (any drafts go with it as suggestions)"
         @click="openSubmit(true)"
       >
@@ -479,14 +473,15 @@ const STATUS_COLORS: Record<string, string> = {
         @open-terminal="emit('terminal')"
       />
       <SubmitReview
-        v-if="submitOpen"
-        :approve="approving"
+        v-if="submit"
+        v-model:summary="submit.body"
+        :approve="submit.approve"
         :to-send="counts.toSend"
         :outdated="counts.outdated"
-        :error="submitError"
-        :busy="submitBusy"
+        :error="submit.error"
+        :busy="submit.busy"
         @submit="submitReview"
-        @cancel="submitOpen = false"
+        @cancel="submit = null"
       />
     </div>
     <div v-else class="flex min-h-0 flex-1">
@@ -606,6 +601,7 @@ const STATUS_COLORS: Record<string, string> = {
             @reply="startReply"
             @open-terminal="emit('terminal')"
             :composer="inlineComposer"
+            @composer-input="(body: string) => composer && (composer.body = body)"
             @composer-save="saveComment"
             @composer-delete="deleteComment"
             @composer-cancel="composer = null"
@@ -613,15 +609,16 @@ const STATUS_COLORS: Record<string, string> = {
         </template>
         <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-ink-500">Pick a file.</p>
         <SubmitReview
-          v-if="submitOpen"
+          v-if="submit"
           class="mt-auto"
-          :approve="approving"
+          v-model:summary="submit.body"
+          :approve="submit.approve"
           :to-send="counts.toSend"
           :outdated="counts.outdated"
-          :error="submitError"
-          :busy="submitBusy"
+          :error="submit.error"
+          :busy="submit.busy"
           @submit="submitReview"
-          @cancel="submitOpen = false"
+          @cancel="submit = null"
         />
       </section>
     </div>

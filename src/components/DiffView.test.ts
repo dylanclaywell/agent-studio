@@ -12,8 +12,17 @@ vi.mock("../settings", () => ({ isDark: ref(false), accentColors: ref({ base: "#
 
 // Anything Monaco hands back that the view only calls into: every property, call or
 // `new` returns the stub again.
+const layout = { contentLeft: 0, contentWidth: 800, verticalScrollbarWidth: 10 };
+/** The composers and cards put over the code, by widget id. */
+const widgets = new Map<string, HTMLElement>();
 const stub: any = new Proxy(function () {}, {
-  get: (_t, p) => (p === "then" ? undefined : stub),
+  get: (_t, p) => {
+    if (p === "then") return undefined;
+    if (p === "getLayoutInfo") return () => layout;
+    if (p === "addOverlayWidget") return (w: any) => void widgets.set(w.getId(), w.getDomNode());
+    if (p === "removeOverlayWidget") return (w: any) => void widgets.delete(w.getId());
+    return stub;
+  },
   apply: () => stub,
   construct: () => stub,
 });
@@ -78,8 +87,10 @@ afterEach(() => {
   fileDiff.mockReset();
 });
 
-function mount() {
-  const props = reactive({ file: file("a.ts"), version: 0 });
+type Composer = InstanceType<typeof DiffView>["$props"]["composer"];
+
+function mount(composer: Composer = null) {
+  const props = reactive({ file: file("a.ts"), version: 0, composer });
   const root = document.createElement("div");
   document.body.append(root);
   const app = createApp({
@@ -91,7 +102,8 @@ function mount() {
         range: { kind: "all" },
         version: props.version,
         comments: [],
-        composer: null,
+        composer: props.composer,
+        onComposerInput: (body: string) => (props.composer!.body = body),
       }),
   });
   app.mount(root);
@@ -155,6 +167,29 @@ describe("DiffView", () => {
     expect(fileDiff).toHaveBeenCalledTimes(2);
     expect(root.textContent).not.toContain("Loading");
     expect(host().style.display).toBe("");
+  });
+
+  it("keeps the text being typed while the same file reloads", async () => {
+    fileDiff.mockImplementation(async (_s: string, path: string) => text(path));
+    const { props } = mount({
+      mode: "new",
+      commentId: null,
+      side: "modified",
+      range: { startLine: 1, endLine: 1 },
+      body: "",
+      error: null,
+      busy: false,
+    });
+    await settle();
+    const box = () => widgets.get("agent-studio.comment-composer")!.querySelector("textarea")!;
+    const first = box();
+    first.value = "half a thought";
+    first.dispatchEvent(new Event("input"));
+    await settle();
+    props.version += 1;
+    await settle();
+    expect(box()).not.toBe(first);
+    expect(box().value).toBe("half a thought");
   });
 
   it("hides the editor for a binary file after a text one", async () => {

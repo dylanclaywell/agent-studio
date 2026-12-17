@@ -2,7 +2,7 @@
 // Where a reopened review returns to, and whether it holds unsaved text, which keeps a
 // notification click from leaving it.
 import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dropReviewPlace } from "../reviewPlace";
 import { rangeKey } from "../review";
 import type { ReviewRange, Session } from "../types";
@@ -28,6 +28,7 @@ const commit = { sha: "abc123", shortSha: "abc", subject: "one" };
 let commits = [commit];
 /** The changed files in each range. */
 let files: Record<string, string[]> = {};
+let comments = [comment];
 /** Set to make the loads started meanwhile wait for it. */
 let held: Promise<void> | null = null;
 const api = {
@@ -36,7 +37,11 @@ const api = {
     await held;
     return { mergeBase: "0123456789", files: (files[rangeKey(r)] ?? []).map(file) };
   },
-  listComments: async () => [comment],
+  listComments: async () => comments,
+  addComment: vi.fn(async (..._: unknown[]) => {}),
+  editComment: vi.fn(async (..._: unknown[]) => {}),
+  replyToComment: vi.fn(async (..._: unknown[]) => {}),
+  submitReview: vi.fn(async (..._: unknown[]) => ({ review: { commentIds: [] } })),
   listReviews: async () => [{ id: "rev", commentIds: ["c"], summary: null, createdAt: "2026-01-01T00:00:00Z" }],
 };
 vi.mock("../api", () => ({ api, errorMessage: (e: unknown) => String(e) }));
@@ -44,19 +49,31 @@ vi.mock("./OutboxBanner.vue", () => ({ default: { render: () => null } }));
 // The diff and the thread cards, as what they show and the buttons that start writing.
 vi.mock("./DiffView.vue", () => ({
   default: defineComponent({
-    props: ["file", "range"],
-    emits: ["comment", "composerCancel"],
+    inheritAttrs: false,
+    props: ["file", "range", "composer"],
+    emits: ["comment", "open", "reply", "composerInput", "composerSave", "composerCancel"],
     setup: (props, { emit }) => () => [
       h("output", `${rangeKey(props.range)} ${props.file.path}`),
       h("button", { onClick: () => emit("comment", "modified", { startLine: 1, endLine: 1 }) }, "Comment"),
+      h("button", { onClick: () => emit("open", comment) }, "Edit in diff"),
+      h("button", { onClick: () => emit("reply", comment) }, "Reply in diff"),
       h("button", { onClick: () => emit("composerCancel") }, "Cancel comment"),
+      h("button", { onClick: () => emit("composerSave", props.composer.body) }, "Save comment"),
+      props.composer &&
+        h("textarea", {
+          value: props.composer.body,
+          onInput: (e: Event) => emit("composerInput", (e.target as HTMLTextAreaElement).value),
+        }),
     ],
   }),
 }));
 vi.mock("./ThreadCard.vue", () => ({
   default: defineComponent({
     props: ["comment", "options"],
-    setup: (props) => () => h("button", { onClick: () => props.options.reply() }, "Reply"),
+    setup: (props) => () => [
+      h("button", { onClick: () => props.options.reply() }, "Reply"),
+      h("button", { onClick: () => props.options.actions.edit() }, "Edit"),
+    ],
   }),
 }));
 
@@ -99,6 +116,7 @@ async function pickInCommit() {
 }
 
 beforeEach(async () => {
+  comments = [comment];
   commits = [commit];
   files = { all: ["a.ts", "b.ts", "c.ts"], uncommitted: ["c.ts"], "commit:abc123": ["a.ts", "b.ts"] };
   open();
@@ -173,6 +191,106 @@ it("starts afresh once the session's place is dropped", async () => {
   dropReviewPlace("s");
   open();
   await shows("uncommitted c.ts");
+});
+
+const box = () => root.querySelector("textarea");
+async function type(text: string) {
+  await vi.waitFor(() => expect(box()).not.toBeNull());
+  box()!.value = text;
+  box()!.dispatchEvent(new Event("input"));
+  await nextTick();
+}
+async function reopen() {
+  close();
+  open();
+  await vi.waitFor(() => expect(button("Comment") ?? button("Reply") ?? box()).toBeTruthy());
+}
+
+describe("text being typed", () => {
+  // The comment's file is the one shown.
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    pick("all");
+    await shows("all c.ts");
+    root.querySelector<HTMLElement>('button[title="a.ts"]')!.click();
+    await shows("all a.ts");
+  });
+
+  it.each(["Comment", "Edit in diff", "Reply in diff"])("is kept after leaving: %s", async (start) => {
+    await press(start);
+    expect(box()!.value).toBe(start === "Edit in diff" ? "why?" : "");
+    await type("half a thought");
+    await reopen();
+    await vi.waitFor(() => expect(box()?.value).toBe("half a thought"));
+    await press("Save comment");
+    await vi.waitFor(() => expect(box()).toBeNull());
+    const saved = { Comment: api.addComment, "Edit in diff": api.editComment, "Reply in diff": api.replyToComment }[start]!;
+    expect(saved).toHaveBeenCalledOnce();
+    expect(JSON.stringify(saved.mock.calls[0])).toContain("half a thought");
+    await reopen();
+    await shows("all a.ts");
+    expect(box()).toBeNull();
+  });
+
+  it.each(["Reply", "Edit"])("is kept after leaving the Conversation view: %s", async (start) => {
+    await press("Conversation");
+    await press(start);
+    expect(box()!.value).toBe(start === "Edit" ? "why?" : "");
+    await type("half a thought");
+    await reopen();
+    await vi.waitFor(() => expect(box()?.value).toBe("half a thought"));
+    await press(start === "Edit" ? "Save" : "Send reply");
+    await vi.waitFor(() => expect(box()).toBeNull());
+    const saved = start === "Edit" ? api.editComment : api.replyToComment;
+    expect(JSON.stringify(saved.mock.calls[0])).toContain("half a thought");
+  });
+
+  it("is kept in the submit panel after leaving, and across the tabs", async () => {
+    await press("Approve");
+    await type("nice work");
+    await reopen();
+    await vi.waitFor(() => expect(box()?.value).toBe("nice work"));
+    await press("Conversation");
+    await vi.waitFor(() => expect(box()?.value).toBe("nice work"));
+    await press("Cancel");
+    expect(box()).toBeNull();
+    await press("Approve");
+    expect(box()!.value).toBe("");
+  });
+
+  it("is gone once cancelled", async () => {
+    await press("Comment");
+    await type("never mind");
+    await press("Cancel comment");
+    await reopen();
+    await shows("all a.ts");
+    expect(box()).toBeNull();
+  });
+
+  it("stays when the same lines are asked for again", async () => {
+    await press("Comment");
+    await type("half a thought");
+    await press("Comment");
+    expect(box()!.value).toBe("half a thought");
+  });
+
+  it("is still being sent when the review is reopened meanwhile", async () => {
+    let finish = () => {};
+    api.replyToComment.mockReturnValueOnce(new Promise<void>((r) => (finish = r)));
+    await press("Conversation");
+    await press("Reply");
+    await type("answer");
+    await press("Send reply");
+    await reopen();
+    await vi.waitFor(() => expect(button("Send reply")?.disabled).toBe(true));
+    comments = [comment, { ...comment, id: "d", status: "draft" }];
+    finish();
+    await vi.waitFor(() => expect(box()).toBeNull());
+    // What was saved shows here too.
+    await vi.waitFor(() =>
+      expect([...root.querySelectorAll("button")].filter((b) => b.textContent === "Reply")).toHaveLength(2),
+    );
+  });
 });
 
 it("holds a comment being written until it's cancelled", async () => {

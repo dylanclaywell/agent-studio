@@ -36,7 +36,8 @@ const props = defineProps<{
     commentId: string | null;
     side: CommentSide;
     range: LineRange;
-    initialBody: string;
+    /** Its text, kept by the review screen as it's typed. */
+    body: string;
     error: string | null;
     busy: boolean;
   } | null;
@@ -52,6 +53,7 @@ const emit = defineEmits<{
   resolve: [comment: ReviewComment];
   /** Answer in a sent comment's thread. */
   reply: [comment: ReviewComment];
+  composerInput: [body: string];
   composerSave: [body: string];
   composerDelete: [];
   composerCancel: [];
@@ -227,7 +229,7 @@ let open: {
   zoneId: string;
   app: App;
   observer: ResizeObserver;
-  state: { error: string | null; busy: boolean };
+  state: { body: string; error: string | null; busy: boolean };
 } | null = null;
 
 const composerKey = (c: NonNullable<typeof props.composer>) =>
@@ -245,8 +247,11 @@ function closeComposer() {
 
 /** Opens the composer the props describe (closing any other), or just closes it. */
 function renderComposer() {
-  closeComposer();
   const c = props.composer;
+  // A reload of the diff draws the same composer again, perhaps mid-sentence.
+  const typing = c && open?.key === composerKey(c) ? open.node.querySelector("textarea") : null;
+  const caret = typing && ([typing.selectionStart, typing.selectionEnd] as const);
+  closeComposer();
   const s = sides.find((x) => x.side === c?.side);
   if (!c || !s || !s.editor.getModel()) return;
 
@@ -255,14 +260,18 @@ function renderComposer() {
   node.style.visibility = "hidden";
   keepWheelInside(node);
   fitCard(s.editor, node);
-  const state = reactive({ error: c.error, busy: c.busy });
+  const state = reactive({ body: c.body, error: c.error, busy: c.busy });
   const app = createApp({
     render: () =>
       h(InlineComposer, {
         where: linesLabel(c.range),
         mode: c.mode,
         tone: statusLook(props.comments.find((x) => x.id === c.commentId)?.status ?? "submitted").tone,
-        initialBody: c.initialBody,
+        body: state.body,
+        "onUpdate:body": (body: string) => {
+          state.body = body;
+          emit("composerInput", body);
+        },
         error: state.error,
         busy: state.busy,
         onSave: (body: string) => emit("composerSave", body),
@@ -290,7 +299,7 @@ function renderComposer() {
         // A hidden text box can't take focus, so it's focused once it's first shown.
         const box = node.querySelector("textarea");
         box?.focus({ preventScroll: true });
-        box?.setSelectionRange(box.value.length, box.value.length);
+        box?.setSelectionRange(...(caret ?? ([box.value.length, box.value.length] as const)));
       }
     },
   };

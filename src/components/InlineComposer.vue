@@ -13,13 +13,13 @@ const props = defineProps<{
   mode: "new" | "edit" | "reply";
   /** The thread's colour, for a reply (see statusLook). */
   tone?: string;
-  initialBody: string;
   error: string | null;
   busy: boolean;
 }>();
 const emit = defineEmits<{ save: [body: string]; delete: []; cancel: [] }>();
 
-const body = ref(props.initialBody);
+/** Kept by the parent as it's typed, so the text outlives this component. */
+const body = defineModel<string>("body", { required: true });
 const box = ref<HTMLTextAreaElement | null>(null);
 onMounted(async () => {
   await nextTick();

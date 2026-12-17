@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, toRefs } from "vue";
 import { api, errorMessage } from "../api";
 import { conversation, missedReplies, shownThreads, type ThreadFilter } from "../conversation";
 import { linesLabel, statusLook, timeAgo } from "../review";
+import { reviewPlace } from "../reviewPlace";
 import { CommentMenu, type CardOptions } from "../threadCard";
 import type { Review, ReviewComment } from "../types";
 import InlineComposer from "./InlineComposer.vue";
@@ -58,27 +59,26 @@ async function act(action: () => Promise<unknown>) {
   }
 }
 
-/** Replying in a thread, or editing a draft, under its card. */
-const composer = ref<{ id: string; mode: "reply" | "edit" } | null>(null);
+/** Replying in a thread, or editing a draft, under its card. Outlives the view. */
+const { threadComposer: composer } = toRefs(reviewPlace(props.sessionId));
 defineExpose({ composing: computed(() => composer.value !== null) });
-const composerError = ref<string | null>(null);
-const composerBusy = ref(false);
 
 function openComposer(c: ReviewComment, mode: "reply" | "edit") {
-  composerError.value = null;
-  composer.value = { id: c.id, mode };
+  composer.value = { id: c.id, mode, body: mode === "edit" ? c.body : "", error: null, busy: false };
 }
 
 async function composerAction(action: () => Promise<unknown>) {
-  composerBusy.value = true;
+  const c = composer.value;
+  if (!c) return;
+  c.busy = true;
   try {
     await action();
-    composer.value = null;
+    if (composer.value === c) composer.value = null;
     emit("changed");
   } catch (e) {
-    composerError.value = errorMessage(e);
+    c.error = errorMessage(e);
   } finally {
-    composerBusy.value = false;
+    c.busy = false;
   }
 }
 
@@ -201,26 +201,26 @@ function where(c: ReviewComment): string {
           class="mb-1 max-h-40 overflow-auto rounded border border-ink-200 bg-ink-50 px-2 py-1 font-mono text-xs dark:border-ink-800 dark:bg-ink-950"
         >{{ c.codeSnippet }}</pre>
         <InlineComposer
-          v-if="isComposing(c, 'edit')"
+          v-if="composer && isComposing(c, 'edit')"
+          v-model:body="composer.body"
           mode="edit"
           :where="where(c)"
-          :initial-body="c.body"
-          :error="composerError"
-          :busy="composerBusy"
+          :error="composer.error"
+          :busy="composer.busy"
           @save="(body: string) => save(c, body)"
           @delete="composerAction(() => api.deleteComment(c.id))"
           @cancel="composer = null"
         />
         <ThreadCard v-else :comment="c" :options="options(c)" />
         <InlineComposer
-          v-if="isComposing(c, 'reply')"
+          v-if="composer && isComposing(c, 'reply')"
+          v-model:body="composer.body"
           class="mt-1"
           mode="reply"
           :where="where(c)"
           :tone="statusLook(c.status).tone"
-          initial-body=""
-          :error="composerError"
-          :busy="composerBusy"
+          :error="composer.error"
+          :busy="composer.busy"
           @save="(body: string) => save(c, body)"
           @cancel="composer = null"
         />
