@@ -373,3 +373,60 @@ describe("a comment whose file leaves the changes", () => {
     await vi.waitFor(() => expect(button("Discard")).toBeUndefined());
   });
 });
+
+describe("More, for a narrow header", () => {
+  const more = () =>
+    [...root.querySelectorAll<HTMLElement>("header [aria-haspopup=menu]")].find((b) => b.textContent?.includes("More"))!;
+  async function items() {
+    if (more().getAttribute("aria-expanded") !== "true") more().click();
+    await nextTick();
+    return [...root.querySelectorAll<HTMLElement>("header [role=menu] button")];
+  }
+  const labels = async () =>
+    (await items()).map((e) => `${e.textContent?.trim()}${e.getAttribute("aria-checked") === "true" ? " *" : ""}`);
+  async function choose(label: string) {
+    (await items()).find((e) => e.textContent?.trim().startsWith(label))!.click();
+    await nextTick();
+  }
+  afterEach(() => localStorage.clear());
+
+  it("switches the layout and the view, marking the current ones", async () => {
+    await choose("Split");
+    expect(await labels()).toEqual(["Files *", "Conversation", "Split *", "Inline", "Refresh"]);
+    await choose("Inline");
+    expect(await labels()).toEqual(["Files *", "Conversation", "Split", "Inline *", "Refresh"]);
+    await choose("Conversation");
+    expect(diff()).toBeUndefined();
+    // The layout is the diff's, so it's only offered with the files.
+    expect(await labels()).toEqual(["Files", "Conversation *", "Refresh"]);
+    await choose("Files");
+    await shows("uncommitted c.ts");
+  });
+
+  it("groups what is a choice of one, apart from the rest", async () => {
+    await items();
+    const groups = [...root.querySelectorAll("header [role=menu] [role=group]")].map((g) => [
+      g.getAttribute("aria-label"),
+      ...[...g.querySelectorAll("[role=menuitemradio]")].map((e) => e.textContent?.trim()),
+    ]);
+    expect(groups).toEqual([
+      ["Show", "Files", "Conversation"],
+      ["Diff layout", "Split", "Inline"],
+    ]);
+    expect([...root.querySelectorAll("header [role=menuitem]")].map((e) => e.textContent?.trim())).toEqual(["Refresh"]);
+  });
+
+  it("refreshes", async () => {
+    files.uncommitted = ["b.ts"];
+    await choose("Refresh");
+    await shows("uncommitted b.ts");
+  });
+
+  it("shows how many threads went unanswered", async () => {
+    expect(more().textContent?.trim()).toBe("More");
+    comments = [{ ...comment, status: "submitted", missedReply: true }];
+    await choose("Refresh");
+    await vi.waitFor(() => expect(more().textContent).toMatch(/More\s*1/));
+    expect((await labels())[1]).toBe("Conversation (1)");
+  });
+});

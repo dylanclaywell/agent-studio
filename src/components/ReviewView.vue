@@ -36,8 +36,20 @@ import { missedReplies } from "../conversation";
 import SubmitReview from "./SubmitReview.vue";
 import OutboxBanner from "./OutboxBanner.vue";
 import { onSessionEvent } from "../sessionEvents";
-import { ArrowLeft, Check, ExternalLink, RefreshCw, Send } from "@lucide/vue";
+import {
+  ArrowLeft,
+  Check,
+  Columns2,
+  Ellipsis,
+  ExternalLink,
+  Files,
+  MessagesSquare,
+  RefreshCw,
+  Rows2,
+  Send,
+} from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
+import HeaderMenu, { type HeaderMenuChoice, type HeaderMenuItem } from "./HeaderMenu.vue";
 import ResizeHandle from "./ResizeHandle.vue";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 
@@ -183,6 +195,46 @@ function showView(v: "files" | "conversation") {
   // A composer belongs to the view it was opened in.
   composer.value = null;
 }
+
+// The header gives way in steps as it narrows, as the terminal's does (TerminalView.vue):
+// secondary buttons drop to their icons, then move into More, the view switch last.
+const ICON_ONLY = "@max-[1020px]/header:sr-only";
+const ICON = "hidden size-3.5 @max-[1020px]/header:block";
+const ONLY_NARROWEST = "@min-[630px]/header:hidden";
+const VIEWS = [
+  { id: "files", label: "Files", icon: Files, title: "The changed files and their diffs" },
+  {
+    id: "conversation",
+    label: "Conversation",
+    icon: MessagesSquare,
+    title: "Every review and comment thread of the session",
+  },
+] as const;
+const LAYOUTS = [
+  { id: "split", label: "Split", icon: Columns2, title: "Side by side" },
+  { id: "inline", label: "Inline", icon: Rows2, title: "One column, removed lines above added ones" },
+] as const;
+const missedTitle = computed(() => `${missed.value.length} thread(s) the agent's turn ended without answering`);
+const moreChoices = computed<HeaderMenuChoice[]>(() => {
+  const views = {
+    label: "Show",
+    class: ONLY_NARROWEST,
+    items: VIEWS.map((v) => ({
+      ...v,
+      label: v.id === "conversation" && missed.value.length ? `${v.label} (${missed.value.length})` : v.label,
+      checked: view.value === v.id,
+      run: () => showView(v.id),
+    })),
+  };
+  const layouts = {
+    label: "Diff layout",
+    items: LAYOUTS.map((l) => ({ ...l, checked: layout.value === l.id, run: () => setLayout(l.id) })),
+  };
+  return view.value === "files" ? [views, layouts] : [views];
+});
+const moreItems: HeaderMenuItem[] = [
+  { label: "Refresh", title: "Reload the changes", icon: RefreshCw, run: reload },
+];
 
 /** Lines DiffView scrolls to once their file is open; `n` tells requests apart. */
 const reveal = ref<{ n: number; path: string; side: CommentSide; range: LineRange } | null>(null);
@@ -378,16 +430,23 @@ const STATUS_COLORS: Record<string, string> = {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <header class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 dark:border-ink-800">
+    <!-- Above the content below (isolated, for the editor's own z-indexes), so the menu covers it. -->
+    <div class="@container/header relative z-1 shrink-0">
+    <header
+      class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 @max-[830px]/header:gap-2 @max-[830px]/header:px-3 dark:border-ink-800"
+    >
       <button
-        class="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+        class="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+        title="Back to the sessions list"
         @click="emit('back')"
       >
-        <ArrowLeft class="size-3.5" /> Sessions
+        <ArrowLeft class="size-3.5" /> <span class="@max-[890px]/header:sr-only">Sessions</span>
       </button>
       <SessionTabs current="review" @agent="emit('terminal')" />
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-base font-semibold">Review · {{ session.branchName }}</h1>
+        <h1 class="truncate text-base font-semibold">
+          <span class="@max-[740px]/header:sr-only">Review · </span>{{ session.branchName }}
+        </h1>
         <p class="truncate text-xs text-ink-500">
           {{ session.status }} ·
           <template v-if="range.kind === 'uncommitted'">uncommitted, against HEAD</template>
@@ -406,20 +465,23 @@ const STATUS_COLORS: Record<string, string> = {
           </template>
         </p>
       </div>
-      <div class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700">
+      <div
+        class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs @max-[630px]/header:hidden dark:border-ink-700"
+      >
         <button
-          v-for="v in (['files', 'conversation'] as const)"
-          :key="v"
-          class="px-2 py-1"
-          :class="view === v ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
-          :title="v === 'files' ? 'The changed files and their diffs' : 'Every review and comment thread of the session'"
-          @click="showView(v)"
+          v-for="v in VIEWS"
+          :key="v.id"
+          class="inline-flex min-h-6 items-center gap-1 px-2 py-1"
+          :class="view === v.id ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+          :title="v.title"
+          :aria-pressed="view === v.id"
+          @click="showView(v.id)"
         >
-          {{ v === "files" ? "Files" : "Conversation" }}
+          <component :is="v.icon" :class="ICON" /> <span :class="ICON_ONLY">{{ v.label }}</span>
           <span
-            v-if="v === 'conversation' && missed.length"
-            class="ml-0.5 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
-            :title="`${missed.length} thread(s) the agent's turn ended without answering`"
+            v-if="v.id === 'conversation' && missed.length"
+            class="rounded bg-amber-100 px-1 text-[10px] leading-4 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+            :title="missedTitle"
           >
             {{ missed.length }}
           </span>
@@ -427,17 +489,18 @@ const STATUS_COLORS: Record<string, string> = {
       </div>
       <div
         v-if="view === 'files'"
-        class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700"
+        class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs @max-[830px]/header:hidden dark:border-ink-700"
       >
         <button
-          v-for="l in (['split', 'inline'] as const)"
-          :key="l"
-          class="px-2 py-1"
-          :class="layout === l ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
-          :title="l === 'split' ? 'Side by side' : 'One column, removed lines above added ones'"
-          @click="setLayout(l)"
+          v-for="l in LAYOUTS"
+          :key="l.id"
+          class="inline-flex min-h-6 items-center gap-1 px-2 py-1"
+          :class="layout === l.id ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+          :title="l.title"
+          :aria-pressed="layout === l.id"
+          @click="setLayout(l.id)"
         >
-          {{ l === "split" ? "Split" : "Inline" }}
+          <component :is="l.icon" :class="ICON" /> <span :class="ICON_ONLY">{{ l.label }}</span>
         </button>
       </div>
       <button
@@ -457,14 +520,25 @@ const STATUS_COLORS: Record<string, string> = {
         <Check class="size-3.5" /> Approve
       </button>
       <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 disabled:opacity-50 dark:border-ink-700 dark:hover:bg-ink-800"
+        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 disabled:opacity-50 @max-[830px]/header:hidden dark:border-ink-700 dark:hover:bg-ink-800"
         :disabled="loading"
         title="Reload the changes"
         @click="reload"
       >
-        <RefreshCw class="size-3.5" /> Refresh
+        <RefreshCw class="size-3.5" /> <span :class="ICON_ONLY">Refresh</span>
       </button>
+      <HeaderMenu
+        class="@min-[830px]/header:hidden"
+        label="More"
+        title="More: how the changes are shown, refresh"
+        :icon="Ellipsis"
+        icon-only
+        :choices="moreChoices"
+        :items="moreItems"
+        :badge="missed.length ? { text: String(missed.length), title: missedTitle, class: ONLY_NARROWEST } : undefined"
+      />
     </header>
+    </div>
 
     <p v-if="error" class="px-6 py-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <p
@@ -502,7 +576,7 @@ const STATUS_COLORS: Record<string, string> = {
 
     <OutboxBanner :session-id="session.id" />
 
-    <div v-if="view === 'conversation'" class="flex min-h-0 flex-1 flex-col">
+    <div v-if="view === 'conversation'" class="isolate flex min-h-0 flex-1 flex-col">
       <ConversationView
         :session-id="session.id"
         :reviews="reviews"
@@ -523,7 +597,7 @@ const STATUS_COLORS: Record<string, string> = {
         @cancel="submit = null"
       />
     </div>
-    <div v-else class="flex min-h-0 flex-1">
+    <div v-else class="isolate flex min-h-0 flex-1">
       <div
         class="flex shrink-0 flex-col border-r border-ink-200 dark:border-ink-800"
         :style="{ width: `${filesWidth.width.value}px`, maxWidth: 'calc(100% - 20rem)' }"
