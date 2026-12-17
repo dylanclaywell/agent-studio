@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::json;
@@ -39,11 +39,30 @@ struct Terminal {
     /// everything it started. Dropping it ends them all.
     #[cfg(windows)]
     job: Option<crate::job::Job>,
+    /// The process started in the terminal.
+    #[cfg(windows)]
+    process_id: Option<u32>,
     /// Set once the process has ended and `on_exit` has run.
     ended: Arc<(Mutex<bool>, Condvar)>,
     /// Set as soon as the process has ended. `ended` waits for the terminal to close
     /// as well, so it can't be awaited while the terminal is held open.
     exited: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Terminal {
+    /// See [`crate::job::only_cmd_left`]; false when the processes can't be listed.
+    #[cfg(windows)]
+    fn only_cmd_left(&self) -> bool {
+        match (&self.job, self.process_id) {
+            (Some(job), Some(top)) => job.processes().is_ok_and(|p| crate::job::only_cmd_left(&p, top)),
+            _ => false,
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn only_cmd_left(&self) -> bool {
+        false
+    }
 }
 
 impl TerminalManager {
@@ -127,6 +146,8 @@ impl TerminalManager {
         // the output open after the process ends.
         drop(pair.slave);
         let killer = child.clone_killer();
+        #[cfg(windows)]
+        let process_id = child.process_id();
         let reader = pair.master.try_clone_reader().map_err(pty_error)?;
         let writer = pair.master.take_writer().map_err(pty_error)?;
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
@@ -141,6 +162,8 @@ impl TerminalManager {
                 killer,
                 #[cfg(windows)]
                 job,
+                #[cfg(windows)]
+                process_id,
                 ended: ended.clone(),
                 exited: exited.clone(),
             },
@@ -227,14 +250,15 @@ impl TerminalManager {
 
     /// Stops a terminal's process the way Ctrl+C would, so a dev server shuts down
     /// cleanly, and closes the terminal if it's still running after `grace` (which, for
-    /// one opened in a job, ends everything it started). Waits for it to end.
+    /// one opened in a job, ends everything it started). It doesn't get all of `grace`
+    /// when only a batch file's `cmd` is left, asking whether to stop. Waits for it to end.
     pub fn interrupt_and_wait(&self, id: &str, grace: Duration, timeout: Duration) -> AppResult<()> {
         let Some(mut t) = lock(&self.open)?.remove(id) else {
             return Ok(());
         };
         // A process that has already ended (or ignores the input) is closed below.
         let _ = t.writer.write_all(CTRL_C).and_then(|()| t.writer.flush());
-        wait_until_ended(&t.exited, grace)?;
+        wait_for_interrupted(&t, grace)?;
         end(t, timeout)
     }
 
@@ -246,6 +270,21 @@ impl TerminalManager {
         };
         drop(closed);
     }
+}
+
+/// Waits up to `grace` for an interrupted terminal's process to end, or until only `cmd`
+/// has been left for [`CMD_LEFT`]: nobody answers its question.
+fn wait_for_interrupted(t: &Terminal, grace: Duration) -> AppResult<()> {
+    let start = Instant::now();
+    let mut only_cmd_since: Option<Instant> = None;
+    while start.elapsed() < grace && !wait_until_ended(&t.exited, Duration::from_millis(50))? {
+        if !t.only_cmd_left() {
+            only_cmd_since = None;
+        } else if only_cmd_since.get_or_insert_with(Instant::now).elapsed() >= CMD_LEFT {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Closes a terminal and waits for its process to end. A process still running after
@@ -307,6 +346,10 @@ impl TerminalWriter {
 
 /// What the Ctrl+C key sends; ConPTY turns it into a Ctrl+C event for the processes.
 const CTRL_C: &[u8] = b"\x03";
+
+/// How long `cmd` must be all that's left of an interrupted command before it's closed:
+/// long enough not to mistake a moment between two programs for the end.
+const CMD_LEFT: Duration = Duration::from_millis(200);
 
 /// A job holding the process `child`.
 #[cfg(windows)]

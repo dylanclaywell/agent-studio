@@ -181,7 +181,7 @@ impl RunManager {
     }
 
     /// Stops the command with Ctrl+C, or ends it if that hasn't stopped it after a few
-    /// seconds, and waits until it has ended.
+    /// seconds (sooner if only a batch file's prompt is left), and waits until it has ended.
     pub fn stop(&self, session_id: &str, name: &str) -> AppResult<()> {
         let id = run_id(session_id, name);
         if !self.terminals.is_open(&id) {
@@ -460,6 +460,40 @@ mod tests {
         assert_eq!(m.states("s1")[0].status, RunStatus::Stopped);
         m.forget_session("s1");
         assert!(m.states("s1").is_empty());
+    }
+
+    /// Interrupted in a batch file, cmd asks "Terminate batch job (Y/N)?" once the program
+    /// it ran has ended (backlog #48). Stop doesn't wait out the grace period for an answer.
+    #[cfg(windows)]
+    #[test]
+    fn stop_does_not_wait_for_an_answer_to_the_batch_file_prompt() {
+        let (m, rx) = manager();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("server.cmd"), "@echo off\r\nping -n 60 127.0.0.1\r\n").unwrap();
+        m.start("s1", dir.path(), &rc("Server", "", ".\\server.cmd"), 80, 24).unwrap();
+        until_output(&rx, "Server", "127.0.0.1");
+        let stopping = std::time::Instant::now();
+        m.stop("s1", "Server").unwrap();
+        assert!(stopping.elapsed() < GRACE / 2, "waited at the prompt: {:?}", stopping.elapsed());
+        until_status(&rx, "Server", "stopped");
+    }
+
+    /// A program run by a batch file still gets its time to shut down, here a PowerShell
+    /// script: only the command's own PowerShell is ignored when Stop looks for work left.
+    #[cfg(windows)]
+    #[test]
+    fn stop_lets_a_program_run_by_a_batch_file_shut_down_cleanly() {
+        let (m, rx) = manager();
+        let dir = tempfile::tempdir().unwrap();
+        let run = "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File server.ps1\r\n";
+        std::fs::write(dir.path().join("server.cmd"), run).unwrap();
+        let script = "try { 'READY'; while ($true) { Start-Sleep -Milliseconds 100 } } \
+                      finally { Start-Sleep 2; Set-Content cleaned.txt done }";
+        std::fs::write(dir.path().join("server.ps1"), script).unwrap();
+        m.start("s1", dir.path(), &rc("Server", "", ".\\server.cmd"), 80, 24).unwrap();
+        until_output(&rx, "Server", "READY");
+        m.stop("s1", "Server").unwrap();
+        assert!(dir.path().join("cleaned.txt").exists(), "the clean shutdown was cut short");
     }
 
     #[cfg(windows)]

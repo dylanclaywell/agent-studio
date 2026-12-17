@@ -36,7 +36,7 @@
 - [ ] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [ ] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
-- [ ] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
+- [ ] [#49: Let a server started with pnpm finish shutting down when its run command is stopped](#task-49)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -51,6 +51,7 @@
 - [x] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 - [x] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 - [x] [#40: Open the matching view when a desktop notification is clicked](#task-40)
+- [x] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
 
 ## CLOSED
 
@@ -648,7 +649,7 @@ Relates to #46 (header buttons colliding): the split button makes the terminal h
 
 <a id="task-48"></a>
 ### #48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-17
 * **Description:** Stopping some run commands (seen with Vite) shows a prompt asking whether to stop, and nothing more happens until the app's timeout ends the process.
 **Likely cause, to confirm first:** Stop sends Ctrl+C and gives the command 5 seconds (`GRACE` in `run.rs`) before closing its job. On Windows, pnpm and npm are usually `.cmd` files run by `cmd.exe`. The server exits on Ctrl+C, but `cmd.exe` then asks "Terminate batch job (Y/N)?" and waits for an answer nobody gives, so every Stop takes the full 5 seconds. Closing the job does end everything, so this is a delay, not a leftover process.
@@ -663,6 +664,18 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 - Send a second Ctrl+C shortly after the first, or answer the prompt. Simpler, but a second Ctrl+C can cut short a server's clean shutdown.
 - A shorter grace period. Simplest, but it takes time away from every command.
 **Tests:** a regression test with a small `.cmd` file that runs a program ending on Ctrl+C, which Stop should end well within the grace period.
+* **Resolution:** Shipped. The cause was as described, reproduced with .cmd files and npm (pnpm.exe doesn't show the prompt). After Ctrl+C, Stop closes the job once only cmd.exe and the console host have been left under the command's own shell for 200 ms. "Only shells left" was too broad: it would cut off cleanup done by PowerShell itself.
+
+<a id="task-49"></a>
+### #49: Let a server started with pnpm finish shutting down when its run command is stopped
+* **Status:** TODO
+* **Created:** 2026-12-17
+* **Description:** Stopping a run command started with `pnpm` can cut the server's clean shutdown short. Found while reproducing #48.
+**Seen:** with `pnpm` running a Node program that takes 2 seconds to clean up on Ctrl+C, the command's PowerShell ended about 35 ms after Ctrl+C, while the Node program was still cleaning up. Stop then closed the job, which ended it: its cleanup never finished. The same program under `npm run` or a `.cmd` file finishes.
+**Cause:** Stop gives the command up to 5 seconds (`GRACE` in `run.rs`), but `wait_for_interrupted` in `terminal.rs` stops waiting as soon as the command's top process ends, whatever else is still running in the job.
+**Wanted:** a program that is shutting down on Ctrl+C gets the rest of the grace period even when the shell that started it has already ended.
+**The difficulty:** waiting for the whole job to empty would make Stop wait the full 5 seconds for processes that Ctrl+C never reaches, such as one started hidden with `Start-Process`. Today Stop ends those at once, and a test in `run.rs` expects that. The two need telling apart, for example by whether a process is attached to the command's console.
+**Tests:** a program that outlives its shell and takes 2 seconds to clean up finishes; the existing test with the detached process still passes.
 
 ## Epics
 

@@ -14,14 +14,17 @@ use std::os::windows::io::RawHandle;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 #[cfg(test)]
 use windows::Win32::System::JobObjects::{
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation, QueryInformationJobObject,
-    TerminateJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation, TerminateJobObject,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 pub struct Job(HANDLE);
 
@@ -53,6 +56,30 @@ impl Job {
         unsafe { AssignProcessToJobObject(self.0, HANDLE(process)) }.map_err(os_error)
     }
 
+    /// The processes in the job that are still running.
+    pub fn processes(&self) -> io::Result<Vec<JobProcess>> {
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST, with room for more than its one id. A job with
+        // more processes than this is an error.
+        #[repr(C)]
+        struct Ids {
+            assigned: u32,
+            listed: u32,
+            ids: [usize; 256],
+        }
+        let mut list = Ids { assigned: 0, listed: 0, ids: [0; 256] };
+        unsafe {
+            QueryInformationJobObject(
+                Some(self.0),
+                JobObjectBasicProcessIdList,
+                &mut list as *mut _ as *mut _,
+                size_of::<Ids>() as u32,
+                None,
+            )
+        }
+        .map_err(os_error)?;
+        Ok(list.ids.iter().take(list.listed as usize).map(|&id| JobProcess::new(id as u32)).collect())
+    }
+
     /// How many processes in the job are still running.
     #[cfg(test)]
     pub fn active_processes(&self) -> io::Result<u32> {
@@ -82,6 +109,44 @@ impl Drop for Job {
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.0) };
     }
+}
+
+pub struct JobProcess {
+    id: u32,
+    /// The executable's file name; `None` when it can't be read, as for a process that
+    /// is just ending.
+    name: Option<String>,
+}
+
+impl JobProcess {
+    fn new(id: u32) -> JobProcess {
+        JobProcess { id, name: executable_name(id) }
+    }
+}
+
+fn executable_name(process_id: u32) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok()?;
+        let read = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        read.ok()?;
+    }
+    let path = String::from_utf16_lossy(&path[..len as usize]);
+    path.rsplit('\\').next().map(String::from)
+}
+
+/// Whether `cmd` is all that's left of a command that was sent Ctrl+C, besides the shell
+/// the command was started in (`top`). It's then almost always a batch file's `cmd` asking
+/// "Terminate batch job (Y/N)?" (backlog #48). That's inferred, not read from the output:
+/// Windows translates the question, and it can appear before the server has shut down. If
+/// it's wrong, the command is only ended a few seconds early. `top` left alone doesn't
+/// count, since it may be running the command's own cleanup.
+pub fn only_cmd_left(processes: &[JobProcess], top: u32) -> bool {
+    let is = |p: &JobProcess, name: &str| p.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name));
+    let rest = || processes.iter().filter(|p| p.id != top);
+    rest().any(|p| is(p, "cmd.exe")) && rest().all(|p| is(p, "cmd.exe") || is(p, "conhost.exe"))
 }
 
 /// Lets the processes this app starts from now on stop on Ctrl+C. Whether a process
@@ -117,6 +182,29 @@ mod tests {
         done()
     }
 
+    #[test]
+    fn only_cmd_is_left_once_everything_it_ran_has_ended() {
+        let left = |names: &[&str]| {
+            let top = JobProcess { id: 1, name: Some("powershell.exe".into()) };
+            let rest = names.iter().zip(2..).map(|(n, id)| JobProcess {
+                id,
+                name: (!n.is_empty()).then(|| n.to_string()),
+            });
+            only_cmd_left(&std::iter::once(top).chain(rest).collect::<Vec<_>>(), 1)
+        };
+        assert!(left(&["cmd.exe"]));
+        assert!(left(&["CMD.EXE", "conhost.exe", "cmd.exe"]));
+        // A server still shutting down, a PowerShell the batch file runs, and a process
+        // whose name can't be read.
+        assert!(!left(&["cmd.exe", "node.exe"]));
+        assert!(!left(&["cmd.exe", "powershell.exe"]));
+        assert!(!left(&["cmd.exe", ""]));
+        // No cmd: the command's own shell may be cleaning up.
+        assert!(!left(&[]));
+        assert!(!left(&["conhost.exe"]));
+        assert!(!only_cmd_left(&[], 1));
+    }
+
     /// `cmd` starts a `ping` that outlives it unless the job ends it: the grandchild
     /// joins the job without being assigned.
     #[test]
@@ -129,6 +217,8 @@ mod tests {
         job.assign(parent.as_raw_handle()).unwrap();
         // cmd, then ping once cmd has started it.
         assert!(wait_for(|| job.active_processes().unwrap() >= 2, Duration::from_secs(10)));
+        let names: Vec<_> = job.processes().unwrap().into_iter().filter_map(|p| p.name).collect();
+        assert!(names.iter().any(|n| n.eq_ignore_ascii_case("ping.exe")), "{names:?}");
         drop(job);
         assert!(wait_for(|| parent.try_wait().unwrap().is_some(), Duration::from_secs(5)));
     }
