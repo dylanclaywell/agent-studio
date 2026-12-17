@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// What a notification click does to the app, with work open in it.
+// Which screen the app shows: each repository's own, and what a notification click opens.
 import { createApp, defineComponent, h, nextTick, type App as VueApp } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NotificationTarget } from "./notificationTarget";
@@ -8,10 +8,11 @@ const repos = [
   { id: "r1", name: "one", path: "C:/one" },
   { id: "r2", name: "two", path: "C:/two" },
 ];
-const sessions = [
+const allSessions = [
   { id: "a", repoId: "r1", kind: "feature", branchName: "feat/a", createdAt: "1" },
   { id: "b", repoId: "r2", kind: "feature", branchName: "feat/b", createdAt: "2" },
 ];
+let sessions = allSessions;
 const api: Record<string, unknown> = {
   listRepositories: async () => repos,
   listSessions: async () => sessions,
@@ -31,19 +32,23 @@ vi.mock("@tauri-apps/api/event", () => ({
 // Each view shows as its name and what it was given; the sidebar and dialogs not tested
 // here show nothing.
 const { writing } = vi.hoisted(() => ({ writing: { value: false } }));
-function stub(name: string, prop?: "session" | "repo") {
+function stub(name: string, prop?: "session" | "repo", events: string[] = []) {
   return {
     default: defineComponent({
       props: ["session", "repo"],
-      setup(props, { expose }) {
+      emits: events,
+      setup(props, { expose, emit }) {
         expose({ writing: writing.value });
-        return () => h("div", { class: "stub" }, prop ? `${name} ${props[prop].id}` : name);
+        return () => [
+          h("div", { class: "stub" }, prop ? `${name} ${props[prop].id}` : name),
+          ...events.map((e) => h("button", { onClick: () => emit(e) }, e)),
+        ];
       },
     }),
   };
 }
-vi.mock("./components/ReviewView.vue", () => stub("review", "session"));
-vi.mock("./components/TerminalView.vue", () => stub("terminal", "session"));
+vi.mock("./components/ReviewView.vue", () => stub("review", "session", ["back", "terminal"]));
+vi.mock("./components/TerminalView.vue", () => stub("terminal", "session", ["back", "review"]));
 vi.mock("./components/RunCommandsDialog.vue", () => stub("run commands", "repo"));
 vi.mock("./components/RepoSettingsDialog.vue", () => stub("repo settings", "repo"));
 vi.mock("./components/BacklogView.vue", () => stub("backlog", "repo"));
@@ -70,6 +75,7 @@ async function press(label: string) {
 
 beforeEach(async () => {
   writing.value = false;
+  sessions = allSessions;
   handlers.clear();
   root = document.body.appendChild(document.createElement("div"));
   app = createApp(App);
@@ -79,6 +85,80 @@ beforeEach(async () => {
 afterEach(() => {
   app.unmount();
   root.remove();
+});
+
+describe("each repository's screen", () => {
+  /** Opens a session as its repository's screen, with that repository selected. */
+  async function openIn(repo: string, view: "terminal" | "review", sessionId: string) {
+    await press(repo);
+    await click({ view, sessionId });
+    expect(shown()).toContain(`${view} ${sessionId}`);
+  }
+
+  it.each(["terminal", "review"] as const)("comes back to its %s after a session is opened in another", async (view) => {
+    await openIn("one", view, "a");
+    await press("two");
+    expect(shown()).toContain("dashboard");
+    await openIn("two", "terminal", "b");
+    await press("one");
+    expect(shown()).toContain(`${view} a`);
+    await press("two");
+    expect(shown()).toContain("terminal b");
+  });
+
+  it("remembers the view the open session was switched to", async () => {
+    await openIn("one", "terminal", "a");
+    await press("review");
+    await press("two");
+    await press("one");
+    expect(shown()).toContain("review a");
+  });
+
+  it("keeps the backlog to the repository it was chosen in", async () => {
+    await press("one");
+    await press("Backlog");
+    await press("two");
+    expect(shown()).toContain("dashboard");
+    await press("one");
+    expect(shown()).toContain("backlog r1");
+  });
+
+  it("goes back to the session list, and remembers that", async () => {
+    await press("one");
+    await press("Backlog");
+    await openIn("one", "review", "a");
+    await press("back");
+    expect(shown()).toContain("dashboard");
+    await press("two");
+    await press("one");
+    expect(shown()).toContain("dashboard");
+  });
+
+  it("shows the session list when the session has been removed", async () => {
+    await openIn("one", "review", "a");
+    sessions = allSessions.filter((s) => s.id !== "a");
+    await press("two");
+    await press("one");
+    await vi.waitFor(() => expect(shown()).not.toContain("review a"));
+    expect(root.querySelector("h1")!.textContent).toContain("one");
+  });
+
+  it("remembers what a notification opened in another repository", async () => {
+    await press("one");
+    await click({ view: "review", sessionId: "b" });
+    await press("one");
+    expect(shown()).toContain("dashboard");
+    await press("two");
+    expect(shown()).toContain("review b");
+  });
+
+  it("gives all repositories a screen of their own", async () => {
+    await click({ view: "terminal", sessionId: "a" });
+    await press("one");
+    expect(shown()).toContain("dashboard");
+    await press("All repositories");
+    expect(shown()).toContain("terminal a");
+  });
 });
 
 describe("a notification click", () => {

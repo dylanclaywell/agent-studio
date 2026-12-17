@@ -84,24 +84,33 @@ function setSidebarCollapsed(collapsed: boolean) {
 const removing = ref<Session | null>(null);
 
 const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRepoId.value));
-/** A selected repository shows its sessions or its backlog. */
-const repoView = ref<"sessions" | "backlog">("sessions");
-const showBacklog = computed(() => selectedRepo.value !== undefined && repoView.value === "backlog");
-
-const openSessionId = ref<string | null>(null);
-const openSession = computed(() => sessions.value.find((s) => s.id === openSessionId.value));
-/** Which view of the open session is showing: its agent in a terminal, or its review. */
-const openView = ref<"review" | "terminal">("terminal");
-
-function openReview(session: Session) {
-  openView.value = "review";
-  openSessionId.value = session.id;
+/** The session list, the backlog, or an open session: its agent in a terminal, or its review. */
+type Screen = { show: "sessions" | "backlog" } | { show: "terminal" | "review"; sessionId: string };
+/**
+ * The screen each repository was left on, by its id (null for all of them), so selecting
+ * it again returns there. One not listed shows its sessions.
+ */
+const screens = ref(new Map<string | null, Screen>());
+const screen = computed<Screen>(() => screens.value.get(selectedRepoId.value) ?? { show: "sessions" });
+/** Switches the selected repository between its sessions and its backlog. */
+function showList(show: "sessions" | "backlog") {
+  screens.value.set(selectedRepoId.value, { show });
 }
+const showBacklog = computed(() => selectedRepo.value !== undefined && screen.value.show === "backlog");
 
-function openTerminal(session: Session) {
-  openView.value = "terminal";
-  openSessionId.value = session.id;
+// Looked up among the live sessions, so one that was removed falls back to the session list.
+const openSession = computed(() => {
+  const s = screen.value;
+  return "sessionId" in s ? sessions.value.find((x) => x.id === s.sessionId) : undefined;
+});
+
+function openIn(show: "terminal" | "review", session: Session) {
+  // A new session may belong to a repository other than the selected one.
+  const key = selectedRepoId.value === null ? null : session.repoId;
+  screens.value.set(key, { show, sessionId: session.id });
 }
+const openReview = (session: Session) => openIn("review", session);
+const openTerminal = (session: Session) => openIn("terminal", session);
 
 const reviewView = ref<InstanceType<typeof ReviewView> | null>(null);
 
@@ -113,10 +122,7 @@ function openNotification(target: NotificationTarget) {
   selectedRepoId.value = view.repoId;
   if (view.show === "terminal") openTerminal(view.session);
   else if (view.show === "review") openReview(view.session);
-  else {
-    openSessionId.value = null;
-    repoView.value = "sessions";
-  }
+  else showList("sessions");
 }
 
 // Live updates from running agents. Listening starts once and lasts as long as the app.
@@ -194,6 +200,7 @@ const removingRepo = ref<Repository | null>(null);
 async function onRepoRemoved() {
   const repoId = removingRepo.value?.id;
   removingRepo.value = null;
+  if (repoId) screens.value.delete(repoId);
   for (const s of allSessions.value) {
     if (s.repoId === repoId) dropSession(attention.items, s.id);
   }
@@ -207,10 +214,7 @@ async function onRepoRemoved() {
   }
 }
 
-watch(selectedRepoId, (id) => {
-  if (id === null) repoView.value = "sessions";
-  loadSessions();
-});
+watch(selectedRepoId, loadSessions);
 onMounted(async () => {
   try {
     stopListening = await startSessionEvents();
@@ -265,18 +269,18 @@ onMounted(async () => {
 
     <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
       <ReviewView
-        v-if="openView === 'review'"
+        v-if="screen.show === 'review'"
         ref="reviewView"
         :key="`review-${openSession.id}`"
         :session="openSession"
-        @back="openSessionId = null"
+        @back="showList('sessions')"
         @terminal="openTerminal(openSession)"
       />
       <TerminalView
         v-else
         :key="`terminal-${openSession.id}`"
         :session="openSession"
-        @back="openSessionId = null"
+        @back="showList('sessions')"
         @review="openReview(openSession)"
       />
     </main>
@@ -296,8 +300,8 @@ onMounted(async () => {
             v-for="v in (['sessions', 'backlog'] as const)"
             :key="v"
             class="rounded px-2 py-1"
-            :class="repoView === v ? 'bg-ink-200 font-medium dark:bg-ink-800' : 'text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900'"
-            @click="repoView = v"
+            :class="showBacklog === (v === 'backlog') ? 'bg-ink-200 font-medium dark:bg-ink-800' : 'text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900'"
+            @click="showList(v)"
           >
             {{ v === "sessions" ? "Sessions" : "Backlog" }}
           </button>
