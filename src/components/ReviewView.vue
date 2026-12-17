@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRefs, watch } from "vue";
 import { api, errorMessage } from "../api";
 import type {
   BranchCommit,
@@ -28,6 +28,7 @@ import {
   type DiffLayout,
   type LineRange,
 } from "../review";
+import { reviewPlace } from "../reviewPlace";
 import DiffView from "./DiffView.vue";
 import ConversationView from "./ConversationView.vue";
 import { missedReplies } from "../conversation";
@@ -44,10 +45,13 @@ const filesWidth = usePanelWidth(PANEL_WIDTHS.reviewFiles);
 const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ back: []; terminal: [] }>();
 
+// These outlive the view, so the review reopens where it was left. App.vue mounts a new
+// view for each session.
+const { view, selected, picked, range } = toRefs(reviewPlace(props.session.id));
+
 const changes = ref<ChangeSet | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(false);
-const selected = ref<string | null>(null);
 // Bumped on each reload so the open diff is read again.
 const version = ref(0);
 const layout = ref<DiffLayout>(savedLayout());
@@ -58,10 +62,8 @@ function setLayout(l: DiffLayout) {
 // Only the latest load may update the view; a slower earlier one is dropped.
 let latest = 0;
 
-// The part of the changes shown. Until one is picked, it's the uncommitted changes if
-// there are any (the change → review → commit loop), else all of them.
-const picked = ref<ReviewRange | null>(null);
-const range = ref<ReviewRange>({ kind: "all" });
+// The part of the changes shown (`range`). Until one is picked, it's the uncommitted
+// changes if there are any (the change → review → commit loop), else all of them.
 const commits = ref<BranchCommit[]>([]);
 
 function pickRange(key: string) {
@@ -169,8 +171,6 @@ async function submitReview(summary: string) {
   }
 }
 
-/** Files: the changed files and their diffs. Conversation: every review and thread. */
-const view = ref<"files" | "conversation">("files");
 function showView(v: "files" | "conversation") {
   view.value = v;
   // A composer belongs to the view it was opened in.
@@ -323,6 +323,8 @@ watch(selected, (path) => {
 });
 
 onMounted(reload);
+// A load still running must not change the place under a review opened since.
+onBeforeUnmount(() => latest++);
 // A turn ending (or any status change) may have changed files.
 watch(() => props.session.status, reload);
 

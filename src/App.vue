@@ -25,6 +25,7 @@ import { Rocket, SlidersHorizontal, Trash2 } from "@lucide/vue";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
+import { dropReviewPlace } from "./reviewPlace";
 import { repoAttention } from "./dashboard";
 import { loadStaged, staged, stagedIn, startStaged } from "./staged";
 import { saveSidebarCollapsed, savedSidebarCollapsed } from "./sidebar";
@@ -187,8 +188,14 @@ async function onCreated(session: Session) {
   if (session.firstMessage) openTerminal(session);
 }
 
+/** Forgets what the app holds for a removed session. */
+function forgetSession(id: string) {
+  dropSession(attention.items, id);
+  dropReviewPlace(id);
+}
+
 function onRemoved() {
-  if (removing.value) dropSession(attention.items, removing.value.id);
+  if (removing.value) forgetSession(removing.value.id);
   removing.value = null;
   loadSessions();
 }
@@ -202,7 +209,7 @@ async function onRepoRemoved() {
   removingRepo.value = null;
   if (repoId) screens.value.delete(repoId);
   for (const s of allSessions.value) {
-    if (s.repoId === repoId) dropSession(attention.items, s.id);
+    if (s.repoId === repoId) forgetSession(s.id);
   }
   // Removing another repository keeps the current one in view.
   if (selectedRepoId.value === repoId) selectedRepoId.value = null;
