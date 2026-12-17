@@ -10,9 +10,9 @@ import ResizeHandle from "./ResizeHandle.vue";
 import { PANEL_WIDTHS, usePanelWidth } from "../panelWidth";
 import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
-import { ArrowLeft, Ban, Code, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
+import { ArrowLeft, Ban, Code, Ellipsis, ExternalLink, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
-import OpenMenu, { type OpenItem } from "./OpenMenu.vue";
+import HeaderMenu, { type HeaderMenuItem } from "./HeaderMenu.vue";
 import { runButtonTitle } from "../runCommands";
 import { loadRuns, runStates } from "../runs";
 import { attention } from "../attention";
@@ -125,7 +125,7 @@ watch(
 );
 
 const folderName = computed(() => (props.session.kind === "pm" ? "checkout" : "worktree"));
-const openItems = computed<OpenItem[]>(() => [
+const openItems = computed<HeaderMenuItem[]>(() => [
   {
     label: "Shell",
     title: `Open Windows Terminal in the ${folderName.value}, for your own commands`,
@@ -149,6 +149,23 @@ const openItems = computed<OpenItem[]>(() => [
     title: `Open the agent's scratchpad (.claude/scratchpad/ in the ${folderName.value}, kept out of git)`,
     icon: NotebookPen,
     run: () => report(api.openScratchpad(props.session.id)),
+  },
+]);
+
+// The header gives way in steps as it narrows (backlog #46): secondary buttons drop to
+// their icons, then the least used move into More. CSS picks the step from the header's own
+// width, so a button that can move is in both places and one of them is hidden. The widths
+// fit the longest labels with room for the title; adding a button means working them out again.
+const ICON_ONLY = "@max-[890px]/header:sr-only";
+const INFO_TITLE = "Session details and settings files";
+const moreItems = computed<HeaderMenuItem[]>(() => [
+  ...openItems.value,
+  {
+    label: "Info",
+    title: INFO_TITLE,
+    icon: Info,
+    checked: panel.value === "info",
+    run: () => togglePanel("info"),
   },
 ]);
 
@@ -225,12 +242,17 @@ onUnmounted(() => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <header class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 dark:border-ink-800">
+    <!-- Above the content below (isolated, for xterm's own z-indexes), so the menus cover it. -->
+    <div class="@container/header relative z-1 shrink-0">
+    <header
+      class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 @max-[830px]/header:gap-2 @max-[830px]/header:px-3 dark:border-ink-800"
+    >
       <button
-        class="inline-flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+        class="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+        title="Back to the sessions list"
         @click="emit('back')"
       >
-        <ArrowLeft class="size-3.5" /> Sessions
+        <ArrowLeft class="size-3.5" /> <span :class="ICON_ONLY">Sessions</span>
       </button>
       <SessionTabs v-if="session.kind !== 'pm'" current="agent" @review="emit('review')" />
       <div class="min-w-0 flex-1">
@@ -245,11 +267,11 @@ onUnmounted(() => {
       </div>
       <button
         v-if="isRunning"
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
+        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
         title="End the agent's process. Its conversation is kept and resumes next time."
         @click="stop"
       >
-        <Ban class="size-3.5" /> End agent
+        <Ban class="size-3.5" /> <span :class="ICON_ONLY">End agent</span>
       </button>
       <button
         v-else
@@ -266,27 +288,43 @@ onUnmounted(() => {
       >
         <Rocket class="size-3.5" /> Run
       </button>
-      <OpenMenu :items="openItems" />
+      <HeaderMenu
+        class="@max-[660px]/header:hidden"
+        label="Open"
+        :title="`Open the ${folderName} in a shell, VS Code or File Explorer`"
+        :icon="ExternalLink"
+        :label-class="ICON_ONLY"
+        :items="openItems"
+      />
       <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs"
+        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs"
         :class="panelButton('plan')"
         title="Show the spec the agent is working from (.claude/specs/ in the worktree)"
         @click="togglePanel('plan')"
       >
-        <FileText class="size-3.5" /> Plan<template v-if="spec.specs.value.length"> ({{ spec.specs.value.length }})</template>
+        <FileText class="size-3.5" /> <span :class="ICON_ONLY">Plan</span><template v-if="spec.specs.value.length"> ({{ spec.specs.value.length }})</template>
       </button>
       <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs"
+        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs @max-[660px]/header:hidden"
         :class="panelButton('info')"
-        title="Session details and settings files"
+        :title="INFO_TITLE"
         @click="togglePanel('info')"
       >
-        <Info class="size-3.5" /> Info
+        <Info class="size-3.5" /> <span :class="ICON_ONLY">Info</span>
       </button>
+      <HeaderMenu
+        class="@min-[660px]/header:hidden"
+        label="More"
+        title="More: open the folder elsewhere, session info"
+        :icon="Ellipsis"
+        icon-only
+        :items="moreItems"
+      />
     </header>
+    </div>
     <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <OutboxBanner :session-id="session.id" />
-    <div class="relative flex min-h-0 flex-1">
+    <div class="relative isolate flex min-h-0 flex-1">
       <div class="relative min-h-0 min-w-0 flex-1 bg-[#15202c] p-2">
         <div ref="container" class="h-full w-full" />
         <div
@@ -355,6 +393,7 @@ onUnmounted(() => {
     <RunPanel
       v-if="runPanelOpen"
       ref="runPanel"
+      class="isolate"
       :session-id="session.id"
       :commands="runCommands"
     />

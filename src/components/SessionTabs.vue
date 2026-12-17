@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Switches between a session's two views, in the same place in both headers.
+// Switches between a session's two views, in the same place in both headers. Shows only
+// its icons once the header ("header" container) it is in is narrow.
 import { Bot, GitCompare } from "@lucide/vue";
 
 defineProps<{ current: "agent" | "review" }>();
@@ -16,7 +17,7 @@ const TABS = [
     <button
       v-for="t in TABS"
       :key="t.id"
-      class="inline-flex items-center gap-1 px-2.5 py-1"
+      class="inline-flex min-h-6 items-center gap-1 px-2.5 py-1"
       :class="
         current === t.id
           ? 'bg-ink-200 font-medium dark:bg-ink-700'
@@ -26,7 +27,8 @@ const TABS = [
       :aria-pressed="current === t.id"
       @click="current === t.id || (t.id === 'agent' ? emit('agent') : emit('review'))"
     >
-      <component :is="t.icon" class="size-3.5" /> {{ t.label }}
+      <component :is="t.icon" class="size-3.5" />
+      <span class="@max-[740px]/header:sr-only">{{ t.label }}</span>
     </button>
   </div>
 </template>
