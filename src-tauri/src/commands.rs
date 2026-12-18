@@ -584,22 +584,23 @@ pub fn start_runs(
     rows: u16,
 ) -> AppResult<()> {
     let (worktree, configurations) = session_run_configurations(&store, &session_id)?;
-    let commands = &run::configuration(&configurations, &configuration)?.commands;
+    let config = run::configuration(&configurations, &configuration)?;
     // Every folder is checked before anything starts.
-    let dirs = commands.iter().map(|c| run::folder(&worktree, c)).collect::<AppResult<Vec<_>>>()?;
-    for (dir, c) in dirs.iter().zip(commands) {
-        runs.start(&session_id, dir, c, cols, rows)?;
+    let dirs = config.commands.iter().map(|c| run::folder(&worktree, c)).collect::<AppResult<Vec<_>>>()?;
+    for (dir, c) in dirs.iter().zip(&config.commands) {
+        runs.start(&session_id, &config.name, dir, c, cols, rows)?;
     }
     Ok(())
 }
 
 /// Stops one of the session's run commands, if it's running, and starts it again with
-/// the repository's current definition of it.
+/// the repository's current definition of it in that configuration.
 #[tauri::command(async)]
 pub fn restart_run(
     store: State<'_, StoreState>,
     runs: State<'_, RunManager>,
     session_id: String,
+    configuration: String,
     name: String,
     cols: u16,
     rows: u16,
@@ -607,18 +608,18 @@ pub fn restart_run(
     let (worktree, configurations) = session_run_configurations(&store, &session_id)?;
     let c = configurations
         .iter()
-        .flat_map(|c| &c.commands)
-        .find(|c| c.name == name)
-        .ok_or_else(|| AppError::Invalid(format!("this repository has no run command named {name}")))?;
+        .find(|c| c.name == configuration)
+        .and_then(|c| c.commands.iter().find(|c| c.name == name))
+        .ok_or_else(|| AppError::Invalid(format!("the run configuration {configuration} has no command named {name}")))?;
     let dir = run::folder(&worktree, c)?;
-    runs.stop(&session_id, &name)?;
-    runs.start(&session_id, &dir, c, cols, rows)
+    runs.stop(&session_id, &configuration, &name)?;
+    runs.start(&session_id, &configuration, &dir, c, cols, rows)
 }
 
 /// Stops one of the session's run commands: Ctrl+C, then ends whatever is left.
 #[tauri::command(async)]
-pub fn stop_run(runs: State<'_, RunManager>, session_id: String, name: String) -> AppResult<()> {
-    runs.stop(&session_id, &name)
+pub fn stop_run(runs: State<'_, RunManager>, session_id: String, configuration: String, name: String) -> AppResult<()> {
+    runs.stop(&session_id, &configuration, &name)
 }
 
 /// Stops every one of the session's running commands (the Run panel's Stop all), one
@@ -630,19 +631,26 @@ pub fn stop_runs(runs: State<'_, RunManager>, session_id: String) -> AppResult<(
 
 /// Sends the user's keystrokes to a running command.
 #[tauri::command]
-pub fn write_run(runs: State<'_, RunManager>, session_id: String, name: String, data: String) -> AppResult<()> {
-    runs.write(&session_id, &name, data.as_bytes())
+pub fn write_run(
+    runs: State<'_, RunManager>,
+    session_id: String,
+    configuration: String,
+    name: String,
+    data: String,
+) -> AppResult<()> {
+    runs.write(&session_id, &configuration, &name, data.as_bytes())
 }
 
 #[tauri::command]
 pub fn resize_run(
     runs: State<'_, RunManager>,
     session_id: String,
+    configuration: String,
     name: String,
     cols: u16,
     rows: u16,
 ) -> AppResult<()> {
-    runs.resize(&session_id, &name, cols, rows)
+    runs.resize(&session_id, &configuration, &name, cols, rows)
 }
 
 /// The folder the session's commands run in, and the repository's run configurations.

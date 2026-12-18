@@ -5,7 +5,7 @@
 import { computed, ref, watch } from "vue";
 import { Square } from "@lucide/vue";
 import { errorMessage } from "../api";
-import { repoRuns, type RepoRun } from "../runCommands";
+import { repoRuns, runKey, runLabel, type RepoRun } from "../runCommands";
 import { loadRuns, runStates, stopRun, stopRuns } from "../runs";
 import { sessionName, type Session } from "../types";
 
@@ -18,7 +18,7 @@ const error = ref<string | null>(null);
 const busy = ref(new Set<string>());
 
 function key(r: RepoRun): string {
-  return `${r.session.id}\u001f${r.name}`;
+  return `${r.session.id}\u001f${runKey(r)}`;
 }
 
 // Commands may have been started from any session's view; later changes arrive as events.
@@ -49,7 +49,7 @@ async function report(stopping: RepoRun[], action: () => Promise<unknown>) {
 }
 
 function stop(r: RepoRun) {
-  report([r], () => stopRun(r.session.id, r.name));
+  report([r], () => stopRun(r.session.id, r));
 }
 
 /** Stops every running command of every session listed, the sessions side by side. */
@@ -92,7 +92,7 @@ const button =
     <ul v-if="runs.length" class="divide-y divide-ink-200 dark:divide-ink-800">
       <li v-for="r in runs" :key="key(r)" class="flex items-center gap-3 px-4 py-2 text-sm">
         <span class="size-2 shrink-0 rounded-full bg-green-500" />
-        <span class="shrink-0 font-medium">{{ r.name }}</span>
+        <span class="shrink-0 font-medium">{{ runLabel(r) }}</span>
         <button
           class="min-w-0 truncate text-left text-xs text-ink-500 hover:underline"
           title="Open the session running it"

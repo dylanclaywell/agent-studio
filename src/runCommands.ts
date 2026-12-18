@@ -47,11 +47,6 @@ export function runButtonTitle(configurations: RunConfiguration[], folderName: s
   return [`Start ${config.name} in the ${folderName}, each command in its own tab below the agent:`, ...lines].join("\n");
 }
 
-/** Every configuration's commands, in order. */
-export function allCommands(configurations: RunConfiguration[]): RunCommand[] {
-  return configurations.flatMap((c) => c.commands);
-}
-
 /** The configurations with `commands` as the default's commands, until the Run commands
  *  dialog edits configurations itself: a repository with none gets "Dev" when there are
  *  commands to keep. */
@@ -61,27 +56,67 @@ export function withDefaultCommands(configurations: RunConfiguration[], commands
   return configurations.map((c) => (c === config ? { ...c, commands } : c));
 }
 
-/** One tab of the Run panel. */
-export interface RunTab {
+/** What a running command is known by: "API" in two configurations is two runs. */
+export interface RunKey {
+  configuration: string;
   name: string;
-  /** Its definition, unless it has been removed from the repository since it started. */
+}
+
+/** A run's key as one string, for maps and selections. Names have no control characters. */
+export function runKey(run: RunKey): string {
+  return `${run.configuration}\u001f${run.name}`;
+}
+
+export function sameRun(a: RunKey, b: RunKey): boolean {
+  return a.configuration === b.configuration && a.name === b.name;
+}
+
+/** How a run is named in the Run panel and on the repository's page: "API (Dev)". */
+export function runLabel(run: RunKey): string {
+  return `${run.name} (${run.configuration})`;
+}
+
+/** One tab of the Run panel. */
+export interface RunTab extends RunKey {
+  /** Its definition, unless its configuration or itself has been renamed or removed since it started. */
   command: RunCommand | null;
-  /** Null until it has been started. */
+  /** Null while it is being started. */
   state: RunState | null;
 }
 
-/** The Run panel's tabs: the repository's commands in their order, then any that were
- *  started and have since been removed from the repository. */
-export function runTabs(commands: RunCommand[], states: RunState[]): RunTab[] {
-  const tabs: RunTab[] = commands.map((c) => ({
-    name: c.name,
-    command: c,
-    state: states.find((s) => s.name === c.name) ?? null,
-  }));
+/** The Run panel's tabs: the commands started in the session, or being started
+ *  (`starting`), in the repository's order, configuration by configuration; then any that
+ *  were started and whose configuration or command has since been renamed or removed. */
+export function runTabs(configurations: RunConfiguration[], states: RunState[], starting: RunKey[] = []): RunTab[] {
+  const tabs: RunTab[] = [];
+  for (const config of configurations) {
+    for (const command of config.commands) {
+      const run = { configuration: config.name, name: command.name };
+      const state = states.find((s) => sameRun(s, run)) ?? null;
+      if (state || starting.some((k) => sameRun(k, run))) tabs.push({ ...run, command, state });
+    }
+  }
   for (const s of states) {
-    if (!commands.some((c) => c.name === s.name)) tabs.push({ name: s.name, command: null, state: s });
+    if (!tabs.some((t) => sameRun(t, s))) tabs.push({ configuration: s.configuration, name: s.name, command: null, state: s });
   }
   return tabs;
+}
+
+/** A tab's tooltip: the command, its configuration, what it runs and where, and its status. */
+export function runTabTitle(tab: RunTab): string {
+  const what = tab.command
+    ? `${tab.command.command}${tab.command.folder ? ` (in ${tab.command.folder})` : ""}`
+    : "No longer one of the repository's run commands";
+  const status = tab.state ? runStatusLabel(tab.state) : "Starting…";
+  return [`${tab.name}, in the ${tab.configuration} run configuration`, what, status].join("\n");
+}
+
+/** The commands of `configuration` that aren't running in the session: what starting it
+ *  starts, the first of them selected. */
+export function notRunning(configuration: RunConfiguration, states: RunState[]): RunKey[] {
+  return configuration.commands
+    .map((c) => ({ configuration: configuration.name, name: c.name }))
+    .filter((run) => states.find((s) => sameRun(s, run))?.status !== "running");
 }
 
 /** A tab's status, as shown beside its name. */
@@ -92,15 +127,14 @@ export function runStatusLabel(state: RunState | null): string {
   return state.code === null ? "Exited" : `Exited (code ${state.code})`;
 }
 
-/** The names of the tabs whose command is running: what Stop all stops. */
-export function runningNames(tabs: RunTab[]): string[] {
-  return tabs.filter((t) => t.state?.status === "running").map((t) => t.name);
+/** The tabs whose command is running: what Stop all stops. */
+export function runningTabs(tabs: RunTab[]): RunTab[] {
+  return tabs.filter((t) => t.state?.status === "running");
 }
 
 /** One running command on the repository's page: the command and the session running it. */
-export interface RepoRun {
+export interface RepoRun extends RunKey {
   session: Session;
-  name: string;
 }
 
 /** The commands running in any of `sessions`, session by session in their order, each
@@ -109,7 +143,7 @@ export interface RepoRun {
  *  ones) are left out. */
 export function repoRuns(sessions: Session[], states: ReadonlyMap<string, RunState[]>): RepoRun[] {
   return sessions.flatMap((session) =>
-    (states.get(session.id) ?? []).filter((s) => s.status === "running").map((s) => ({ session, name: s.name })),
+    (states.get(session.id) ?? []).filter((s) => s.status === "running").map((s) => ({ session, configuration: s.configuration, name: s.name })),
   );
 }
 

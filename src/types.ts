@@ -317,6 +317,8 @@ export interface FontFamily {
  *  Terminal tab. */
 /** Where one of a session's run commands stands (backlog #27). */
 export interface RunState {
+  /** The name of the run configuration it was started from. */
+  configuration: string;
   name: string;
   /** `stopped`: by the user (Stop, Restart, removing the session); `exited`: on its own. */
   status: "running" | "stopped" | "exited";

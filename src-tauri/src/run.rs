@@ -4,8 +4,12 @@
 //! started, and knows when one ends. (#22 opened them in Windows Terminal tabs, whose
 //! processes the app never saw.)
 //!
-//! Output goes to the frontend as `run-output` (`{ sessionId, name, data }`) and each
-//! change of state as `run-status` (`{ sessionId, name, status, code }`).
+//! A command belongs to a run configuration (backlog #45), and a running command is known
+//! by its session, its configuration's name and its own name: "API" in two
+//! configurations is two runs.
+//!
+//! Output goes to the frontend as `run-output` (`{ sessionId, configuration, name, data }`)
+//! and each change of state as `run-status` (`{ sessionId, configuration, name, status, code }`).
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -54,6 +58,9 @@ pub fn validate(configurations: &[RunConfiguration]) -> AppResult<Vec<RunConfigu
             if name.is_empty() {
                 return Err(AppError::Invalid("every run configuration needs a name".into()));
             }
+            if name.chars().any(char::is_control) {
+                return Err(AppError::Invalid(format!("the run configuration {name:?} has a control character in its name")));
+            }
             let commands = validate_commands(&c.commands)?;
             Ok(RunConfiguration { name, is_default: c.is_default, commands })
         })
@@ -101,6 +108,9 @@ pub fn validate_commands(commands: &[RunCommand]) -> AppResult<Vec<RunCommand>> 
             if c.name.is_empty() {
                 return Err(AppError::Invalid("every run command needs a name".into()));
             }
+            if c.name.chars().any(char::is_control) {
+                return Err(AppError::Invalid(format!("the run command {:?} has a control character in its name", c.name)));
+            }
             if c.command.is_empty() {
                 return Err(AppError::Invalid(format!("{} has no command", c.name)));
             }
@@ -146,6 +156,8 @@ pub enum RunStatus {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunState {
+    /// The name of the run configuration it was started from.
+    pub configuration: String,
     pub name: String,
     pub status: RunStatus,
     /// The exit code, once it has exited on its own.
@@ -161,7 +173,7 @@ const GRACE: Duration = Duration::from_secs(5);
 const END_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs the sessions' run commands inside the app: each in a pseudoterminal of its own,
-/// keyed by session and command name, in a Job Object so that stopping it, or the app
+/// keyed by session, configuration and command name, in a Job Object so that stopping it, or the app
 /// ending, ends everything it started.
 pub struct RunManager {
     terminals: TerminalManager,
@@ -179,17 +191,22 @@ impl RunManager {
         // The terminals report by terminal id; these become run events.
         let (states, out) = (runs.clone(), emit.clone());
         let relay: Emitter = Arc::new(move |e: AppEvent| {
-            let Some((session_id, name)) = e.payload["sessionId"].as_str().and_then(split_id) else {
+            let Some((session_id, configuration, name)) = e.payload["sessionId"].as_str().and_then(split_id) else {
                 return;
             };
             match e.name {
                 "terminal-output" => out(AppEvent {
                     name: "run-output",
-                    payload: json!({ "sessionId": session_id, "name": name, "data": e.payload["data"] }),
+                    payload: json!({
+                        "sessionId": session_id,
+                        "configuration": configuration,
+                        "name": name,
+                        "data": e.payload["data"],
+                    }),
                 }),
                 "terminal-exited" => {
                     let code = e.payload["code"].as_u64().map(|c| c as u32);
-                    let ended = update(&states, session_id, name, |s| {
+                    let ended = update(&states, session_id, configuration, name, |s| {
                         s.status = if s.stopping { RunStatus::Stopped } else { RunStatus::Exited };
                         s.code = (s.status == RunStatus::Exited).then_some(code).flatten();
                         s.stopping = false;
@@ -209,16 +226,25 @@ impl RunManager {
         self.runs.lock().ok().and_then(|r| r.get(session_id).cloned()).unwrap_or_default()
     }
 
-    /// Starts `c` in `dir` for the session, in a terminal of `cols` x `rows`, unless
-    /// it's already running.
-    pub fn start(&self, session_id: &str, dir: &Path, c: &RunCommand, cols: u16, rows: u16) -> AppResult<()> {
-        let id = run_id(session_id, &c.name);
+    /// Starts `c`, of the run configuration named `configuration`, in `dir` for the
+    /// session, in a terminal of `cols` x `rows`, unless it's already running.
+    pub fn start(
+        &self,
+        session_id: &str,
+        configuration: &str,
+        dir: &Path,
+        c: &RunCommand,
+        cols: u16,
+        rows: u16,
+    ) -> AppResult<()> {
+        let id = run_id(session_id, configuration, &c.name);
         if self.terminals.is_open(&id) {
             return Ok(());
         }
         // Recorded first: a command that ends at once reports its end to this state.
-        let previous = self.states(session_id).into_iter().find(|s| s.name == c.name);
+        let previous = self.states(session_id).into_iter().find(|s| s.is(configuration, &c.name));
         let running = self.set(session_id, RunState {
+            configuration: configuration.to_string(),
             name: c.name.clone(),
             status: RunStatus::Running,
             code: None,
@@ -227,7 +253,7 @@ impl RunManager {
         if let Err(e) = self.terminals.open_in_job(&id, shell(dir, &c.command), cols, rows, || {}) {
             match previous {
                 Some(p) => drop(self.set(session_id, p)),
-                None => self.forget(session_id, &c.name),
+                None => self.forget(session_id, configuration, &c.name),
             }
             return Err(e);
         }
@@ -237,27 +263,23 @@ impl RunManager {
 
     /// Stops the command with Ctrl+C, or ends it if that hasn't stopped it after a few
     /// seconds (sooner if only a batch file's prompt is left), and waits until it has ended.
-    pub fn stop(&self, session_id: &str, name: &str) -> AppResult<()> {
-        let id = run_id(session_id, name);
+    pub fn stop(&self, session_id: &str, configuration: &str, name: &str) -> AppResult<()> {
+        let id = run_id(session_id, configuration, name);
         if !self.terminals.is_open(&id) {
             return Ok(());
         }
-        update(&self.runs, session_id, name, |s| s.stopping = true);
+        update(&self.runs, session_id, configuration, name, |s| s.stopping = true);
         self.terminals.interrupt_and_wait(&id, GRACE, END_TIMEOUT)
             .map_err(|_| AppError::Invalid(format!("{name} didn't stop")))
     }
 
     /// Stops all of the session's commands; its worktree is in use until they end.
     pub fn stop_session(&self, session_id: &str) -> AppResult<()> {
-        let running: Vec<String> = self
-            .states(session_id)
-            .into_iter()
-            .filter(|s| s.status == RunStatus::Running)
-            .map(|s| s.name)
-            .collect();
+        let running: Vec<RunState> =
+            self.states(session_id).into_iter().filter(|s| s.status == RunStatus::Running).collect();
         // One at a time: each has a few seconds to stop cleanly.
-        for name in running {
-            self.stop(session_id, &name)?;
+        for s in running {
+            self.stop(session_id, &s.configuration, &s.name)?;
         }
         Ok(())
     }
@@ -270,12 +292,12 @@ impl RunManager {
     }
 
     /// Sends keystrokes to a running command (`dotnet watch` and Vite take some).
-    pub fn write(&self, session_id: &str, name: &str, data: &[u8]) -> AppResult<()> {
-        self.terminals.write(&run_id(session_id, name), data)
+    pub fn write(&self, session_id: &str, configuration: &str, name: &str, data: &[u8]) -> AppResult<()> {
+        self.terminals.write(&run_id(session_id, configuration, name), data)
     }
 
-    pub fn resize(&self, session_id: &str, name: &str, cols: u16, rows: u16) -> AppResult<()> {
-        self.terminals.resize(&run_id(session_id, name), cols, rows)
+    pub fn resize(&self, session_id: &str, configuration: &str, name: &str, cols: u16, rows: u16) -> AppResult<()> {
+        self.terminals.resize(&run_id(session_id, configuration, name), cols, rows)
     }
 
     /// Ends every command at once; used when the app exits.
@@ -287,7 +309,7 @@ impl RunManager {
     fn set(&self, session_id: &str, state: RunState) -> RunState {
         if let Ok(mut runs) = self.runs.lock() {
             let states = runs.entry(session_id.to_string()).or_default();
-            match states.iter_mut().find(|s| s.name == state.name) {
+            match states.iter_mut().find(|s| s.is(&state.configuration, &state.name)) {
                 Some(s) => *s = state.clone(),
                 None => states.push(state.clone()),
             }
@@ -295,19 +317,32 @@ impl RunManager {
         state
     }
 
-    fn forget(&self, session_id: &str, name: &str) {
+    fn forget(&self, session_id: &str, configuration: &str, name: &str) {
         if let Ok(mut runs) = self.runs.lock()
             && let Some(states) = runs.get_mut(session_id)
         {
-            states.retain(|s| s.name != name);
+            states.retain(|s| !s.is(configuration, name));
         }
     }
 }
 
+impl RunState {
+    /// Whether this is the state of `configuration`'s command `name`.
+    fn is(&self, configuration: &str, name: &str) -> bool {
+        self.configuration == configuration && self.name == name
+    }
+}
+
 /// Changes a command's state; returns the changed state, if it has one.
-fn update(runs: &Runs, session_id: &str, name: &str, change: impl FnOnce(&mut RunState)) -> Option<RunState> {
+fn update(
+    runs: &Runs,
+    session_id: &str,
+    configuration: &str,
+    name: &str,
+    change: impl FnOnce(&mut RunState),
+) -> Option<RunState> {
     let mut runs = runs.lock().ok()?;
-    let state = runs.get_mut(session_id)?.iter_mut().find(|s| s.name == name)?;
+    let state = runs.get_mut(session_id)?.iter_mut().find(|s| s.is(configuration, name))?;
     change(state);
     Some(state.clone())
 }
@@ -315,18 +350,25 @@ fn update(runs: &Runs, session_id: &str, name: &str, change: impl FnOnce(&mut Ru
 fn status_event(session_id: &str, s: &RunState) -> AppEvent {
     AppEvent {
         name: "run-status",
-        payload: json!({ "sessionId": session_id, "name": s.name, "status": s.status, "code": s.code }),
+        payload: json!({
+            "sessionId": session_id,
+            "configuration": s.configuration,
+            "name": s.name,
+            "status": s.status,
+            "code": s.code,
+        }),
     }
 }
 
-/// A command's terminal id: the session and the command's name, which can't contain
-/// the separator (a control character).
-fn run_id(session_id: &str, name: &str) -> String {
-    format!("{session_id}\u{1f}{name}")
+/// A command's terminal id: the session, the configuration's name and the command's
+/// name, none of which can contain the separator (a control character: see [`validate`]).
+fn run_id(session_id: &str, configuration: &str, name: &str) -> String {
+    format!("{session_id}\u{1f}{configuration}\u{1f}{name}")
 }
 
-fn split_id(id: &str) -> Option<(&str, &str)> {
-    id.split_once('\u{1f}')
+fn split_id(id: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = id.splitn(3, '\u{1f}');
+    Some((parts.next()?, parts.next()?, parts.next()?))
 }
 
 /// PowerShell running `command` in `dir`, ending with the exit code of the last
@@ -454,8 +496,17 @@ mod tests {
     }
 
     #[test]
-    fn a_run_id_splits_back_into_session_and_name() {
-        assert_eq!(split_id(&run_id("s1", "API: dotnet")), Some(("s1", "API: dotnet")));
+    fn a_run_id_splits_back_into_session_configuration_and_name() {
+        assert_eq!(split_id(&run_id("s1", "Dev: all", "API: dotnet")), Some(("s1", "Dev: all", "API: dotnet")));
+        assert_eq!(split_id("s1\u{1f}API"), None);
+    }
+
+    #[test]
+    fn names_have_no_control_characters_as_they_make_up_a_run_id() {
+        let err = validate(&[config("Dev\u{1f}x", true, &[])]).unwrap_err().to_string();
+        assert!(err.contains("control character"), "{err}");
+        let err = validate_commands(&[rc("API\u{1f}x", "", "a")]).unwrap_err().to_string();
+        assert!(err.contains("control character"), "{err}");
     }
 
     /// A manager whose events go to a channel.
@@ -509,7 +560,7 @@ mod tests {
         let (m, rx) = manager();
         let dir = tempfile::tempdir().unwrap();
         let c = rc("Build", "", "Write-Output \"hello from $(Split-Path -Leaf (Get-Location))\"; cmd /c exit 3");
-        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &c, 80, 24).unwrap();
         let (out, ended) = until_status(&rx, "Build", "exited");
         let folder = dir.path().file_name().unwrap().to_string_lossy();
         assert!(out.contains(&format!("hello from {folder}")), "{out:?}");
@@ -535,22 +586,22 @@ mod tests {
             "$p = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; \
              Write-Output \"PID=$($p.Id)=END\"; ping -n 60 127.0.0.1",
         );
-        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &c, 80, 24).unwrap();
         let out = until_output(&rx, "Server", "=END");
         let pid: u32 = out.split("PID=").nth(1).and_then(|s| s.split('=').next()).unwrap().parse().unwrap();
         assert!(is_running(pid));
         // Starting it again while it runs does nothing.
-        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &c, 80, 24).unwrap();
 
         let stopping = std::time::Instant::now();
-        m.stop("s1", "Server").unwrap();
+        m.stop("s1", "Dev", "Server").unwrap();
         assert!(stopping.elapsed() < GRACE / 2, "Ctrl+C didn't stop it: {:?}", stopping.elapsed());
         let (_, stopped) = until_status(&rx, "Server", "stopped");
         assert_eq!(stopped["code"], serde_json::Value::Null);
         assert!(!is_running(pid), "the detached ping survived Stop");
-        m.stop("s1", "Server").unwrap();
+        m.stop("s1", "Dev", "Server").unwrap();
 
-        m.start("s1", dir.path(), &c, 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &c, 80, 24).unwrap();
         until_output(&rx, "Server", "=END");
         assert_eq!(m.states("s1").len(), 1);
         assert_eq!(m.states("s1")[0].status, RunStatus::Running);
@@ -568,10 +619,10 @@ mod tests {
         let (m, rx) = manager();
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("server.cmd"), "@echo off\r\nping -n 60 127.0.0.1\r\n").unwrap();
-        m.start("s1", dir.path(), &rc("Server", "", ".\\server.cmd"), 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &rc("Server", "", ".\\server.cmd"), 80, 24).unwrap();
         until_output(&rx, "Server", "127.0.0.1");
         let stopping = std::time::Instant::now();
-        m.stop("s1", "Server").unwrap();
+        m.stop("s1", "Dev", "Server").unwrap();
         assert!(stopping.elapsed() < GRACE / 2, "waited at the prompt: {:?}", stopping.elapsed());
         until_status(&rx, "Server", "stopped");
     }
@@ -588,9 +639,9 @@ mod tests {
         let script = "try { 'READY'; while ($true) { Start-Sleep -Milliseconds 100 } } \
                       finally { Start-Sleep 2; Set-Content cleaned.txt done }";
         std::fs::write(dir.path().join("server.ps1"), script).unwrap();
-        m.start("s1", dir.path(), &rc("Server", "", ".\\server.cmd"), 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &rc("Server", "", ".\\server.cmd"), 80, 24).unwrap();
         until_output(&rx, "Server", "READY");
-        m.stop("s1", "Server").unwrap();
+        m.stop("s1", "Dev", "Server").unwrap();
         assert!(dir.path().join("cleaned.txt").exists(), "the clean shutdown was cut short");
     }
 
@@ -600,15 +651,35 @@ mod tests {
         let (m, rx) = manager();
         let dir = tempfile::tempdir().unwrap();
         let wait = |name: &str| rc(name, "", "ping -n 60 127.0.0.1");
-        m.start("s1", dir.path(), &wait("API"), 80, 24).unwrap();
-        m.start("s1", dir.path(), &wait("Client"), 80, 24).unwrap();
-        m.start("s2", dir.path(), &wait("API"), 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &wait("API"), 80, 24).unwrap();
+        m.start("s1", "Dev", dir.path(), &wait("Client"), 80, 24).unwrap();
+        m.start("s2", "Dev", dir.path(), &wait("API"), 80, 24).unwrap();
         m.stop_session("s1").unwrap();
         let statuses = |s: &str| m.states(s).iter().map(|r| r.status).collect::<Vec<_>>();
         assert_eq!(statuses("s1"), [RunStatus::Stopped, RunStatus::Stopped]);
         assert_eq!(statuses("s2"), [RunStatus::Running]);
         m.stop_all();
         until_status(&rx, "API", "exited");
+    }
+
+    /// "API" in two configurations is two runs: each starts, and stopping one leaves the other.
+    #[cfg(windows)]
+    #[test]
+    fn the_same_name_in_two_configurations_runs_twice() {
+        let (m, rx) = manager();
+        let dir = tempfile::tempdir().unwrap();
+        let api = rc("API", "", "ping -n 60 127.0.0.1");
+        m.start("s1", "Dev", dir.path(), &api, 80, 24).unwrap();
+        m.start("s1", "API only", dir.path(), &api, 80, 24).unwrap();
+        let running = |c: &str| m.states("s1").iter().find(|s| s.is(c, "API")).map(|s| s.status);
+        assert_eq!(m.states("s1").len(), 2);
+        assert_eq!((running("Dev"), running("API only")), (Some(RunStatus::Running), Some(RunStatus::Running)));
+
+        m.stop("s1", "Dev", "API").unwrap();
+        let (_, stopped) = until_status(&rx, "API", "stopped");
+        assert_eq!(stopped["configuration"], "Dev");
+        assert_eq!((running("Dev"), running("API only")), (Some(RunStatus::Stopped), Some(RunStatus::Running)));
+        m.stop_all();
     }
 
     #[test]

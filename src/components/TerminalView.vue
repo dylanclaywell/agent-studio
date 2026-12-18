@@ -13,7 +13,7 @@ import OutboxBanner from "./OutboxBanner.vue";
 import { ArrowLeft, Ban, Code, Ellipsis, ExternalLink, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
 import HeaderMenu, { type HeaderMenuItem } from "./HeaderMenu.vue";
-import { allCommands, defaultConfiguration, nothingToRun, runButtonTitle } from "../runCommands";
+import { defaultConfiguration, nothingToRun, runButtonTitle } from "../runCommands";
 import { loadRuns, runStates } from "../runs";
 import { attention } from "../attention";
 import type { RunConfiguration } from "../types";
@@ -398,7 +398,7 @@ onUnmounted(() => {
       ref="runPanel"
       class="isolate"
       :session-id="session.id"
-      :commands="allCommands(runConfigurations)"
+      :configurations="runConfigurations"
     />
   </div>
 </template>

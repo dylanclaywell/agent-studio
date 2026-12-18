@@ -1,12 +1,13 @@
 // The sessions' run commands (backlog #27): where each stands, and a terminal per command
 // that keeps its output while the view changes, as terminals.ts does for the agents.
 // The backend runs them; output and status changes arrive as events for any session.
+// A running command is known by its configuration and its name (backlog #45).
 
 import { reactive, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { newTerminal, type SessionTerminal } from "./terminals";
-import { runStatusLabel } from "./runCommands";
+import { runKey, runStatusLabel, sameRun, type RunKey } from "./runCommands";
 import type { RunConfiguration, RunState } from "./types";
 
 /** Each session's started commands, by session id. */
@@ -18,22 +19,17 @@ const terminals = new Map<string, SessionTerminal>();
  *  session, kept while the app runs. */
 export const runPanelExpanded = ref(true);
 
-/** A command's id: the session and the command's name (which has no control characters). */
-function runKey(sessionId: string, name: string): string {
-  return `${sessionId}\u001f${name}`;
+export function runState(sessionId: string, run: RunKey): RunState | null {
+  return runStates.get(sessionId)?.find((s) => sameRun(s, run)) ?? null;
 }
 
-export function runState(sessionId: string, name: string): RunState | null {
-  return runStates.get(sessionId)?.find((s) => s.name === name) ?? null;
-}
-
-function isRunning(sessionId: string, name: string): boolean {
-  return runState(sessionId, name)?.status === "running";
+function isRunning(sessionId: string, run: RunKey): boolean {
+  return runState(sessionId, run)?.status === "running";
 }
 
 function setState(sessionId: string, state: RunState) {
   const states = runStates.get(sessionId) ?? [];
-  const at = states.findIndex((s) => s.name === state.name);
+  const at = states.findIndex((s) => sameRun(s, state));
   runStates.set(sessionId, at < 0 ? [...states, state] : states.map((s, i) => (i === at ? state : s)));
 }
 
@@ -41,15 +37,16 @@ let listening: Promise<void> | null = null;
 
 function startListening(): Promise<void> {
   listening ??= (async () => {
-    await listen<{ sessionId: string; name: string; data: string }>("run-output", (e) => {
-      runTerminal(e.payload.sessionId, e.payload.name).term.write(e.payload.data);
+    await listen<RunKey & { sessionId: string; data: string }>("run-output", (e) => {
+      runTerminal(e.payload.sessionId, e.payload).term.write(e.payload.data);
     });
     await listen<RunState & { sessionId: string }>("run-status", (e) => {
-      const { sessionId, name, status, code } = e.payload;
-      setState(sessionId, { name, status, code });
+      const { sessionId, configuration, name, status, code } = e.payload;
+      const state = { configuration, name, status, code };
+      setState(sessionId, state);
       if (status !== "running") {
-        const ended = `${runStatusLabel({ name, status, code })}.`;
-        runTerminal(sessionId, name).term.write(`\r\n\x1b[2m${ended}\x1b[0m\r\n`);
+        const ended = `${runStatusLabel(state)}.`;
+        runTerminal(sessionId, state).term.write(`\r\n\x1b[2m${ended}\x1b[0m\r\n`);
       }
     });
   })();
@@ -58,17 +55,20 @@ function startListening(): Promise<void> {
 
 /** A command's terminal, created the first time it's asked for. Keystrokes reach the
  *  command while it runs (`dotnet watch` and Vite take some). */
-export function runTerminal(sessionId: string, name: string): SessionTerminal {
-  const key = runKey(sessionId, name);
+export function runTerminal(sessionId: string, run: RunKey): SessionTerminal {
+  const key = `${sessionId}\u001f${runKey(run)}`;
   let t = terminals.get(key);
   if (t) return t;
+  // Only the key: `run` may be a whole event.
+  const { configuration, name } = run;
+  const own = { configuration, name };
   t = newTerminal();
   t.term.options.cursorBlink = false;
   t.term.onData((data) => {
-    if (isRunning(sessionId, name)) api.writeRun(sessionId, name, data).catch(() => {});
+    if (isRunning(sessionId, own)) api.writeRun(sessionId, configuration, name, data).catch(() => {});
   });
   t.term.onResize(({ cols, rows }) => {
-    if (isRunning(sessionId, name)) api.resizeRun(sessionId, name, cols, rows).catch(() => {});
+    if (isRunning(sessionId, own)) api.resizeRun(sessionId, configuration, name, cols, rows).catch(() => {});
   });
   terminals.set(key, t);
   return t;
@@ -90,21 +90,22 @@ export async function startRuns(
 ): Promise<void> {
   await startListening();
   for (const { name } of configuration.commands) {
-    if (!isRunning(sessionId, name)) runTerminal(sessionId, name).term.reset();
+    const run = { configuration: configuration.name, name };
+    if (!isRunning(sessionId, run)) runTerminal(sessionId, run).term.reset();
   }
   await api.startRuns(sessionId, configuration.name, cols, rows);
 }
 
 /** Stops the command if it's running and starts it again, showing only its new output. */
-export async function restartRun(sessionId: string, name: string, cols: number, rows: number): Promise<void> {
+export async function restartRun(sessionId: string, run: RunKey, cols: number, rows: number): Promise<void> {
   await startListening();
-  await api.stopRun(sessionId, name);
-  runTerminal(sessionId, name).term.reset();
-  await api.restartRun(sessionId, name, cols, rows);
+  await api.stopRun(sessionId, run.configuration, run.name);
+  runTerminal(sessionId, run).term.reset();
+  await api.restartRun(sessionId, run.configuration, run.name, cols, rows);
 }
 
-export function stopRun(sessionId: string, name: string): Promise<void> {
-  return api.stopRun(sessionId, name);
+export function stopRun(sessionId: string, run: RunKey): Promise<void> {
+  return api.stopRun(sessionId, run.configuration, run.name);
 }
 
 /** Stops all of the session's running commands, and nothing of any other session. */

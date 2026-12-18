@@ -172,16 +172,17 @@ export const api = {
   startRuns: (sessionId: string, configuration: string, cols: number, rows: number) =>
     invoke<void>("start_runs", { sessionId, configuration, cols, rows }),
   /** Stops one run command (if it's running) and starts it again. */
-  restartRun: (sessionId: string, name: string, cols: number, rows: number) =>
-    invoke<void>("restart_run", { sessionId, name, cols, rows }),
+  restartRun: (sessionId: string, configuration: string, name: string, cols: number, rows: number) =>
+    invoke<void>("restart_run", { sessionId, configuration, name, cols, rows }),
   /** Stops one run command: Ctrl+C, then whatever is left is ended. */
-  stopRun: (sessionId: string, name: string) => invoke<void>("stop_run", { sessionId, name }),
+  stopRun: (sessionId: string, configuration: string, name: string) =>
+    invoke<void>("stop_run", { sessionId, configuration, name }),
   /** Stops every one of the session's running commands, as stopRun does, one at a time. */
   stopRuns: (sessionId: string) => invoke<void>("stop_runs", { sessionId }),
-  writeRun: (sessionId: string, name: string, data: string) =>
-    invoke<void>("write_run", { sessionId, name, data }),
-  resizeRun: (sessionId: string, name: string, cols: number, rows: number) =>
-    invoke<void>("resize_run", { sessionId, name, cols, rows }),
+  writeRun: (sessionId: string, configuration: string, name: string, data: string) =>
+    invoke<void>("write_run", { sessionId, configuration, name, data }),
+  resizeRun: (sessionId: string, configuration: string, name: string, cols: number, rows: number) =>
+    invoke<void>("resize_run", { sessionId, configuration, name, cols, rows }),
   /** Opens the session's worktree (the main checkout for the PM session) in Explorer. */
   openSessionFolder: (sessionId: string) => invoke<void>("open_session_folder", { sessionId }),
   /** Opens the session's scratchpad (`.claude/scratchpad/` in its worktree) in Explorer. */

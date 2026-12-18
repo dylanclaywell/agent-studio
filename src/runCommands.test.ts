@@ -1,27 +1,35 @@
 import { describe, expect, it } from "vitest";
 import {
-  allCommands,
   blankCommand,
   defaultConfiguration,
   moved,
+  notRunning,
   nothingToRun,
   relativeFolder,
   repoRuns,
   runButtonTitle,
   runFailed,
-  runningNames,
+  runKey,
+  runLabel,
+  runningTabs,
   runStatusLabel,
   runTabs,
+  runTabTitle,
+  sameRun,
   withDefaultCommands,
   withoutBlankRows,
 } from "./runCommands";
-import type { Session } from "./types";
+import type { RunState, Session } from "./types";
 
 const api = { name: "API", folder: "src/Server", command: "dotnet watch run" };
 const client = { name: "Client", folder: "", command: "pnpm dev" };
 const tests = { name: "Tests", folder: "web", command: "pnpm vitest" };
 const dev = { name: "Dev", isDefault: true, commands: [api, client] };
 const unit = { name: "Unit", isDefault: false, commands: [tests] };
+/** A run's state: its configuration and name, and its status. */
+function at(configuration: string, name: string, status: RunState["status"], code: number | null = null): RunState {
+  return { configuration, name, status, code };
+}
 
 describe("run commands", () => {
   it("move one place up or down, and not past either end", () => {
@@ -67,10 +75,6 @@ describe("run commands", () => {
     expect(runButtonTitle([empty, unit], "worktree")).toBe(nothingToRun([empty, unit]));
   });
 
-  it("list every configuration's commands, in order", () => {
-    expect(allCommands([dev, unit])).toEqual([api, client, tests]);
-  });
-
   it("put the dialog's commands in the default configuration, keeping its name and the others", () => {
     expect(withDefaultCommands([unit, dev], [client])).toEqual([unit, { ...dev, commands: [client] }]);
     expect(withDefaultCommands([dev], [])).toEqual([{ ...dev, commands: [] }]);
@@ -78,55 +82,95 @@ describe("run commands", () => {
     expect(withDefaultCommands([], [])).toEqual([]);
   });
 
-  it("list the repository's commands as tabs, then started ones since removed", () => {
-    const running = { name: "API", status: "running" as const, code: null };
-    const old = { name: "Docs", status: "exited" as const, code: 1 };
-    expect(runTabs([api, client], [old, running])).toEqual([
-      { name: "API", command: api, state: running },
-      { name: "Client", command: client, state: null },
-      { name: "Docs", command: null, state: old },
+  it("know a run by its configuration and its name", () => {
+    expect(sameRun({ configuration: "Dev", name: "API" }, at("Dev", "API", "running"))).toBe(true);
+    expect(sameRun({ configuration: "API only", name: "API" }, at("Dev", "API", "running"))).toBe(false);
+    expect(runKey({ configuration: "Dev", name: "API" })).not.toBe(runKey({ configuration: "API only", name: "API" }));
+    expect(runLabel({ configuration: "Dev", name: "API" })).toBe("API (Dev)");
+  });
+
+  it("list only started and starting commands as tabs, in the repository's order, then ones since removed", () => {
+    const apiOnly = { name: "API only", isDefault: false, commands: [api] };
+    const unitTests = at("Unit", "Tests", "exited", 1);
+    const devApi = at("Dev", "API", "stopped");
+    const old = at("Dev", "Docs", "running");
+    const renamed = at("Old name", "Tests", "exited", 0);
+    const tabs = runTabs([dev, unit, apiOnly], [unitTests, old, devApi, renamed], [{ configuration: "API only", name: "API" }]);
+    expect(tabs).toEqual([
+      { configuration: "Dev", name: "API", command: api, state: devApi },
+      { configuration: "Unit", name: "Tests", command: tests, state: unitTests },
+      { configuration: "API only", name: "API", command: api, state: null },
+      { configuration: "Dev", name: "Docs", command: null, state: old },
+      { configuration: "Old name", name: "Tests", command: null, state: renamed },
     ]);
-    expect(runTabs([], [])).toEqual([]);
+    // Client was never started, so it has no tab.
+    expect(tabs.some((t) => t.name === "Client")).toBe(false);
+    expect(runTabs([dev], [])).toEqual([]);
+  });
+
+  it("give each tab a tooltip with its configuration, command, folder and status", () => {
+    const [started, starting, removed] = runTabs(
+      [dev],
+      [at("Dev", "API", "exited", 3), at("Gone", "Docs", "stopped")],
+      [{ configuration: "Dev", name: "Client" }],
+    );
+    expect(runTabTitle(started)).toBe("API, in the Dev run configuration\ndotnet watch run (in src/Server)\nExited (code 3)");
+    expect(runTabTitle(starting)).toBe("Client, in the Dev run configuration\npnpm dev\nStarting…");
+    expect(runTabTitle(removed)).toBe(
+      "Docs, in the Gone run configuration\nNo longer one of the repository's run commands\nStopped",
+    );
+  });
+
+  it("start what of a configuration isn't running, and nothing of another's", () => {
+    const states = [at("Dev", "API", "running"), at("Dev", "Client", "exited", 1), at("Unit", "Tests", "running")];
+    expect(notRunning(dev, states)).toEqual([{ configuration: "Dev", name: "Client" }]);
+    expect(notRunning(unit, states)).toEqual([]);
+    // The same name running in another configuration doesn't count.
+    expect(notRunning({ name: "API only", isDefault: false, commands: [api] }, states)).toEqual([
+      { configuration: "API only", name: "API" },
+    ]);
+    expect(notRunning(dev, [])).toEqual([
+      { configuration: "Dev", name: "API" },
+      { configuration: "Dev", name: "Client" },
+    ]);
   });
 
   it("offer Stop all for the running tabs only, including ones since removed", () => {
-    const running = (name: string) => ({ name, status: "running" as const, code: null });
-    const stopped = { name: "Client", status: "stopped" as const, code: null };
-    expect(runningNames(runTabs([api, client], [running("API"), stopped, running("Docs")]))).toEqual(["API", "Docs"]);
-    expect(runningNames(runTabs([api, client], [stopped]))).toEqual([]);
-    expect(runningNames(runTabs([api, client], []))).toEqual([]);
+    const tabs = runTabs([dev], [at("Dev", "API", "running"), at("Dev", "Client", "stopped"), at("Dev", "Docs", "running")]);
+    expect(runningTabs(tabs).map(runLabel)).toEqual(["API (Dev)", "Docs (Dev)"]);
+    expect(runningTabs(runTabs([dev], [at("Dev", "Client", "stopped")]))).toEqual([]);
+    expect(runningTabs(runTabs([dev], []))).toEqual([]);
   });
 
   it("list the repository's running commands with the session running each", () => {
     const session = (id: string) => ({ id, branchName: id }) as Session;
     const [a, b, c] = [session("a"), session("b"), session("c")];
-    const at = (name: string, status: "running" | "stopped" | "exited") => ({ name, status, code: null });
     const states = new Map([
-      ["a", [at("API", "running"), at("Client", "stopped")]],
-      ["b", [at("Client", "running"), at("API", "running")]],
-      ["c", [at("API", "exited")]],
-      ["other-repo", [at("API", "running")]],
+      ["a", [at("Dev", "API", "running"), at("Dev", "Client", "stopped")]],
+      ["b", [at("Dev", "Client", "running"), at("API only", "API", "running")]],
+      ["c", [at("Dev", "API", "exited")]],
+      ["other-repo", [at("Dev", "API", "running")]],
     ]);
     expect(repoRuns([a, b, c], states)).toEqual([
-      { session: a, name: "API" },
-      { session: b, name: "Client" },
-      { session: b, name: "API" },
+      { session: a, configuration: "Dev", name: "API" },
+      { session: b, configuration: "Dev", name: "Client" },
+      { session: b, configuration: "API only", name: "API" },
     ]);
     expect(repoRuns([c], states)).toEqual([]);
     expect(repoRuns([a], new Map())).toEqual([]);
   });
 
   it("label a tab's status, and only a non-zero exit of its own as a failure", () => {
-    const at = (status: "running" | "stopped" | "exited", code: number | null = null) => ({ name: "x", status, code });
+    const state = (status: RunState["status"], code: number | null = null) => at("Dev", "x", status, code);
     expect(runStatusLabel(null)).toBe("Not started");
-    expect(runStatusLabel(at("running"))).toBe("Running");
-    expect(runStatusLabel(at("stopped"))).toBe("Stopped");
-    expect(runStatusLabel(at("exited", 3))).toBe("Exited (code 3)");
-    expect(runStatusLabel(at("exited"))).toBe("Exited");
-    expect(runFailed(at("exited", 3))).toBe(true);
-    expect(runFailed(at("exited"))).toBe(true);
-    expect(runFailed(at("exited", 0))).toBe(false);
-    expect(runFailed(at("stopped"))).toBe(false);
+    expect(runStatusLabel(state("running"))).toBe("Running");
+    expect(runStatusLabel(state("stopped"))).toBe("Stopped");
+    expect(runStatusLabel(state("exited", 3))).toBe("Exited (code 3)");
+    expect(runStatusLabel(state("exited"))).toBe("Exited");
+    expect(runFailed(state("exited", 3))).toBe(true);
+    expect(runFailed(state("exited"))).toBe(true);
+    expect(runFailed(state("exited", 0))).toBe(false);
+    expect(runFailed(state("stopped"))).toBe(false);
     expect(runFailed(null)).toBe(false);
   });
 });
