@@ -17,7 +17,7 @@ use crate::sessions::{self, AppEvent, Update, status};
 use crate::run::RunManager;
 use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
-use crate::review::{self, BranchCommit, ChangeSet, FileDiff, Range};
+use crate::review::{self, BranchCommit, ChangeSet, FileDiff, FileToRead, Range};
 use crate::reviews::{self, Review, Submitted, ThreadReplySent};
 use crate::scratchpad;
 use crate::settings::{self, SettingsFile, SettingsKind};
@@ -412,19 +412,13 @@ pub fn list_commits(store: State<'_, StoreState>, session_id: String) -> AppResu
     })
 }
 
-/// Both sides of one changed file in `range` (all the changes by default), for the diff
-/// view.
+/// Both sides of one changed file, for the diff view, from the change set the view holds
+/// (see `review::file_diff_at`).
 #[tauri::command(async)]
-pub fn file_diff(
-    store: State<'_, StoreState>,
-    session_id: String,
-    path: String,
-    range: Option<Range>,
-) -> AppResult<FileDiff> {
+pub fn file_diff(store: State<'_, StoreState>, session_id: String, file: FileToRead) -> AppResult<FileDiff> {
     git::timed("file_diff", || {
         let session = lock(&store)?.get_session(&session_id)?;
-        let range = range.unwrap_or_default();
-        review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path, &range)
+        review::file_diff_at(Path::new(&session.worktree_path), &file)
     })
 }
 

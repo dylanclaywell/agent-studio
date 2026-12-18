@@ -16,7 +16,7 @@ import {
   type LineRange,
 } from "../review";
 import { CommentMenu, commentCard } from "../threadCard";
-import type { ChangedFile, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
+import type { ChangedFile, ChangeSet, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
 import { keepWheelInside } from "../wheelInside";
 
 const props = defineProps<{
@@ -25,6 +25,8 @@ const props = defineProps<{
   layout: DiffLayout;
   /** The part of the changes shown. */
   range: ReviewRange;
+  /** The sides of the change set `file` is in, which the file is read from. */
+  sides: Pick<ChangeSet, "from" | "to">;
   /** Changes when the change set reloads, so the open file is read again. */
   version: number;
   /** This file's comments. */
@@ -71,10 +73,23 @@ const editor = shallowRef<Monaco.editor.IStandaloneDiffEditor | null>(null);
 let models: Monaco.editor.ITextModel[] = [];
 let latest = 0;
 // Which file (in which range) is shown, and which is being read. While they differ, the
-// last file's diff is hidden behind a loading message; a reload of the same file keeps it.
+// last file's diff stays up but takes no clicks, so a quick switch (most take ~80 ms)
+// doesn't flash a message. A slow one hides it behind a loading message after a moment,
+// rather than leave another file's diff under this file's name. A reload of the same
+// file keeps it up throughout.
 const shown = ref<string | null>(null);
 const pending = ref<string | null>(null);
-const loading = computed(() => pending.value !== shown.value);
+const switching = computed(() => pending.value !== shown.value);
+const SLOW_SWITCH_MS = 250;
+const slow = ref(false);
+let slowTimer: ReturnType<typeof setTimeout> | undefined;
+watch(switching, (on) => {
+  clearTimeout(slowTimer);
+  slow.value = false;
+  if (on) slowTimer = setTimeout(() => (slow.value = true), SLOW_SWITCH_MS);
+});
+// With nothing shown yet there's no diff to keep up.
+const loading = computed(() => switching.value && (slow.value || shown.value === null));
 
 /**
  * Per side: the hover "+" decoration, comment markers, and the comment cards. A card is
@@ -115,7 +130,8 @@ watch([isDark, accentColors], () => {
 });
 
 function startComment(s: SideState, line: number) {
-  if (!s.editor.getModel()) return;
+  // The diff up while switching is the last file's, so its lines aren't this file's.
+  if (switching.value || !s.editor.getModel()) return;
   emit("comment", s.side, commentRange(line, s.editor.getSelection()));
 }
 
@@ -329,7 +345,8 @@ const menu = new CommentMenu();
 function renderComments() {
   menu.close();
   const m = monaco.value;
-  if (!m) return;
+  // The comments are the next file's; they're drawn once its diff is in.
+  if (!m || switching.value) return;
   for (const s of sides) {
     const mine = props.comments.filter((c) => c.side === s.side);
     const editing = props.composer?.mode === "edit" ? props.composer.commentId : null;
@@ -407,7 +424,7 @@ async function load() {
   pending.value = key;
   const start = now();
   try {
-    const d = await api.fileDiff(props.sessionId, props.file.path, props.range);
+    const d = await api.fileDiff(props.sessionId, props.file, props.sides);
     if (run !== latest) return;
     let t = span("diff:fetch", start);
     diff.value = d;
@@ -487,6 +504,7 @@ watch(
   (layout) => editor.value?.updateOptions({ renderSideBySide: layout === "split" }),
 );
 onBeforeUnmount(() => {
+  clearTimeout(slowTimer);
   menu.close();
   closeComposer();
   editor.value?.dispose();
@@ -510,6 +528,7 @@ onBeforeUnmount(() => {
       ref="host"
       data-testid="diff-host"
       class="absolute inset-0"
+      :class="{ 'pointer-events-none': switching }"
     />
   </div>
 </template>

@@ -200,15 +200,78 @@ pub fn file_diff_in(worktree: &Path, set: &ChangeSet, path: &str) -> AppResult<F
         .find(|f| f.path == path)
         .cloned()
         .ok_or_else(|| AppError::Invalid(format!("{path} isn't in the session's changes")))?;
+    read_sides(
+        worktree,
+        &FileToRead {
+            path: file.path,
+            old_path: file.old_path,
+            status: file.status.to_string(),
+            binary: file.binary,
+            from: set.from.clone(),
+            to: set.to.clone(),
+        },
+    )
+}
 
-    let original = match file.status {
+/// One changed file as the diff view has it from the change set it holds: its entry and
+/// the set's sides. Reading it this way doesn't rebuild the change set, which takes
+/// five git runs at some 75 ms each on Windows (task 52).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileToRead {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: String,
+    pub binary: bool,
+    /// The commit the left side is read from.
+    pub from: String,
+    /// The commit the right side is read from; None for the worktree.
+    pub to: Option<String>,
+}
+
+/// Both sides of a file from a change set the caller holds: one git run for a file in
+/// the worktree, none for a new one. It's trusted to be in the changes, as of when the
+/// set was read; a reload brings the set up to date. Paths that leave the worktree, or
+/// sides that aren't commit ids, are refused, so nothing outside the repository and its
+/// worktree is read and nothing reaches git as an option.
+pub fn file_diff_at(worktree: &Path, file: &FileToRead) -> AppResult<FileDiff> {
+    for path in std::iter::once(&file.path).chain(&file.old_path) {
+        if !in_worktree(path) {
+            return Err(AppError::Invalid(format!("{path} isn't a path in the worktree")));
+        }
+    }
+    for side in std::iter::once(&file.from).chain(&file.to) {
+        if !is_commit_id(side) {
+            return Err(AppError::Invalid(format!("{side} isn't a commit id")));
+        }
+    }
+    read_sides(worktree, file)
+}
+
+/// A relative path that stays inside the worktree and out of `.git`.
+fn in_worktree(path: &str) -> bool {
+    use std::path::Component;
+    !path.is_empty()
+        && Path::new(path).components().all(|c| match c {
+            Component::Normal(part) => !part.eq_ignore_ascii_case(".git"),
+            _ => false,
+        })
+}
+
+/// A full commit id, as change sets hold them (SHA-1 or SHA-256).
+fn is_commit_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn read_sides(worktree: &Path, file: &FileToRead) -> AppResult<FileDiff> {
+    let original = match file.status.as_str() {
         "added" => None,
         _ => {
             let old = file.old_path.as_deref().unwrap_or(&file.path);
-            Some(git::run_raw(worktree, &["show", &format!("{}:{old}", set.from)])?)
+            Some(git::run_raw(worktree, &["show", &format!("{}:{old}", file.from)])?)
         }
     };
-    let modified = match (file.status, &set.to) {
+    let modified = match (file.status.as_str(), &file.to) {
         ("deleted", _) => None,
         (_, Some(to)) => Some(git::run_raw(worktree, &["show", &format!("{to}:{}", file.path)])?),
         (_, None) => Some(std::fs::read(worktree.join(&file.path))?),
@@ -230,14 +293,14 @@ pub fn file_diff_in(worktree: &Path, set: &ChangeSet, path: &str) -> AppResult<F
         }
     };
     Ok(FileDiff {
-        path: file.path,
-        old_path: file.old_path,
+        path: file.path.clone(),
+        old_path: file.old_path.clone(),
         original: as_text(original),
         modified: as_text(modified),
         binary,
         too_large,
-        from: set.from.clone(),
-        to: set.to.clone(),
+        from: file.from.clone(),
+        to: file.to.clone(),
     })
 }
 
@@ -446,6 +509,62 @@ mod tests {
         for path in ["README.md", "debug.log", "main-only.txt", "../outside.txt", ".git/config"] {
             let err = file_diff(p, "main", path, &Range::All).unwrap_err();
             assert!(err.to_string().contains("isn't in the session's changes"), "{path}: {err}");
+        }
+    }
+
+    fn to_read(set: &ChangeSet, path: &str) -> FileToRead {
+        let f = set.files.iter().find(|f| f.path == path).unwrap();
+        FileToRead {
+            path: f.path.clone(),
+            old_path: f.old_path.clone(),
+            status: f.status.to_string(),
+            binary: f.binary,
+            from: set.from.clone(),
+            to: set.to.clone(),
+        }
+    }
+
+    /// Switching files reads only the file: each git run costs some 75 ms on Windows, and
+    /// rebuilding the change set took five more (task 52).
+    #[test]
+    fn file_diff_at_reads_a_file_from_the_set_held() {
+        use crate::git::test_support::git_runs;
+        let repo = session_repo();
+        let p = repo.path();
+        let set = change_set(p, "main", &Range::All).unwrap();
+        for f in &set.files {
+            let (d, runs) = git_runs(|| file_diff_at(p, &to_read(&set, &f.path)).unwrap());
+            assert_eq!(d, file_diff_in(p, &set, &f.path).unwrap(), "{}", f.path);
+            // The left side from git unless the file is new; the right one from disk.
+            assert_eq!(runs, usize::from(f.status != "added"), "{}", f.path);
+        }
+
+        let (repo, first, _) = two_commit_repo();
+        let p = repo.path();
+        let set = change_set(p, "main", &Range::Commit { sha: first }).unwrap();
+        let (d, runs) = git_runs(|| file_diff_at(p, &to_read(&set, "keep.txt")).unwrap());
+        assert_eq!(d.modified.as_deref(), Some("one\nTWO\nthree\nfour\n"));
+        assert_eq!(runs, 2);
+    }
+
+    #[test]
+    fn file_diff_at_refuses_paths_outside_the_worktree_and_odd_sides() {
+        let repo = session_repo();
+        let p = repo.path();
+        let set = change_set(p, "main", &Range::All).unwrap();
+        let keep = to_read(&set, "keep.txt");
+        let outside = if cfg!(windows) { r"C:\Windows\win.ini" } else { "/etc/passwd" };
+        for path in ["", "../outside.txt", "a/../../outside.txt", ".git/config", "sub/.GIT/x", outside] {
+            let err = file_diff_at(p, &FileToRead { path: path.into(), ..keep.clone() }).unwrap_err();
+            assert!(err.to_string().contains("isn't a path in the worktree"), "{path}: {err}");
+            let renamed = FileToRead { old_path: Some(path.into()), status: "renamed".into(), ..keep.clone() };
+            assert!(file_diff_at(p, &renamed).is_err(), "old path {path}");
+        }
+        // Sides go to git as `<side>:<path>`, so one starting with `-` would be an option.
+        for side in ["--output=x", "HEAD", "main", &set.from[..39]] {
+            let err = file_diff_at(p, &FileToRead { from: side.into(), ..keep.clone() }).unwrap_err();
+            assert!(err.to_string().contains("isn't a commit id"), "{side}: {err}");
+            assert!(file_diff_at(p, &FileToRead { to: Some(side.into()), ..keep.clone() }).is_err());
         }
     }
 

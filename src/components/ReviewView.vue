@@ -708,6 +708,7 @@ const STATUS_COLORS: Record<string, string> = {
             :session-id="session.id"
             :file="current"
             :range="range"
+            :sides="changes!"
             :layout="layout"
             :version="version"
             :comments="fileComments"

@@ -5,6 +5,7 @@ import type {
   Backlog,
   BacklogTask,
   BranchCommit,
+  ChangedFile,
   ChangeSet,
   FeatureDraft,
   FileDiff,
@@ -110,9 +111,20 @@ export const api = {
   /** The commits on the session's branch, newest first. */
   listCommits: (sessionId: string) => invoke<BranchCommit[]>("list_commits", { sessionId }),
 
-  /** Both sides of one changed file, in a range of the changes (all of them by default). */
-  fileDiff: (sessionId: string, path: string, range?: ReviewRange) =>
-    invoke<FileDiff>("file_diff", { sessionId, path, range: range ?? null }),
+  /** Both sides of one changed file, from the change set it's in (its `from` and `to`),
+   * as that set was read: the backend doesn't read the set again. */
+  fileDiff: (sessionId: string, file: ChangedFile, sides: Pick<ChangeSet, "from" | "to">) =>
+    invoke<FileDiff>("file_diff", {
+      sessionId,
+      file: {
+        path: file.path,
+        oldPath: file.oldPath,
+        status: file.status,
+        binary: file.binary,
+        from: sides.from,
+        to: sides.to,
+      },
+    }),
 
   /** A session's review comments, by file and line, placed on the diff of `range` too. */
   listComments: (sessionId: string, range?: ReviewRange) =>

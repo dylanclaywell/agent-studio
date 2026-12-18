@@ -739,6 +739,11 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
   - The first `diff:load` in an app run is 1.88 s: ~0.45 s of git and **~1.4 s of Monaco's library loading**. A second review opened in the same run has a first `diff:load` of ~500 ms, so the 1.4 s is the one-time load, not creating the editor.
   - Later `diff:load`s are ~500 ms, about the same as `file_diff`'s git, so model swaps cost next to nothing.
 - So the first open in an app run takes ~0.7 s, then ~1.9 s more until the first diff shows (~2.6 s in all). Each file switch takes ~0.5 s, nearly all of it git.
+**After slice 2 (file switch reads only the file, 2026-12-18):**
+- `file_diff` takes 65–68 ms for 1 git run, and under 1 ms (0 runs) for a new file. `diff:load` is ~80 ms, less on small files. Was ~490 ms and 6 runs.
+- The first `diff:load` in an app run is still 1.2 s (Monaco's load; slice 3).
+- `review:open` is ~470 ms (`list_commits` ~135 ms + `list_changes` ~330 ms). It's unchanged by this slice, just faster git in this run.
+**New finding: reviews with no uncommitted changes take ~4.6 s to open.** In one, `git diff --numstat <HEAD>` against the worktree took 3697 ms, and the same comparison with `--name-status` right after took 137 ms. Then the empty uncommitted range fell back to all changes, costing another 4 runs (378 ms). Suspected cause: the index's stat info is stale, so each worktree diff re-reads every file, and `git diff` doesn't write the refreshed index back. To check: does opening the same review twice take ~3.7 s both times? Candidate fix (slice 4): `git update-index -q --refresh` before the worktree diff.
 
 <a id="task-53"></a>
 ### #53: Merge a session's branch into main from the app

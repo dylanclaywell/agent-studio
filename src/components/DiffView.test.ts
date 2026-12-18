@@ -90,7 +90,12 @@ afterEach(() => {
 type Composer = InstanceType<typeof DiffView>["$props"]["composer"];
 
 function mount(composer: Composer = null) {
-  const props = reactive({ file: file("a.ts"), version: 0, composer });
+  const props = reactive({
+    file: file("a.ts"),
+    sides: { from: "a".repeat(40), to: null as string | null },
+    version: 0,
+    composer,
+  });
   const root = document.createElement("div");
   document.body.append(root);
   const app = createApp({
@@ -100,6 +105,7 @@ function mount(composer: Composer = null) {
         file: props.file,
         layout: "split",
         range: { kind: "all" },
+        sides: props.sides,
         version: props.version,
         comments: [],
         composer: props.composer,
@@ -117,7 +123,7 @@ function mount(composer: Composer = null) {
 
 describe("DiffView", () => {
   it("hides the last file's diff when the next one fails to load", async () => {
-    fileDiff.mockImplementation(async (_s: string, path: string) => {
+    fileDiff.mockImplementation(async (_s: string, { path }: ChangedFile) => {
       if (path === "long.ts") throw "git show failed: Filename too long";
       return text(path);
     });
@@ -137,9 +143,31 @@ describe("DiffView", () => {
     expect(host().style.display).toBe("");
   });
 
-  it("says a picked file is loading instead of leaving the last one up", async () => {
+  // A switch takes ~80 ms (task 52): blanking the diff for it flashes.
+  it("keeps the last diff up, taking no clicks, while a quick switch loads", async () => {
     let finish!: (d: FileDiff) => void;
-    fileDiff.mockImplementation(async (_s: string, path: string) =>
+    fileDiff.mockImplementation(async (_s: string, { path }: ChangedFile) =>
+      path === "b.ts" ? new Promise<FileDiff>((r) => (finish = r)) : text(path),
+    );
+    const { root, props, host } = mount();
+    await settle();
+    expect(host().classList).not.toContain("pointer-events-none");
+
+    props.file = file("b.ts");
+    await settle();
+    expect(root.textContent).not.toContain("Loading");
+    expect(host().style.display).toBe("");
+    expect(host().classList).toContain("pointer-events-none");
+
+    finish(text("b.ts"));
+    await settle();
+    expect(host().style.display).toBe("");
+    expect(host().classList).not.toContain("pointer-events-none");
+  });
+
+  it("says a picked file is loading, once it's slow, instead of leaving the last one up", async () => {
+    let finish!: (d: FileDiff) => void;
+    fileDiff.mockImplementation(async (_s: string, { path }: ChangedFile) =>
       path === "big.ts" ? new Promise<FileDiff>((r) => (finish = r)) : text(path),
     );
     const { root, props, host } = mount();
@@ -148,6 +176,7 @@ describe("DiffView", () => {
 
     props.file = file("big.ts");
     await settle();
+    await new Promise((r) => setTimeout(r, 300));
     expect(root.textContent).toContain("Loading big.ts");
     expect(host().style.display).toBe("none");
 
@@ -155,6 +184,20 @@ describe("DiffView", () => {
     await settle();
     expect(root.textContent).not.toContain("Loading");
     expect(host().style.display).toBe("");
+  });
+
+  // The backend reads just the file from the set the view holds, not the set again (task 52).
+  it("reads the file from the change set it's in, again when the set reloads", async () => {
+    fileDiff.mockImplementation(async (_s: string, { path }: ChangedFile) => text(path));
+    const { props } = mount();
+    await settle();
+    expect(fileDiff).toHaveBeenLastCalledWith("s", file("a.ts"), { from: "a".repeat(40), to: null });
+
+    props.sides = { from: "b".repeat(40), to: "c".repeat(40) };
+    props.version += 1;
+    await settle();
+    expect(fileDiff).toHaveBeenCalledTimes(2);
+    expect(fileDiff).toHaveBeenLastCalledWith("s", file("a.ts"), { from: "b".repeat(40), to: "c".repeat(40) });
   });
 
   it("keeps the diff up while the same file reloads", async () => {
@@ -170,7 +213,7 @@ describe("DiffView", () => {
   });
 
   it("keeps the text being typed while the same file reloads", async () => {
-    fileDiff.mockImplementation(async (_s: string, path: string) => text(path));
+    fileDiff.mockImplementation(async (_s: string, { path }: ChangedFile) => text(path));
     const { props } = mount({
       mode: "new",
       commentId: null,
@@ -193,7 +236,7 @@ describe("DiffView", () => {
   });
 
   it("hides the editor for a binary file after a text one", async () => {
-    fileDiff.mockImplementation(async (_s: string, path: string) =>
+    fileDiff.mockImplementation(async (_s: string, { path }: ChangedFile) =>
       path === "logo.png" ? { ...text(path), original: null, modified: null, binary: true } : text(path),
     );
     const { root, props, host } = mount();
