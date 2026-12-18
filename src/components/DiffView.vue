@@ -3,6 +3,7 @@ import { computed, createApp, h, onBeforeUnmount, onMounted, reactive, ref, shal
 import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
+import { now, span } from "../perf";
 import { accentColors, isDark } from "../settings";
 import {
   commentRange,
@@ -404,9 +405,11 @@ async function load() {
   const run = ++latest;
   const key = `${rangeKey(props.range)}:${props.file.path}`;
   pending.value = key;
+  const start = now();
   try {
     const d = await api.fileDiff(props.sessionId, props.file.path, props.range);
     if (run !== latest) return;
+    let t = span("diff:fetch", start);
     diff.value = d;
     error.value = null;
     if (d.binary || d.tooLarge) {
@@ -416,18 +419,27 @@ async function load() {
     await ensureEditor();
     const m = monaco.value;
     if (run !== latest || !m || !editor.value) return;
+    t = span("diff:editor", t);
     const language = languageFor(d.path);
     const next = [
       m.editor.createModel(d.original ?? "", language),
       m.editor.createModel(d.modified ?? "", language),
     ];
+    // The diff itself is computed in a worker after the models are set.
+    const diffDone = editor.value.onDidUpdateDiff(() => {
+      diffDone.dispose();
+      if (run === latest) span("diff:computed", t);
+    });
     editor.value.setModel({ original: next[0], modified: next[1] });
     models.forEach((model) => model.dispose());
     models = next;
     shown.value = key;
+    t = span("diff:models", t);
     renderComments();
     renderComposer();
     revealLines();
+    span("diff:comments", t);
+    span("diff:load", start);
   } catch (e) {
     if (run !== latest) return;
     error.value = errorMessage(e);

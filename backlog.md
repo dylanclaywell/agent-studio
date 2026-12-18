@@ -729,6 +729,16 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 **Measure before changing anything.** Ask the user which part is slow: opening a review, switching files, scrolling a large diff, typing or saving a comment, or something else. Then profile that path (browser devtools performance trace in the dev app, run by the user; Rust-side timings for the git calls behind it).
 **Known so far:** `ReviewView.vue` uses a single `DiffView.vue` (one Monaco diff editor) and swaps models in per file, so it isn't the one-editor-per-file problem. Candidates to check, not conclusions: git calls per file switch (diff and file contents fetched on demand?), model creation and disposal per switch, inline comment view zones being rebuilt, Vue reactivity over large diff data, and the file tree with many files.
 **Done when** the slow path the user named feels comparable to VS Code's, with a before/after measurement recorded in the task.
+**Slow paths (user, 2026-12-18):** opening a review and switching files; a visible wait, not jank. Spec: `.claude/specs/52-review-screen-performance.md`.
+**Baseline (2026-12-18, dev build, uncommitted range, `[timing]` log):**
+- Every git run costs ~70–100 ms, whatever it does: even `git --version` averages 76 ms on this machine. So the time is process startup, and the number of git runs is the whole story.
+- Switching files: `file_diff` takes 435–558 ms (about 490 typical) for 6 git runs. Only one of them (`git show` of the original) reads the file; the other 5 rebuild the change set to check the path.
+- Opening a review: `list_commits` 309 ms (2 runs; the first `merge-base` was 231 ms cold), then `list_changes` 387 ms (5 runs), one after the other: about 700 ms before the file list. Then the first `file_diff` takes 435 ms. `list_comments`, running alongside, takes 880 ms for 12 runs (two change sets and repeated `git show`s).
+- Frontend (devtools Timings track):
+  - `review:open` 707 ms, all of it git.
+  - The first `diff:load` in an app run is 1.88 s: ~0.45 s of git and **~1.4 s of Monaco's library loading**. A second review opened in the same run has a first `diff:load` of ~500 ms, so the 1.4 s is the one-time load, not creating the editor.
+  - Later `diff:load`s are ~500 ms, about the same as `file_diff`'s git, so model swaps cost next to nothing.
+- So the first open in an app run takes ~0.7 s, then ~1.9 s more until the first diff shows (~2.6 s in all). Each file switch takes ~0.5 s, nearly all of it git.
 
 <a id="task-53"></a>
 ### #53: Merge a session's branch into main from the app

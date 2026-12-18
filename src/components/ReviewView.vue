@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRefs, watch } from "vue";
 import { api, errorMessage } from "../api";
+import { now, span } from "../perf";
 import type {
   BranchCommit,
   ChangedFile,
@@ -90,9 +91,11 @@ function pickRange(key: string) {
 async function reload() {
   const run = ++latest;
   loading.value = true;
+  const start = now();
   try {
     const list = await api.listCommits(props.session.id);
     if (run !== latest) return;
+    const listed = span("review:commits", start);
     commits.value = list;
     picked.value = keepRange(picked.value, list);
     // A comment being written holds the range it's on, which the default might leave.
@@ -104,6 +107,7 @@ async function reload() {
       set = await api.listChanges(props.session.id, r);
     }
     if (run !== latest) return;
+    span("review:changes", listed);
     const c = composer.value;
     if (c && (rangeKey(r) !== rangeKey(range.value) || !set.files.some((f) => f.path === c.filePath))) {
       // An edit not changed yet is still in its comment.
@@ -115,6 +119,7 @@ async function reload() {
     selected.value = keepSelection(set.files, selected.value);
     version.value += 1;
     error.value = null;
+    span("review:open", start);
     // Comments are placed on the range's diff, so they're loaded once it's known.
     loadComments();
   } catch (e) {

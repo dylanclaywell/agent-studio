@@ -3,8 +3,10 @@
 //! The git CLI is the source of truth for every operation that changes a repository
 //! (see CLAUDE.md). This module only spawns `git` and interprets its output.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use crate::error::{AppError, AppResult};
 
@@ -42,9 +44,10 @@ pub fn run_raw(dir: &Path, args: &[&str]) -> AppResult<Vec<u8>> {
         cmd.env(key, value);
     }
 
-    let output = cmd
-        .output()
-        .map_err(|e| AppError::Git(format!("could not run git: {e}")))?;
+    let start = Instant::now();
+    let output = cmd.output();
+    note_run(args, start.elapsed());
+    let output = output.map_err(|e| AppError::Git(format!("could not run git: {e}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(AppError::Git(format!(
@@ -174,6 +177,54 @@ pub fn has_changes(worktree: &Path, base: &str) -> AppResult<bool> {
     Ok(ahead != "0")
 }
 
+// Timing, for finding what's slow (task 52): `timed` wraps a command's work, and in debug
+// builds (`pnpm tauri dev`) prints how long it took and how many git runs it made, with
+// each run and its duration, to the terminal the app was started from. Git runs outside
+// a `timed` scope aren't printed, so background polling doesn't drown the log.
+
+thread_local! {
+    /// How many times this thread has run git.
+    static SPAWNS: Cell<usize> = const { Cell::new(0) };
+    /// How many `timed` scopes this thread is inside.
+    static SCOPES: Cell<usize> = const { Cell::new(0) };
+    /// The label of the `timed` scope this thread is in, for its runs' lines: commands
+    /// run at once on other threads, so their lines interleave.
+    static LABEL: Cell<&'static str> = const { Cell::new("") };
+}
+
+fn note_run(args: &[&str], took: Duration) {
+    SPAWNS.with(|n| n.set(n.get() + 1));
+    if cfg!(debug_assertions) && SCOPES.with(Cell::get) > 0 {
+        let label = LABEL.with(Cell::get);
+        eprintln!("[timing] {label}   git {}: {:.1} ms", args.join(" "), millis(took));
+    }
+}
+
+fn millis(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+/// Runs `f` and says how long it took and how many times it ran git on this thread.
+pub fn measure<T>(f: impl FnOnce() -> T) -> (T, Duration, usize) {
+    let (start, before) = (Instant::now(), SPAWNS.with(Cell::get));
+    SCOPES.with(|n| n.set(n.get() + 1));
+    let out = f();
+    SCOPES.with(|n| n.set(n.get() - 1));
+    (out, start.elapsed(), SPAWNS.with(Cell::get) - before)
+}
+
+/// Runs `f`, a command's work, and in debug builds prints its time and git runs under
+/// `label`. Returns what `f` returned, unchanged.
+pub fn timed<T>(label: &'static str, f: impl FnOnce() -> T) -> T {
+    let outer = LABEL.with(|l| l.replace(label));
+    let (out, took, runs) = measure(f);
+    LABEL.with(|l| l.set(outer));
+    if cfg!(debug_assertions) {
+        eprintln!("[timing] {label}: {:.1} ms, {runs} git runs", millis(took));
+    }
+    out
+}
+
 /// A GUI app on Windows would otherwise flash a console window for every git call.
 #[cfg(windows)]
 pub(crate) fn hide_console_window(cmd: &mut Command) {
@@ -261,6 +312,20 @@ pub mod test_support {
 mod tests {
     use super::test_support::temp_repo;
     use super::*;
+
+    /// Timing a command changes nothing about what git returns, output or error, and
+    /// counts every run made inside it.
+    #[test]
+    fn timing_leaves_git_results_unchanged() {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        let plain = run(p, &["rev-parse", "HEAD"]).unwrap();
+        let ((ok, err), _, runs) = measure(|| (run(p, &["rev-parse", "HEAD"]), run(p, &["rev-parse", "no-such-ref"])));
+        assert_eq!(ok.unwrap(), plain);
+        assert!(matches!(err, Err(AppError::Git(m)) if m.contains("no-such-ref")));
+        assert_eq!(runs, 2);
+        assert_eq!(timed("label", || run(p, &["rev-parse", "HEAD"]).unwrap()), plain);
+    }
 
     #[test]
     fn toplevel_resolves_from_a_subdirectory() {

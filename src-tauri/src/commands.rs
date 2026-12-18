@@ -397,15 +397,19 @@ pub fn list_changes(
     session_id: String,
     range: Option<Range>,
 ) -> AppResult<ChangeSet> {
-    let session = lock(&store)?.get_session(&session_id)?;
-    review::change_set(Path::new(&session.worktree_path), &session.base_branch, &range.unwrap_or_default())
+    git::timed("list_changes", || {
+        let session = lock(&store)?.get_session(&session_id)?;
+        review::change_set(Path::new(&session.worktree_path), &session.base_branch, &range.unwrap_or_default())
+    })
 }
 
 /// The commits on the session's branch, newest first, for picking one to review.
 #[tauri::command(async)]
 pub fn list_commits(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<BranchCommit>> {
-    let session = lock(&store)?.get_session(&session_id)?;
-    review::commits(Path::new(&session.worktree_path), &session.base_branch)
+    git::timed("list_commits", || {
+        let session = lock(&store)?.get_session(&session_id)?;
+        review::commits(Path::new(&session.worktree_path), &session.base_branch)
+    })
 }
 
 /// Both sides of one changed file in `range` (all the changes by default), for the diff
@@ -417,9 +421,11 @@ pub fn file_diff(
     path: String,
     range: Option<Range>,
 ) -> AppResult<FileDiff> {
-    let session = lock(&store)?.get_session(&session_id)?;
-    let range = range.unwrap_or_default();
-    review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path, &range)
+    git::timed("file_diff", || {
+        let session = lock(&store)?.get_session(&session_id)?;
+        let range = range.unwrap_or_default();
+        review::file_diff(Path::new(&session.worktree_path), &session.base_branch, &path, &range)
+    })
 }
 
 /// A session's review comments, placed on their lines in the files as they are now, and
@@ -430,7 +436,7 @@ pub fn list_comments(
     session_id: String,
     range: Option<Range>,
 ) -> AppResult<Vec<ReviewComment>> {
-    list_comments_impl(&store, &session_id, &range.unwrap_or_default())
+    git::timed("list_comments", || list_comments_impl(&store, &session_id, &range.unwrap_or_default()))
 }
 
 // The comment commands below run git, which takes tens of milliseconds a run on Windows,
