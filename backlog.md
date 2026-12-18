@@ -36,7 +36,6 @@
 - [ ] [#49: Let a server started with pnpm finish shutting down when its run command is stopped](#task-49)
 - [ ] [#50: Let the agent annotate its changes for review through MCP tools](#task-50)
 - [ ] [#51: Theming pass: a modern, rounded look](#task-51)
-- [ ] [#52: Make the review screen fast](#task-52)
 - [ ] [#53: Merge a session's branch into main from the app](#task-53)
 - [ ] [#54: Have the agent fetch reviews through an MCP tool instead of pasting them](#task-54)
 - [ ] [#55: Spike: a read-only forked session for quick review questions](#task-55)
@@ -61,6 +60,7 @@
 - [x] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [x] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [x] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
+- [x] [#52: Make the review screen fast](#task-52)
 
 ## CLOSED
 
@@ -722,7 +722,7 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 
 <a id="task-52"></a>
 ### #52: Make the review screen fast
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-18
 * **Epic:** #2
 * **Description:** The review screen performs badly next to VS Code's Agents window review pane (user report, 2026-12-18).
@@ -759,6 +759,7 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 - Without comments, `open_review` takes 147–224 ms for 6 runs, the same as slice 4.
 - With comments, it takes 312 ms for 8 runs: two more for the all-changes diff, which the comments' own text is in. The comments arrive with the file list at ~312 ms, instead of from a `list_comments` that only started after opening finished (~550–850 ms). The file list itself waits ~130 ms longer than in slice 4.
 - Every run in that sample was slower than usual (100–165 ms each, against ~70 ms), the first wave's 3 included. So it doesn't show whether 5 processes at once cost more than 3. If reviews with comments feel slower to open, the option is to return the file list first and the comments right after, reusing the same change sets.
+* **Resolution:** Every git run costs ~75 ms here (process start), so the fixes cut and overlap git runs and preload Monaco. Switching files went from ~490 ms to ~65–80 ms (one `git show`; the last diff stays up meanwhile, so there's no flash). The first diff of an app run went from ~1.9 s to ~140 ms (Monaco preloaded while idle). Opening went from ~700 ms to ~150–220 ms (one `open_review` call with git runs side by side); with comments it's ~310 ms, and they arrive with the file list. The user finds it faster overall. Numbers per slice are above; the `[timing]` log and Timings spans stay in dev builds.
 
 <a id="task-53"></a>
 ### #53: Merge a session's branch into main from the app
