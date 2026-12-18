@@ -746,7 +746,14 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 - Switching no longer flashes a loading message: the last diff stays up until the next is in (the user confirmed it "works super well").
 **After slice 3 (Monaco preloaded while the app is idle, 2026-12-18):**
 - The first `diff:load` in an app run is ~140 ms (was 1.2 s after slice 2, 1.88 s at the baseline). `diff:editor` and `diff:computed` are both tiny, so neither the library nor its diff worker is waited on.
-**New finding: reviews with no uncommitted changes take ~4.6 s to open.** In one, `git diff --numstat <HEAD>` against the worktree took 3697 ms, and the same comparison with `--name-status` right after took 137 ms. Then the empty uncommitted range fell back to all changes, costing another 4 runs (378 ms). Suspected cause: the index's stat info is stale, so each worktree diff re-reads every file, and `git diff` doesn't write the refreshed index back. To check: does opening the same review twice take ~3.7 s both times? Candidate fix (slice 4): `git update-index -q --refresh` before the worktree diff.
+**A one-off slow open (2026-12-18).** Once, a review with no uncommitted changes took ~4.6 s to open: `git diff --numstat <HEAD>` against the worktree took 3697 ms, and the same comparison with `--name-status` right after took 137 ms. It didn't come back: two more opens of a no-changes review each ran `--numstat` in ~70 ms. So it's not a stale index on every open, and `git update-index --refresh` isn't the fix. Most likely it was a cold read of the worktree's files. The `[timing]` log stays in, so it will show if it recurs.
+**Before slice 4 (opening):**
+- A review with no uncommitted changes always fell back to all changes, which cost another `list_changes` (4 runs, ~260–380 ms).
+- `list_comments` makes 9 runs (~610–660 ms) on a session with comments, rebuilding two change sets.
+**After slice 4 (one `open_review` call, git runs side by side, 2026-12-18):**
+- `open_review` takes 176–191 ms for 6 git runs, which add up to ~480 ms, so the runs do overlap on this machine. Opening was ~470 ms after slice 2 and ~700 ms at the baseline.
+- With no commits on the branch and nothing uncommitted, the fallback is skipped: 6 runs, not 10.
+- `list_comments` builds its change sets side by side too: 361 ms for 9 runs (was 610–660 ms). One run with comments took 670 ms for 12 runs. Slice 5 takes it off the opening path.
 
 <a id="task-53"></a>
 ### #53: Merge a session's branch into main from the app

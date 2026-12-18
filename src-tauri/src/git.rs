@@ -213,6 +213,35 @@ pub fn measure<T>(f: impl FnOnce() -> T) -> (T, Duration, usize) {
     (out, start.elapsed(), SPAWNS.with(Cell::get) - before)
 }
 
+/// Runs `a` on another thread while `b` runs on this one, and returns both. A git run
+/// costs some 75 ms on Windows, nearly all of it starting the process (task 52), so runs
+/// that don't depend on each other take half as long side by side. Runs made in `a`
+/// count as this thread's, for `timed` and the tests' run counts, and print under its
+/// label. A panic in `a` carries on in this thread.
+pub fn both<A: Send, B>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -> (A, B) {
+    let (label, scopes) = (LABEL.with(Cell::get), SCOPES.with(Cell::get));
+    std::thread::scope(|s| {
+        let other = s.spawn(move || {
+            LABEL.with(|l| l.set(label));
+            SCOPES.with(|n| n.set(scopes));
+            let before = SPAWNS.with(Cell::get);
+            let out = a();
+            (out, SPAWNS.with(Cell::get) - before)
+        });
+        let b = b();
+        let (a, runs) = other.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        SPAWNS.with(|n| n.set(n.get() + runs));
+        // The test hook can't go to the other thread, so it's called here for each of its
+        // runs. A lock this thread holds was held for them too: a guard can't be sent.
+        #[cfg(test)]
+        for _ in 0..runs {
+            test_support::RUNS.with(|n| n.set(n.get() + 1));
+            test_support::ON_RUN.with(|f| f.borrow().as_ref().map(|f| f()));
+        }
+        (a, b)
+    })
+}
+
 /// Runs `f`, a command's work, and in debug builds prints its time and git runs under
 /// `label`. Returns what `f` returned, unchanged.
 pub fn timed<T>(label: &'static str, f: impl FnOnce() -> T) -> T {
@@ -325,6 +354,31 @@ mod tests {
         assert!(matches!(err, Err(AppError::Git(m)) if m.contains("no-such-ref")));
         assert_eq!(runs, 2);
         assert_eq!(timed("label", || run(p, &["rev-parse", "HEAD"]).unwrap()), plain);
+    }
+
+    /// Git runs on the other thread count as the caller's, for `timed` and for tests.
+    #[test]
+    fn both_returns_both_and_counts_the_other_threads_runs() {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        let ((a, b), _, runs) = measure(|| both(|| run(p, &["rev-parse", "HEAD"]), || run(p, &["rev-parse", "HEAD"])));
+        assert_eq!(a.unwrap(), b.unwrap());
+        assert_eq!(runs, 2);
+        let ((_, _), test_runs) = test_support::git_runs(|| both(|| run(p, &["status"]), || ()));
+        assert_eq!(test_runs, 1);
+    }
+
+    /// Git run on the other thread while the store's lock is held is still caught.
+    #[test]
+    #[should_panic(expected = "ran git with the lock held")]
+    fn the_lock_check_sees_runs_on_the_other_thread() {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        let lock = std::sync::Arc::new(std::sync::Mutex::new(()));
+        test_support::assert_unlocked_during_git(&lock, || {
+            let _held = lock.lock().unwrap();
+            let _ = both(|| run(p, &["status"]), || ());
+        });
     }
 
     #[test]

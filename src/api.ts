@@ -104,12 +104,15 @@ export const api = {
    *  manager or when there is no spec with checkbox slices. */
   specProgress: (sessionId: string) => invoke<SliceProgress | null>("spec_progress", { sessionId }),
 
-  /** The session's changes against the merge base with its base branch, or a range of them. */
-  listChanges: (sessionId: string, range?: ReviewRange) =>
-    invoke<ChangeSet>("list_changes", { sessionId, range: range ?? null }),
-
-  /** The commits on the session's branch, newest first. */
-  listCommits: (sessionId: string) => invoke<BranchCommit[]>("list_commits", { sessionId }),
+  /** What a review opens on: the branch's commits, newest first, and the changes of the range
+   * shown. That's `picked` while it's on the branch, or else `held` while it is, or else the
+   * uncommitted changes, falling back to all of them when there are none (unless picked). */
+  openReview: (sessionId: string, picked: ReviewRange | null, held: ReviewRange | null) =>
+    invoke<{ commits: BranchCommit[]; range: ReviewRange; changes: ChangeSet }>("open_review", {
+      sessionId,
+      picked,
+      held,
+    }),
 
   /** Both sides of one changed file, from the change set it's in (its `from` and `to`),
    * as that set was read: the backend doesn't read the set again. */

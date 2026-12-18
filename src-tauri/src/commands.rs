@@ -17,7 +17,7 @@ use crate::sessions::{self, AppEvent, Update, status};
 use crate::run::RunManager;
 use crate::terminal::TerminalManager;
 use crate::comments::{self, NewComment, ReviewComment};
-use crate::review::{self, BranchCommit, ChangeSet, FileDiff, FileToRead, Range};
+use crate::review::{self, FileDiff, FileToRead, Range};
 use crate::reviews::{self, Review, Submitted, ThreadReplySent};
 use crate::scratchpad;
 use crate::settings::{self, SettingsFile, SettingsKind};
@@ -389,26 +389,18 @@ pub fn read_spec(store: State<'_, StoreState>, session_id: String, name: String)
     specs::read_spec(Path::new(&worktree), &name)
 }
 
-/// The session's change set: every file that differs from the merge base with its base
-/// branch, committed or not; or the part of it `range` picks (all of it by default).
+/// What a review opens on: the branch's commits, for picking one to review, and the change
+/// set of the range shown, which is `picked`, `held` or a default (see `review::open`).
 #[tauri::command(async)]
-pub fn list_changes(
+pub fn open_review(
     store: State<'_, StoreState>,
     session_id: String,
-    range: Option<Range>,
-) -> AppResult<ChangeSet> {
-    git::timed("list_changes", || {
+    picked: Option<Range>,
+    held: Option<Range>,
+) -> AppResult<review::Opened> {
+    git::timed("open_review", || {
         let session = lock(&store)?.get_session(&session_id)?;
-        review::change_set(Path::new(&session.worktree_path), &session.base_branch, &range.unwrap_or_default())
-    })
-}
-
-/// The commits on the session's branch, newest first, for picking one to review.
-#[tauri::command(async)]
-pub fn list_commits(store: State<'_, StoreState>, session_id: String) -> AppResult<Vec<BranchCommit>> {
-    git::timed("list_commits", || {
-        let session = lock(&store)?.get_session(&session_id)?;
-        review::commits(Path::new(&session.worktree_path), &session.base_branch)
+        review::open(Path::new(&session.worktree_path), &session.base_branch, picked, held)
     })
 }
 
@@ -1189,8 +1181,7 @@ mod tests {
     fn slow_commands_run_off_the_main_thread() {
         let source = include_str!("commands.rs");
         for name in [
-            "list_changes",
-            "list_commits",
+            "open_review",
             "file_diff",
             "list_comments",
             "add_comment",

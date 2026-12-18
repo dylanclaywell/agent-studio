@@ -18,7 +18,7 @@ use crate::git;
 const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Which part of the session's changes to show.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Range {
     /// Everything since the merge base, committed or not.
@@ -39,6 +39,9 @@ pub struct BranchCommit {
     pub subject: String,
     /// Author date, ISO 8601.
     pub date: String,
+    /// Its first parent, which a one-commit range is read against.
+    #[serde(skip)]
+    pub parent: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -93,21 +96,29 @@ pub struct FileDiff {
 }
 
 /// The commits on the branch since the merge base with `base_branch`, newest first.
-/// History merged into the branch is left out (first parents only).
+/// History merged into the branch is left out (first parents only). Reviews read them
+/// with their changes, in `open`.
+#[cfg(test)]
 pub fn commits(worktree: &Path, base_branch: &str) -> AppResult<Vec<BranchCommit>> {
     let merge_base = git::run(worktree, &["merge-base", base_branch, "HEAD"])?;
+    commits_since(worktree, &merge_base)
+}
+
+/// `commits` with the merge base already known.
+fn commits_since(worktree: &Path, merge_base: &str) -> AppResult<Vec<BranchCommit>> {
     let out = git::run(
         worktree,
-        &["log", "--first-parent", "--format=%H%x1f%h%x1f%aI%x1f%s", &format!("{merge_base}..HEAD")],
+        &["log", "--first-parent", "--format=%H%x1f%h%x1f%aI%x1f%P%x1f%s", &format!("{merge_base}..HEAD")],
     )?;
     Ok(out
         .lines()
         .filter_map(|line| {
-            let mut f = line.splitn(4, '\x1f');
+            let mut f = line.splitn(5, '\x1f');
             Some(BranchCommit {
                 sha: f.next()?.to_string(),
                 short_sha: f.next()?.to_string(),
                 date: f.next()?.to_string(),
+                parent: f.next()?.split(' ').next().unwrap_or_default().to_string(),
                 subject: f.next().unwrap_or_default().to_string(),
             })
         })
@@ -116,35 +127,75 @@ pub fn commits(worktree: &Path, base_branch: &str) -> AppResult<Vec<BranchCommit
 
 /// The commits a range's sides are read from: (left, right), right None for the worktree.
 /// A commit has to be one of the branch's own.
-fn sides(
-    worktree: &Path,
-    base_branch: &str,
-    merge_base: &str,
-    range: &Range,
-) -> AppResult<(String, Option<String>)> {
+fn sides(worktree: &Path, merge_base: &str, range: &Range) -> AppResult<(String, Option<String>)> {
     match range {
         Range::All => Ok((merge_base.to_string(), None)),
         Range::Uncommitted => Ok((git::run(worktree, &["rev-parse", "HEAD"])?, None)),
-        Range::Commit { sha } => {
-            if !commits(worktree, base_branch)?.iter().any(|c| &c.sha == sha) {
-                return Err(AppError::Invalid(format!("{sha} isn't a commit on the session's branch")));
-            }
-            Ok((git::run(worktree, &["rev-parse", &format!("{sha}^")])?, Some(sha.clone())))
-        }
+        Range::Commit { sha } => commit_sides(&commits_since(worktree, merge_base)?, sha),
     }
+}
+
+/// `sides` with HEAD and the branch's commits already known.
+fn known_sides(
+    range: &Range,
+    merge_base: &str,
+    head: &str,
+    commits: &[BranchCommit],
+) -> AppResult<(String, Option<String>)> {
+    match range {
+        Range::All => Ok((merge_base.to_string(), None)),
+        Range::Uncommitted => Ok((head.to_string(), None)),
+        Range::Commit { sha } => commit_sides(commits, sha),
+    }
+}
+
+fn commit_sides(commits: &[BranchCommit], sha: &str) -> AppResult<(String, Option<String>)> {
+    let commit = commits
+        .iter()
+        .find(|c| c.sha == sha)
+        .ok_or_else(|| AppError::Invalid(format!("{sha} isn't a commit on the session's branch")))?;
+    Ok((commit.parent.clone(), Some(sha.to_string())))
 }
 
 /// The session's changes against `base_branch`, or the part of them `range` picks.
 pub fn change_set(worktree: &Path, base_branch: &str, range: &Range) -> AppResult<ChangeSet> {
     let merge_base = git::run(worktree, &["merge-base", base_branch, "HEAD"])?;
-    let (from, to) = sides(worktree, base_branch, &merge_base, range)?;
+    let (from, to) = sides(worktree, &merge_base, range)?;
+    let (tracked, untracked) = git::both(
+        || tracked_changes(worktree, &from, to.as_deref()),
+        // Untracked files are only in the worktree, never in a commit.
+        || if to.is_none() { untracked_changes(worktree) } else { Ok(Vec::new()) },
+    );
+    assemble(base_branch, merge_base, from, to, tracked?, untracked)
+}
+
+/// The change set of `tracked` files between `from` and `to`, with the `untracked` ones
+/// when `to` is the worktree.
+fn assemble(
+    base_branch: &str,
+    merge_base: String,
+    from: String,
+    to: Option<String>,
+    mut files: Vec<ChangedFile>,
+    untracked: AppResult<Vec<ChangedFile>>,
+) -> AppResult<ChangeSet> {
+    if to.is_none() {
+        files.extend(untracked?);
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(ChangeSet { base_branch: base_branch.to_string(), merge_base, from, to, files })
+}
+
+/// The files git knows of that differ between `from` and `to` (the worktree when None).
+fn tracked_changes(worktree: &Path, from: &str, to: Option<&str>) -> AppResult<Vec<ChangedFile>> {
     let diff = |kind: &str| {
-        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "-z", kind, from.as_str()];
-        args.extend(to.as_deref());
+        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "-z", kind, from];
+        args.extend(to);
         git::run_raw(worktree, &args)
     };
-    let counts = parse_numstat(&diff("--numstat")?);
-    let mut files: Vec<ChangedFile> = parse_name_status(&diff("--name-status")?)
+    let (numstat, name_status) = git::both(|| diff("--numstat"), || diff("--name-status"));
+    let counts = parse_numstat(&numstat?);
+    Ok(parse_name_status(&name_status?)
         .into_iter()
         .map(|(status, old_path, path)| {
             let (additions, deletions) = counts.get(&path).copied().unwrap_or((None, None));
@@ -158,15 +209,18 @@ pub fn change_set(worktree: &Path, base_branch: &str, range: &Range) -> AppResul
                 deletions,
             }
         })
-        .collect();
+        .collect())
+}
 
-    // Untracked files are only in the worktree, never in a commit.
-    if to.is_none() {
-        let untracked = git::run_raw(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-        for path in split_z(&untracked) {
+/// The worktree's untracked files that aren't ignored.
+fn untracked_changes(worktree: &Path) -> AppResult<Vec<ChangedFile>> {
+    let untracked = git::run_raw(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    Ok(split_z(&untracked)
+        .into_iter()
+        .map(|path| {
             let bytes = std::fs::read(worktree.join(&path)).unwrap_or_default();
             let binary = is_binary(&bytes);
-            files.push(ChangedFile {
+            ChangedFile {
                 path,
                 old_path: None,
                 status: "added",
@@ -174,17 +228,81 @@ pub fn change_set(worktree: &Path, base_branch: &str, range: &Range) -> AppResul
                 binary,
                 additions: (!binary).then(|| count_lines(&bytes)),
                 deletions: (!binary).then_some(0),
-            });
+            }
+        })
+        .collect())
+}
+
+/// What a review opens on (see `open`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    /// The branch's commits, newest first.
+    pub commits: Vec<BranchCommit>,
+    /// The range shown: the one asked for, or the one it fell back to.
+    pub range: Range,
+    pub changes: ChangeSet,
+}
+
+/// The commits and the change set a review opens on, in one go: git runs that don't
+/// depend on each other go side by side, since each costs some 75 ms on Windows (task 52).
+/// That's the merge base, HEAD and the untracked files first, then the commits with the
+/// range's diff, then a fallback's diff only if one is needed.
+///
+/// The range is `picked` if it's still on the branch, or else `held` (the range a comment
+/// being written is on) if it is, or else the uncommitted changes. With nothing picked, an
+/// empty range other than all of them falls back to all of them. That needs no git when
+/// HEAD is the merge base, since all the changes are then the same diff.
+pub fn open(worktree: &Path, base_branch: &str, picked: Option<Range>, held: Option<Range>) -> AppResult<Opened> {
+    let (merge_base, (head, untracked)) = git::both(
+        || git::run(worktree, &["merge-base", base_branch, "HEAD"]),
+        || git::both(|| git::run(worktree, &["rev-parse", "HEAD"]), || untracked_changes(worktree)),
+    );
+    let (merge_base, head) = (merge_base?, head?);
+
+    // Without a commit to check against the branch's, the range is known already, so its
+    // diff can run beside the log.
+    let early = match (&picked, &held) {
+        (Some(Range::Commit { .. }), _) | (None, Some(Range::Commit { .. })) => None,
+        (Some(r), _) | (None, Some(r)) => Some(r.clone()),
+        (None, None) => Some(Range::Uncommitted),
+    };
+    let (commits, early_tracked) = git::both(
+        || commits_since(worktree, &merge_base),
+        || {
+            early.as_ref().map(|r| {
+                let (from, to) = known_sides(r, &merge_base, &head, &[])?;
+                tracked_changes(worktree, &from, to.as_deref())
+            })
+        },
+    );
+    let commits = commits?;
+    let on_branch = |r: Option<Range>| {
+        r.filter(|r| match r {
+            Range::Commit { sha } => commits.iter().any(|c| &c.sha == sha),
+            _ => true,
+        })
+    };
+    let picked = on_branch(picked);
+    let mut range = picked.clone().or_else(|| on_branch(held)).unwrap_or(Range::Uncommitted);
+    let (mut from, mut to) = known_sides(&range, &merge_base, &head, &commits)?;
+    let mut tracked = match early_tracked {
+        Some(tracked) if early.as_ref() == Some(&range) => tracked?,
+        _ => tracked_changes(worktree, &from, to.as_deref())?,
+    };
+
+    // Untracked files count only for a range that ends at the worktree; a failure to list
+    // them is reported by `assemble` then, and only then.
+    let empty = tracked.is_empty() && (to.is_some() || untracked.as_ref().is_ok_and(Vec::is_empty));
+    if picked.is_none() && range != Range::All && empty {
+        // HEAD at the merge base leaves all the changes the same diff as the uncommitted ones.
+        if !(range == Range::Uncommitted && head == merge_base) {
+            tracked = tracked_changes(worktree, &merge_base, None)?;
         }
+        (range, from, to) = (Range::All, merge_base.clone(), None);
     }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(ChangeSet {
-        base_branch: base_branch.to_string(),
-        merge_base,
-        from,
-        to,
-        files,
-    })
+    let changes = assemble(base_branch, merge_base, from, to, tracked, untracked)?;
+    Ok(Opened { commits, range, changes })
 }
 
 /// Both sides of one changed file. Only files in the range's changes can be read.
@@ -618,6 +736,80 @@ mod tests {
 
     fn paths(set: &ChangeSet) -> Vec<&str> {
         set.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    /// Opening reads the same commits and changes as reading them apart, in fewer runs:
+    /// the merge base, HEAD, the untracked files, the log and the range's two diffs (task 52).
+    #[test]
+    fn open_reads_the_commits_and_the_uncommitted_changes() {
+        use crate::git::test_support::git_runs;
+        let (repo, first, second) = two_commit_repo();
+        let p = repo.path();
+        let (opened, runs) = git_runs(|| open(p, "main", None, None).unwrap());
+        assert_eq!(opened.range, Range::Uncommitted);
+        assert_eq!(opened.changes, change_set(p, "main", &Range::Uncommitted).unwrap());
+        assert_eq!(opened.commits, commits(p, "main").unwrap());
+        assert_eq!(opened.commits[0].parent, first);
+        assert_eq!(runs, 6);
+
+        // A picked commit is read against its parent, with no git beyond the log.
+        let in_second = Range::Commit { sha: second };
+        let (opened, runs) = git_runs(|| open(p, "main", Some(in_second.clone()), None).unwrap());
+        assert_eq!(opened.range, in_second);
+        assert_eq!(opened.changes, change_set(p, "main", &in_second).unwrap());
+        assert_eq!(runs, 6);
+    }
+
+    /// With nothing uncommitted, the review falls back to all the changes, as it did when
+    /// the view asked for them again.
+    #[test]
+    fn open_falls_back_to_all_the_changes_when_none_are_uncommitted() {
+        use crate::git::test_support::git_runs;
+        let (repo, _, _) = two_commit_repo();
+        let p = repo.path();
+        commit_all(p, "the rest");
+        let (opened, runs) = git_runs(|| open(p, "main", None, None).unwrap());
+        assert_eq!(opened.range, Range::All);
+        assert_eq!(opened.changes, change_set(p, "main", &Range::All).unwrap());
+        assert!(!opened.changes.files.is_empty());
+        assert_eq!(runs, 8);
+
+        // A range the user picked is kept, empty or not.
+        let opened = open(p, "main", Some(Range::Uncommitted), None).unwrap();
+        assert_eq!(opened.range, Range::Uncommitted);
+        assert!(opened.changes.files.is_empty());
+    }
+
+    /// With no commits on the branch, all the changes are the uncommitted ones: there's no
+    /// second diff to run.
+    #[test]
+    fn open_skips_the_fallback_when_head_is_the_merge_base() {
+        use crate::git::test_support::git_runs;
+        let repo = temp_repo("main");
+        let p = repo.path();
+        git::run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
+        let (opened, runs) = git_runs(|| open(p, "main", None, None).unwrap());
+        assert_eq!(opened.range, Range::All);
+        assert_eq!(opened.changes, change_set(p, "main", &Range::All).unwrap());
+        assert_eq!(runs, 6);
+    }
+
+    /// A picked commit that's gone (amended or rebased away) falls back to the range a
+    /// comment being written is on, if that's still there, or else to the default.
+    #[test]
+    fn open_falls_back_from_a_commit_no_longer_on_the_branch() {
+        let (repo, first, _) = two_commit_repo();
+        let p = repo.path();
+        let gone = Some(Range::Commit { sha: git::run(p, &["rev-parse", "main"]).unwrap() });
+        let in_first = Range::Commit { sha: first };
+
+        let opened = open(p, "main", gone.clone(), Some(in_first.clone())).unwrap();
+        assert_eq!(opened.range, in_first);
+        assert_eq!(opened.changes, change_set(p, "main", &in_first).unwrap());
+
+        let opened = open(p, "main", gone.clone(), gone).unwrap();
+        assert_eq!(opened.range, Range::Uncommitted);
+        assert_eq!(opened.changes, change_set(p, "main", &Range::Uncommitted).unwrap());
     }
 
     #[test]

@@ -9,7 +9,6 @@ import type {
   CommentSide,
   Review,
   ReviewComment,
-  ReviewRange,
   Session,
 } from "../types";
 import {
@@ -93,21 +92,15 @@ async function reload() {
   loading.value = true;
   const start = now();
   try {
-    const list = await api.listCommits(props.session.id);
+    // A comment being written holds the range it's on, which the default might leave. The
+    // backend keeps the picked range, or else that one, while they're on the branch, and
+    // falls back from an empty default to all the changes.
+    const opened = await api.openReview(props.session.id, picked.value, composer.value ? range.value : null);
     if (run !== latest) return;
-    const listed = span("review:commits", start);
-    commits.value = list;
-    picked.value = keepRange(picked.value, list);
-    // A comment being written holds the range it's on, which the default might leave.
-    const held = composer.value && keepRange(range.value, list);
-    let r: ReviewRange = picked.value ?? held ?? { kind: "uncommitted" };
-    let set = await api.listChanges(props.session.id, r);
-    if (!picked.value && r.kind !== "all" && set.files.length === 0) {
-      r = { kind: "all" };
-      set = await api.listChanges(props.session.id, r);
-    }
-    if (run !== latest) return;
-    span("review:changes", listed);
+    span("review:fetch", start);
+    commits.value = opened.commits;
+    picked.value = keepRange(picked.value, opened.commits);
+    const { range: r, changes: set } = opened;
     const c = composer.value;
     if (c && (rangeKey(r) !== rangeKey(range.value) || !set.files.some((f) => f.path === c.filePath))) {
       // An edit not changed yet is still in its comment.

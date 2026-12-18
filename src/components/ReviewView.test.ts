@@ -31,10 +31,16 @@ let comments = [comment];
 /** Set to make the loads started meanwhile wait for it. */
 let held: Promise<void> | null = null;
 const api = {
-  listCommits: async () => commits,
-  listChanges: async (_: string, r: ReviewRange) => {
+  // The backend's choice of range (`review::open`, tested in Rust).
+  openReview: async (_: string, picked: ReviewRange | null, holding: ReviewRange | null) => {
     await held;
-    return { mergeBase: "0123456789", files: (files[rangeKey(r)] ?? []).map(file) };
+    const onBranch = (r: ReviewRange | null) =>
+      r && (r.kind !== "commit" || commits.some((c) => c.sha === r.sha)) ? r : null;
+    const listed = (r: ReviewRange) => (files[rangeKey(r)] ?? []).map(file);
+    const keep = onBranch(picked);
+    let range: ReviewRange = keep ?? onBranch(holding) ?? { kind: "uncommitted" };
+    if (!keep && range.kind !== "all" && listed(range).length === 0) range = { kind: "all" };
+    return { commits, range, changes: { mergeBase: "0123456789", from: "f", to: null, files: listed(range) } };
   },
   listComments: async () => comments,
   addComment: vi.fn(async (..._: unknown[]) => {}),
