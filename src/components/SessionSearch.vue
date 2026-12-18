@@ -69,7 +69,7 @@ defineExpose({ focus: () => input.value?.focus() });
       />
       <kbd
         v-if="!focused && !query"
-        class="shrink-0 rounded border border-line bg-raised px-1 font-mono text-[10.5px] text-fg-3"
+        class="shrink-0 rounded-chip border border-line bg-raised px-1 font-mono text-[10.5px] text-fg-3"
         title="Ctrl+Shift+K searches from anywhere"
       >Ctrl ⇧ K</kbd>
     </label>

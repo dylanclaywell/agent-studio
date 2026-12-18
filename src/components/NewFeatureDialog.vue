@@ -133,19 +133,19 @@ const hasWork = computed(() =>
   }),
 );
 
-const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-1.5 text-sm disabled:opacity-50 dark:border-ink-700";
+const field = "field mt-1 disabled:opacity-50";
 </script>
 
 <template>
   <ModalShell :title="title" :wide="described" :holds-work="hasWork" @close="emit('close')">
     <form class="space-y-3" @submit.prevent="create">
-      <p v-if="drafting" class="text-xs text-ink-500">Claude is drafting the branch name and first message…</p>
-      <p v-else-if="note" class="text-xs text-amber-700 dark:text-amber-400">{{ note }}</p>
+      <p v-if="drafting" class="text-xs text-fg-3">Claude is drafting the branch name and first message…</p>
+      <p v-else-if="note" class="text-xs text-warn">{{ note }}</p>
 
       <label v-if="repos.length > 1 && !described" class="block text-sm">
         Repository
         <select v-model="repoId" :class="field">
-          <option v-for="r in repos" :key="r.id" :value="r.id" class="dark:bg-ink-900">
+          <option v-for="r in repos" :key="r.id" :value="r.id" class="">
             {{ r.name }}
           </option>
         </select>
@@ -171,7 +171,7 @@ const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-
         <label class="block text-sm">
           Working mode
           <select v-model="mode" :class="field">
-            <option v-for="m in WORKING_MODES" :key="m.value" :value="m.value" class="dark:bg-ink-900">
+            <option v-for="m in WORKING_MODES" :key="m.value" :value="m.value" class="">
               {{ m.label }}
             </option>
           </select>
@@ -179,7 +179,7 @@ const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-
       </div>
 
       <label class="block text-sm">
-        First message <span class="text-ink-500">(optional)</span>
+        First message <span class="text-fg-3">(optional)</span>
         <textarea
           v-model="firstMessage"
           :class="field"
@@ -187,35 +187,35 @@ const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-
           :placeholder="drafting ? 'Drafting…' : 'What the agent should do. Sent when it starts.'"
           :disabled="drafting"
         />
-        <span class="text-xs text-ink-500">
+        <span class="text-xs text-fg-3">
           The agent starts with this as your first message when you create the session.
         </span>
       </label>
 
-      <div class="rounded border border-ink-200 p-3 text-sm dark:border-ink-800">
-        <p v-if="previewError" class="text-red-600 dark:text-red-400">{{ previewError }}</p>
+      <div class="rounded-card border border-line bg-raised p-3 text-sm">
+        <p v-if="previewError" class="text-danger">{{ previewError }}</p>
         <template v-else-if="plan">
-          <div class="text-xs text-ink-500">Worktree</div>
+          <div class="text-xs text-fg-3">Worktree</div>
           <div class="mb-2 break-all font-mono text-xs">{{ plan.worktreePath }}</div>
-          <div class="text-xs text-ink-500">
+          <div class="text-xs text-fg-3">
             Files copied from .worktreeinclude ({{ plan.copyFiles.length }})
           </div>
           <ul v-if="plan.copyFiles.length" class="mt-1 max-h-40 overflow-y-auto font-mono text-xs">
             <li v-for="f in plan.copyFiles" :key="f">{{ f }}</li>
           </ul>
-          <p v-else class="mt-1 text-xs text-ink-500">
+          <p v-else class="mt-1 text-xs text-fg-3">
             None. Only files listed in .worktreeinclude that are also gitignored are copied.
           </p>
         </template>
-        <p v-else class="text-xs text-ink-500">Enter a branch name to preview the worktree.</p>
+        <p v-else class="text-xs text-fg-3">Enter a branch name to preview the worktree.</p>
       </div>
 
-      <p v-if="createError" class="text-sm text-red-600 dark:text-red-400">{{ createError }}</p>
+      <p v-if="createError" class="text-sm text-danger">{{ createError }}</p>
 
       <div class="flex justify-end gap-2 pt-1">
         <button
           type="button"
-          class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+          class="btn btn-outline"
           @click="emit('close')"
         >
           Cancel
@@ -223,7 +223,7 @@ const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-
         <button
           type="submit"
           :disabled="!plan || creating"
-          class="rounded bg-accent font-medium hover:bg-accent-strong px-3 py-1.5 text-sm text-accent-ink disabled:opacity-40"
+          class="btn btn-primary"
         >
           {{ creating ? "Creating…" : starts ? "Create and start" : "Create" }}
         </button>

@@ -245,7 +245,7 @@ onMounted(load);
             />
             <button
               v-if="query"
-              class="shrink-0 rounded text-fg-3 hover:text-fg"
+              class="shrink-0 rounded-chip text-fg-3 hover:text-fg"
               title="Clear the search (Esc)"
               @click="clearSearch"
             >

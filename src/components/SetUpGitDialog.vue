@@ -27,7 +27,7 @@ async function setUp() {
 
 <template>
   <ModalShell title="Set up git" @close="emit('close')">
-    <p class="break-all font-mono text-xs text-ink-500">{{ folder.path }}</p>
+    <p class="break-all font-mono text-xs text-fg-3">{{ folder.path }}</p>
     <p class="mt-3 text-sm">
       <template v-if="folder.kind === 'notGit'">This folder isn't a git repository.</template>
       <template v-else>This repository has no commits yet.</template>
@@ -47,26 +47,26 @@ async function setUp() {
         Commit the folder's {{ folder.entries.length }}
         {{ folder.entries.length === 1 ? "item" : "items" }}, less anything
         <span class="font-mono">.gitignore</span> excludes
-        <span class="mt-0.5 block break-all text-xs text-ink-500">{{ listEntries(folder.entries) }}</span>
-        <span v-if="!commitFiles" class="mt-0.5 block text-xs text-ink-500">
+        <span class="mt-0.5 block break-all text-xs text-fg-3">{{ listEntries(folder.entries) }}</span>
+        <span v-if="!commitFiles" class="mt-0.5 block text-xs text-fg-3">
           The first commit will be empty and the files stay untracked, so new sessions'
           worktrees won't have them.
         </span>
       </span>
     </label>
 
-    <p v-if="error" class="mt-3 break-words text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mt-3 break-words text-sm text-danger">{{ error }}</p>
 
     <div class="mt-5 flex justify-end gap-2">
       <button
-        class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+        class="btn btn-outline"
         @click="emit('close')"
       >
         Cancel
       </button>
       <button
         :disabled="busy"
-        class="rounded bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:bg-accent-strong disabled:opacity-40"
+        class="btn btn-primary"
         @click="setUp"
       >
         {{ busy ? "Setting up…" : "Set up git" }}

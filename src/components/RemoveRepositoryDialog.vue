@@ -39,18 +39,18 @@ async function remove() {
     </template>
     <template v-else>
       <p class="text-sm">Stop tracking {{ repo.name }} in Agent Studio?</p>
-      <p class="mt-1 break-all font-mono text-xs text-ink-500">{{ repo.path }}</p>
-      <p class="mt-3 text-sm text-ink-500">
+      <p class="mt-1 break-all font-mono text-xs text-fg-3">{{ repo.path }}</p>
+      <p class="mt-3 text-sm text-fg-3">
         Its project manager agent is ended and forgotten, along with its run commands.
         Nothing in the folder changes, and you can add it again later.
       </p>
     </template>
 
-    <p v-if="error" class="mt-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mt-3 text-sm text-danger">{{ error }}</p>
 
     <div class="mt-5 flex justify-end gap-2">
       <button
-        class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+        class="btn btn-outline"
         @click="emit('close')"
       >
         {{ blocking.length ? "Close" : "Cancel" }}
@@ -58,7 +58,7 @@ async function remove() {
       <button
         v-if="!blocking.length"
         :disabled="busy"
-        class="rounded bg-red-600 px-3 py-1.5 text-sm text-white disabled:opacity-40"
+        class="btn btn-danger-solid"
         @click="remove"
       >
         {{ busy ? "Removing…" : "Remove" }}

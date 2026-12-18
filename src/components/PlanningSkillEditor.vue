@@ -69,13 +69,13 @@ function onEsc() {
   <div @keydown.esc.stop="onEsc">
     <p class="text-sm">
       <span class="font-mono">agent-studio:{{ skill.name }}</span>
-      <span v-if="draft && draft.saved === null" class="ml-2 text-xs text-ink-500">
+      <span v-if="draft && draft.saved === null" class="ml-2 text-xs text-fg-3">
         (deleted; saving brings it back)
       </span>
     </p>
-    <p class="mt-1 text-xs text-ink-500">{{ RELOAD_NOTE }}</p>
+    <p class="mt-1 text-xs text-fg-3">{{ RELOAD_NOTE }}</p>
 
-    <p v-if="error" class="mt-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mt-2 text-sm text-danger">{{ error }}</p>
 
     <template v-if="draft">
       <textarea
@@ -83,19 +83,19 @@ function onEsc() {
         v-model="draft.draft"
         spellcheck="false"
         aria-label="Skill text"
-        class="mt-3 block h-[55vh] w-full resize-y rounded border border-ink-300 bg-white p-2 font-mono text-xs leading-relaxed text-ink-900 dark:border-ink-700 dark:bg-ink-950 dark:text-ink-100"
+        class="mt-3 block h-[55vh] w-full resize-y rounded-control border border-line-strong bg-raised p-2.5 font-mono text-xs leading-relaxed text-fg focus:outline-2 focus:outline-offset-1 focus:outline-accent"
         @input="changed"
       />
-      <div v-if="comparing" class="mt-3 h-[55vh] overflow-hidden rounded border border-ink-300 dark:border-ink-700">
+      <div v-if="comparing" class="mt-3 h-[55vh] overflow-hidden rounded-control border border-line-strong">
         <TextDiff v-bind="comparison(draft)" />
       </div>
-      <p v-if="comparing" class="mt-1 text-xs text-ink-500">
+      <p v-if="comparing" class="mt-1 text-xs text-fg-3">
         Removed lines are the app's default; added lines are your text.
       </p>
 
       <div class="mt-3 flex flex-wrap items-center gap-2">
         <button
-          class="rounded border border-ink-300 px-3 py-1.5 text-sm hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
+          class="btn btn-outline"
           :aria-pressed="comparing"
           @click="comparing = !comparing"
         >
@@ -103,20 +103,20 @@ function onEsc() {
         </button>
         <button
           :disabled="draft.draft === draft.defaultText"
-          class="rounded border border-ink-300 px-3 py-1.5 text-sm hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+          class="btn btn-outline"
           title="Replaces the text with the app's default. Nothing changes on disk until you save."
           @click="useDefault"
         >
           Use the default text
         </button>
         <span class="flex-1" />
-        <span v-if="escHint" class="text-xs text-ink-500">Save or cancel first.</span>
-        <button class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800" @click="cancel">
+        <span v-if="escHint" class="text-xs text-fg-3">Save or cancel first.</span>
+        <button class="btn btn-outline" @click="cancel">
           Cancel
         </button>
         <button
           :disabled="!dirty || saving"
-          class="rounded bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:bg-accent-strong disabled:opacity-40"
+          class="btn btn-primary"
           @click="save"
         >
           Save

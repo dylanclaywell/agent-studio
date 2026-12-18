@@ -77,18 +77,16 @@ async function save() {
   }
 }
 
-const input =
-  "w-full rounded border border-ink-300 bg-transparent px-2 py-1 text-sm dark:border-ink-700";
-const icon = "rounded p-1 hover:bg-ink-100 disabled:opacity-30 dark:hover:bg-ink-800";
+const input = "field";
+const icon = "btn btn-sm btn-icon";
 // The configuration's own buttons, on its tinted header.
-const headerIcon = "rounded p-1 hover:bg-ink-200 disabled:opacity-30 dark:hover:bg-ink-700";
-const add =
-  "inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-ink-100 dark:hover:bg-ink-800";
+const headerIcon = "btn btn-sm btn-icon [--btn-bg-hover:var(--color-selected)]";
+const add = "btn btn-sm";
 </script>
 
 <template>
   <ModalShell title="Run commands" wide @close="emit('close')">
-    <p class="text-xs text-ink-500">
+    <p class="text-xs text-fg-3">
       Each configuration's commands start together, each in its own tab in the Run panel
       below the agent, in PowerShell in its folder. Run starts the default configuration.
       Folders are relative to the worktree root (empty for the root). The same
@@ -100,10 +98,10 @@ const add =
         Default configuration:
         <select
           :value="defaultIndex"
-          class="rounded border border-ink-300 bg-transparent px-2 py-1 text-sm dark:border-ink-700"
+          class="rounded-control border border-line-strong bg-raised px-2 py-1 text-sm text-fg"
           @change="setDefault"
         >
-          <option v-for="(c, ci) in configurations" :key="ci" :value="ci" class="dark:bg-ink-900">
+          <option v-for="(c, ci) in configurations" :key="ci" :value="ci">
             {{ c.name.trim() || "(unnamed)" }}
           </option>
         </select>
@@ -112,9 +110,9 @@ const add =
       <section
         v-for="(config, ci) in configurations"
         :key="ci"
-        class="overflow-hidden rounded border border-ink-200 dark:border-ink-700"
+        class="overflow-hidden rounded-card border border-line"
       >
-        <div class="flex items-center gap-2 border-b border-ink-200 bg-ink-50 px-3 py-2 dark:border-ink-700 dark:bg-ink-800">
+        <div class="flex items-center gap-2 border-b border-line bg-raised px-3 py-2">
           <input
             v-model="config.name"
             :class="input"
@@ -122,7 +120,7 @@ const add =
             placeholder="Configuration name"
             aria-label="Configuration name"
           />
-          <span v-if="config.isDefault" class="text-xs text-ink-500">Default</span>
+          <span v-if="config.isDefault" class="pill [--tone:var(--color-accent)]">Default</span>
           <div class="ml-auto flex">
             <button :class="headerIcon" title="Move configuration up" :disabled="ci === 0" @click="moveConfiguration(ci, -1)">
               <ArrowUp class="size-3.5" />
@@ -146,7 +144,7 @@ const add =
         </div>
 
         <div class="space-y-2 p-3">
-        <div v-if="config.commands.length" class="grid grid-cols-[7rem_11rem_1fr_auto] gap-2 text-xs text-ink-500">
+        <div v-if="config.commands.length" class="grid grid-cols-[7rem_11rem_1fr_auto] gap-2 text-xs text-fg-3">
           <span>Name</span><span>Folder</span><span>Command</span><span />
         </div>
         <div
@@ -158,7 +156,7 @@ const add =
           <div class="flex items-center gap-1">
             <input v-model="row.folder" :class="input" class="min-w-0 font-mono" placeholder="src/Server" aria-label="Folder" />
             <button
-              class="shrink-0 rounded p-1 hover:bg-ink-100 dark:hover:bg-ink-800"
+              class="btn btn-sm btn-icon"
               title="Choose the folder in the main checkout"
               @click="pickFolder(row)"
             >
@@ -194,18 +192,18 @@ const add =
       </button>
     </div>
 
-    <p v-if="error" class="mt-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mt-3 text-sm text-danger">{{ error }}</p>
 
     <div class="mt-5 flex justify-end gap-2">
       <button
-        class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+        class="btn btn-outline"
         @click="emit('close')"
       >
         Cancel
       </button>
       <button
         :disabled="busy || !loaded"
-        class="rounded bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:bg-accent-strong disabled:opacity-40"
+        class="btn btn-primary"
         @click="save"
       >
         {{ busy ? "Saving…" : "Save" }}

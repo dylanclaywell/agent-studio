@@ -126,28 +126,12 @@
   --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
 }
 
-/*
- * The fixed palette from before the theme pass. Components still using it move to the roles
- * above screen by screen (task #51); remove it once nothing uses it. The accent stays here:
- * the accent setting overrides it at runtime (settings.ts).
- */
+/* The accent, for primary buttons, focus rings and the selected item. The accent setting
+   overrides these at runtime (settings.ts). */
 @theme {
-  --color-ink-50: #f5f7f9;
-  --color-ink-100: #e9edf2;
-  --color-ink-200: #d8dfe7;
-  --color-ink-300: #bdc8d4;
-  --color-ink-400: #8e9cad;
-  --color-ink-500: #677689;
-  --color-ink-600: #4c5a6c;
-  --color-ink-700: #364457;
-  --color-ink-800: #273546;
-  --color-ink-900: #1c2938;
-  --color-ink-950: #15202c;
-
   --color-accent: #e2581f;
   --color-accent-strong: #c94a15;
   --color-accent-ink: #ffffff;
-  --color-teal: #1b8a8c;
 }
 
 /*
@@ -207,6 +191,13 @@
   --btn-fg-hover: var(--color-danger);
   --btn-bg-hover: color-mix(in oklab, var(--color-danger) 12%, transparent);
 }
+/* A button that does something that can't be undone, such as removing a session. */
+@utility btn-danger-solid {
+  --btn-bg: var(--color-danger);
+  --btn-fg: white;
+  --btn-bg-hover: color-mix(in oklab, var(--color-danger) 85%, black);
+  --btn-fg-hover: white;
+}
 @utility btn-sm {
   --btn-h: 24px;
   --btn-px: 8px;
@@ -229,6 +220,9 @@
   font-size: 12.5px;
   &::placeholder {
     color: var(--color-fg-3);
+  }
+  &:is(textarea) {
+    padding: 7px 10px;
   }
   &:focus {
     outline: 2px solid var(--color-accent);
@@ -299,6 +293,11 @@
 }
 
 /* While a panel is being resized (ResizeHandle.vue): no text selection, and the resize cursor everywhere. */
+/* Checkboxes and radio buttons in the accent. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--color-accent);
+}
 body.panel-resizing {
   user-select: none;
   cursor: col-resize;

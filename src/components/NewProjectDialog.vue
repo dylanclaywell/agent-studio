@@ -17,7 +17,7 @@ const nameInput = ref<HTMLInputElement | null>(null);
 onMounted(() => nameInput.value?.focus());
 
 const ready = computed(() => name.value.trim() !== "" && parent.value !== "" && !busy.value);
-const field = "mt-1 w-full rounded border border-ink-300 bg-transparent px-2 py-1.5 text-sm dark:border-ink-700";
+const field = "field mt-1";
 
 async function browse() {
   const picked = await open({
@@ -53,33 +53,33 @@ async function create() {
         Location
         <div class="mt-1 flex gap-2">
           <span
-            class="min-w-0 flex-1 truncate rounded border border-ink-300 px-2 py-1.5 font-mono text-xs leading-5 dark:border-ink-700"
-            :class="{ 'text-ink-500': !parent }"
+            class="min-w-0 flex-1 truncate rounded-control border border-line-strong bg-raised px-2.5 py-1.5 font-mono text-xs leading-5"
+            :class="{ 'text-fg-3': !parent }"
             :title="parent"
           >
             {{ parent || "None chosen" }}
           </span>
           <button
             type="button"
-            class="rounded border border-ink-300 px-3 py-1.5 text-sm hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
+            class="btn btn-outline"
             @click="browse"
           >
             Browse…
           </button>
         </div>
       </div>
-      <p v-if="parent && name.trim()" class="break-all text-xs text-ink-500">
+      <p v-if="parent && name.trim()" class="break-all text-xs text-fg-3">
         Creates <span class="font-mono">{{ projectPath(parent, name) }}</span>, runs
         <span class="font-mono">git init</span> (on <span class="font-mono">main</span>) and makes
         an empty first commit with your git identity.
       </p>
 
-      <p v-if="error" class="break-words text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+      <p v-if="error" class="break-words text-sm text-danger">{{ error }}</p>
 
       <div class="flex justify-end gap-2 pt-2">
         <button
           type="button"
-          class="rounded px-3 py-1.5 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
+          class="btn btn-outline"
           @click="emit('close')"
         >
           Cancel
@@ -87,7 +87,7 @@ async function create() {
         <button
           type="submit"
           :disabled="!ready"
-          class="rounded bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:bg-accent-strong disabled:opacity-40"
+          class="btn btn-primary"
         >
           {{ busy ? "Creating…" : "Create" }}
         </button>

@@ -22,11 +22,11 @@ async function browse() {
       v-model="model"
       :placeholder="placeholder"
       spellcheck="false"
-      class="min-w-0 flex-1 rounded border border-ink-300 bg-white px-2 py-1 font-mono text-sm text-ink-900 dark:border-ink-700 dark:bg-ink-950 dark:text-ink-100"
+      class="field min-w-0 flex-1 font-mono"
       aria-label="Claude config folder"
     />
     <button
-      class="inline-flex items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
+      class="btn btn-sm btn-outline"
       @click="browse"
     >
       <FolderOpen class="size-3.5" /> Browse
