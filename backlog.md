@@ -31,7 +31,6 @@
 - [ ] [#39: Change a session's permission mode from the app, and keep it on reopen](#task-39)
 - [ ] [#41: Edit a repository's default permission mode](#task-41)
 - [ ] [#42: Make separate reviews easy to tell apart](#task-42)
-- [ ] [#43: Take review replies through an MCP tool instead of parsing them from text](#task-43)
 - [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
 - [ ] [#49: Let a server started with pnpm finish shutting down when its run command is stopped](#task-49)
 - [ ] [#50: Let the agent annotate its changes for review through MCP tools](#task-50)
@@ -56,6 +55,7 @@
 - [x] [#31: Resume the conversation the terminal was last in, not the one the session started with](#task-31)
 - [x] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 - [x] [#40: Open the matching view when a desktop notification is clicked](#task-40)
+- [x] [#43: Take review replies through an MCP tool instead of parsing them from text](#task-43)
 - [x] [#44: Remember each repository's open screen when switching between repositories](#task-44)
 - [x] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [x] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
@@ -360,7 +360,7 @@ Decided:
 - Reuse the thread card `DiffView` renders; no second copy of it.
 - An approval needs recording: `reviews` has no column saying a row was an approval (`submit_review` writes approvals and reviews alike). Add one in a migration; rows from before it show as reviews.
 Notes:
-- The agent's answer to a review summary or approval isn't captured (only the `C<n>:` lines of the reply block are), so those entries show what the user sent, not a reply. The terminal has the rest.
+- The agent's answer to a review summary or approval isn't captured (only its replies to comments are), so those entries show what the user sent, not a reply. The terminal has the rest.
 - Reopening a resolved thread needs a status for it to go back to: `addressed` if the agent has replied, else `submitted`.
 - The Outdated comments list under the file list goes (decided 2026-12-10). It's also where outdated drafts are edited or deleted, so it's removed together with the Conversation view's drafts section, which takes that over.
 
@@ -561,7 +561,7 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 
 <a id="task-43"></a>
 ### #43: Take review replies through an MCP tool instead of parsing them from text
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-17
 * **Description:** The agent answers review comments by calling a tool the app serves, instead of writing a `[REVIEW REPLY]` block that the app parses from the turn's final message. Reviews, approvals and thread answers still go to the agent as text through the outbox; only the replies change route.
 **Why:** replies arrive structured, with paragraphs and code blocks intact. The app can reject a bad call (unknown comment ID, empty reply) so the agent corrects it in the same turn, where a malformed block is lost silently. Replies made before an interrupt are kept; `Stop` doesn't fire on Esc, so they're lost today.
@@ -581,6 +581,7 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 2. Serve the tool to feature sessions, e.g. `reply_to_review({ replies: [{ id: "C1", body: "..." }] })`. The project manager keeps `stage_session` alone; feature sessions don't get it.
 3. Change the review, approval-with-comments and thread messages (`reviews.rs`) to ask for the tool, and remove the block and `parse_reply`. Update section 7 of draft-design.md to match.
 4. When a turn ends and comments it was asked about have no reply, show that on their threads, so a missing reply (tool unavailable, call denied) isn't silent. This already exists (`missed_reply`); it carries over to the tool.
+* **Resolution:** Feature sessions answer review comments with the reply_to_review tool, allowed in their per-launch settings (no prompt in any mode but plan, where reviews don't happen). Replies show in their threads as they arrive and are marked when the turn ends, interrupts included; the [REVIEW REPLY] block and its parser are gone. Built in three slices on feat/43-review-reply-mcp-tool.
 
 <a id="task-44"></a>
 ### #44: Remember each repository's open screen when switching between repositories
