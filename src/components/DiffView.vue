@@ -17,6 +17,7 @@ import {
   type LineRange,
 } from "../review";
 import { CommentMenu, commentCard } from "../threadCard";
+import { ThreadScroll } from "../threadScroll";
 import type { ChangedFile, ChangeSet, CommentSide, FileDiff, ReviewComment, ReviewRange } from "../types";
 import { keepWheelInside } from "../wheelInside";
 
@@ -339,6 +340,8 @@ function renderComposer() {
 const THREAD_GAP = 6;
 /** Resolved threads the user has opened again; the rest show as one line. */
 const expanded = new Set<string>();
+/** Where each thread was scrolled to, so a redraw puts it back there. */
+const scrolls = new ThreadScroll();
 /** The open card menu; it closes when the code scrolls or the cards are drawn again. */
 const menu = new CommentMenu();
 
@@ -348,6 +351,7 @@ function renderComments() {
   const m = monaco.value;
   // The comments are the next file's; they're drawn once its diff is in.
   if (!m || switching.value) return;
+  scrolls.keep(props.comments.map((c) => c.id));
   for (const s of sides) {
     const mine = props.comments.filter((c) => c.side === s.side);
     const editing = props.composer?.mode === "edit" ? props.composer.commentId : null;
@@ -362,6 +366,7 @@ function renderComments() {
     s.cards = shown.map((c) => {
       const node = threadCard(c);
       keepWheelInside(node);
+      node.addEventListener("scroll", () => scrolls.record(c.id, node));
       node.style.position = "absolute";
       // Laid out but unseen, so it can be measured; shown once its zone is placed.
       node.style.visibility = "hidden";
@@ -377,6 +382,8 @@ function renderComments() {
     });
     // Monaco puts a widget in the page as it's added, so its real height can be read.
     const heights = s.cards.map((w) => w.getDomNode().offsetHeight);
+    // Laid out but still hidden, so it's back where it was before it's seen.
+    s.cards.forEach((w, i) => scrolls.restore(shown[i].id, w.getDomNode()));
     s.editor.changeViewZones((zones) => {
       s.zones.forEach((id) => zones.removeZone(id));
       s.zones = shown.map((c, i) => {

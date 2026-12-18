@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createApp, h, nextTick, reactive, ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChangedFile, FileDiff } from "../types";
+import type { ChangedFile, FileDiff, ReviewComment } from "../types";
 
 const fileDiff = vi.fn();
 vi.mock("../api", () => ({
@@ -64,6 +64,29 @@ const file = (path: string): ChangedFile => ({
   additions: 1,
   deletions: 1,
 });
+const comment = (id: string, over: Partial<ReviewComment> = {}): ReviewComment => ({
+  id,
+  sessionId: "s",
+  reviewId: "r",
+  filePath: "a.ts",
+  side: "modified",
+  startLine: 1,
+  endLine: 1,
+  codeSnippet: "",
+  contextBefore: "",
+  contextAfter: "",
+  anchorRef: "",
+  body: id,
+  status: "submitted",
+  createdAt: "2026-12-18T10:00:00.000Z",
+  label: "C1",
+  thread: [],
+  missedReply: false,
+  outdated: false,
+  textRef: null,
+  viewLines: null,
+  ...over,
+});
 const text = (path: string): FileDiff => ({
   path,
   oldPath: null,
@@ -95,6 +118,7 @@ function mount(composer: Composer = null) {
     sides: { from: "a".repeat(40), to: null as string | null },
     version: 0,
     composer,
+    comments: [] as ReviewComment[],
   });
   const root = document.createElement("div");
   document.body.append(root);
@@ -107,7 +131,7 @@ function mount(composer: Composer = null) {
         range: { kind: "all" },
         sides: props.sides,
         version: props.version,
-        comments: [],
+        comments: props.comments,
         composer: props.composer,
         onComposerInput: (body: string) => (props.composer!.body = body),
       }),
@@ -245,5 +269,35 @@ describe("DiffView", () => {
     await settle();
     expect(root.textContent).toContain("Binary file");
     expect(host().style.display).toBe("none");
+  });
+
+  // Task 59: a reply redraws every card, and a new card starts at the top.
+  it("keeps each thread where it was scrolled when a reply redraws the cards", async () => {
+    fileDiff.mockImplementation(async (_s: string, { path }: ChangedFile) => text(path));
+    const { props } = mount();
+    await settle();
+    props.comments = [comment("c1"), comment("c2", { side: "original" })];
+    await settle();
+    const card = (side: string, id: string) => widgets.get(`agent-studio.comment.${side}.${id}`)!;
+    // happy-dom does no layout, so the sizes are set by hand.
+    const size = (node: HTMLElement, scrollHeight: number) => {
+      Object.defineProperty(node, "scrollHeight", { value: scrollHeight, configurable: true });
+      Object.defineProperty(node, "clientHeight", { value: 360, configurable: true });
+    };
+    const first = card("modified", "c1");
+    size(first, 1000);
+    first.scrollTop = 200;
+    first.dispatchEvent(new Event("scroll"));
+    const other = card("original", "c2");
+    size(other, 800);
+    other.scrollTop = 120;
+    other.dispatchEvent(new Event("scroll"));
+
+    const reply = { author: "agent" as const, body: "Done.", createdAt: "2026-12-18T10:01:00.000Z" };
+    props.comments = [comment("c1", { thread: [reply] }), props.comments[1]];
+    await settle();
+    expect(card("modified", "c1")).not.toBe(first);
+    expect(card("modified", "c1").scrollTop).toBe(200);
+    expect(card("original", "c2").scrollTop).toBe(120);
   });
 });
