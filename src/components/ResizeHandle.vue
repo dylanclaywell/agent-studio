@@ -89,7 +89,7 @@ function onKey(e: KeyboardEvent) {
       :aria-valuemax="spec.max"
       tabindex="0"
       title="Drag to resize · double-click to reset"
-      class="absolute z-10 hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
+      class="group absolute z-10 focus-visible:outline-none"
       :class="vertical ? 'inset-x-0 -top-1 h-2 cursor-row-resize' : 'inset-y-0 -left-1 w-2 cursor-col-resize'"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -97,6 +97,12 @@ function onKey(e: KeyboardEvent) {
       @pointercancel="onPointerUp"
       @dblclick="reset"
       @keydown="onKey"
-    />
+    >
+      <!-- A thin rounded line in the middle of the grab area, shown on hover and focus. -->
+      <span
+        class="pointer-events-none absolute rounded-full group-hover:bg-accent/60 group-focus-visible:bg-accent/60"
+        :class="vertical ? 'inset-x-4 top-[3px] h-0.5' : 'inset-y-4 left-[3px] w-0.5'"
+      />
+    </div>
   </div>
 </template>

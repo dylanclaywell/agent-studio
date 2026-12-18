@@ -197,6 +197,50 @@ describe("a notification click", () => {
   });
 });
 
+describe("the session search", () => {
+  const searchBox = () => root.querySelector<HTMLInputElement>('input[aria-label="Search sessions"]');
+  function shortcut(target: EventTarget = document.body) {
+    const e = new KeyboardEvent("keydown", { key: "K", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    return e;
+  }
+
+  it("is focused by Ctrl+Shift+K, which goes no further", async () => {
+    let reached = false;
+    const other = root.appendChild(document.createElement("textarea"));
+    other.addEventListener("keydown", () => (reached = true));
+    const e = shortcut(other);
+    await nextTick();
+    expect(document.activeElement).toBe(searchBox());
+    expect(e.defaultPrevented).toBe(true);
+    expect(reached).toBe(false);
+  });
+
+  it("shows the hidden sidebar to search", async () => {
+    root.querySelector<HTMLButtonElement>('[title="Hide the sidebar"]')!.click();
+    await nextTick();
+    expect(searchBox()).toBeNull();
+    shortcut();
+    await vi.waitFor(() => expect(document.activeElement).toBe(searchBox()));
+  });
+
+  it("opens the picked session in its own repository", async () => {
+    await press("one");
+    const input = searchBox()!;
+    input.focus();
+    input.value = "feat/b";
+    input.dispatchEvent(new Event("input"));
+    await nextTick();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await nextTick();
+    expect(shown()).toContain("terminal b");
+    await press("one");
+    expect(shown()).toContain("dashboard");
+    await press("two");
+    expect(shown()).toContain("terminal b");
+  });
+});
+
 describe("the repository page's header", () => {
   afterEach(() => attention.items.splice(0));
 

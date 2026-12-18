@@ -74,12 +74,8 @@ function choose(item: HeaderMenuItem) {
   <div ref="root" class="relative shrink-0">
     <button
       v-if="split"
-      class="-ml-px inline-flex min-h-6.5 items-center rounded-r border px-1 py-1"
-      :class="
-        open
-          ? 'border-ink-400 bg-ink-100 dark:border-ink-600 dark:bg-ink-800'
-          : 'border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800'
-      "
+      class="btn btn-outline -ml-px [--btn-h:24px] [--btn-px:4px] [--btn-radius:0_var(--radius-chip)_var(--radius-chip)_0]"
+      :class="open && '[--btn-bg:var(--color-selected)]'"
       :title="title"
       aria-haspopup="menu"
       :aria-expanded="open"
@@ -90,12 +86,8 @@ function choose(item: HeaderMenuItem) {
     </button>
     <button
       v-else
-      class="inline-flex min-h-6.5 items-center gap-1 rounded border px-2 py-1 text-xs"
-      :class="
-        open
-          ? 'border-ink-400 bg-ink-100 dark:border-ink-600 dark:bg-ink-800'
-          : 'border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800'
-      "
+      class="btn btn-sm btn-outline"
+      :class="open && '[--btn-bg:var(--color-selected)]'"
       :title="title"
       aria-haspopup="menu"
       :aria-expanded="open"
@@ -105,7 +97,7 @@ function choose(item: HeaderMenuItem) {
       <span :class="iconOnly ? 'sr-only' : labelClass">{{ label }}</span>
       <span
         v-if="badge"
-        class="rounded bg-amber-100 px-1 text-[10px] leading-4 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+        class="rounded-full bg-warn/15 px-1.5 text-[10px] leading-4 text-warn"
         :class="badge.class"
         :title="badge.title"
       >
@@ -116,23 +108,23 @@ function choose(item: HeaderMenuItem) {
     <div
       v-if="open"
       role="menu"
-      class="absolute right-0 z-20 mt-1 min-w-44 rounded border border-ink-200 bg-white py-1 shadow-md dark:border-ink-700 dark:bg-ink-900"
+      class="absolute right-0 z-20 mt-1 min-w-44 rounded-card border border-line-strong bg-overlay p-1 shadow-pop"
     >
       <div
         v-for="choice in choices"
         :key="choice.label"
         role="group"
         :aria-label="choice.label"
-        class="mb-1 border-b border-ink-200 pb-1 dark:border-ink-700"
+        class="mb-1 border-b border-line pb-1"
         :class="choice.class"
       >
-        <p class="px-3 py-1 text-[11px] text-ink-500" aria-hidden="true">{{ choice.label }}</p>
+        <p class="px-2.5 py-1 text-[11px] text-fg-3" aria-hidden="true">{{ choice.label }}</p>
         <button
           v-for="item in choice.items"
           :key="item.label"
           role="menuitemradio"
           :aria-checked="item.checked"
-          class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs whitespace-nowrap hover:bg-ink-100 dark:hover:bg-ink-800"
+          class="flex w-full items-center gap-2 rounded-chip px-2.5 py-1.5 text-left text-xs whitespace-nowrap hover:bg-hover"
           :class="item.checked ? 'font-medium' : ''"
           :title="item.title"
           @click="choose(item)"
@@ -146,12 +138,12 @@ function choose(item: HeaderMenuItem) {
         :key="item.label"
         :role="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
         :aria-checked="item.checked"
-        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs whitespace-nowrap hover:bg-ink-100 dark:hover:bg-ink-800"
+        class="flex w-full items-center gap-2 rounded-chip px-2.5 py-1.5 text-left text-xs whitespace-nowrap hover:bg-hover"
         :title="item.title"
         @click="choose(item)"
       >
         <component :is="item.icon" class="size-3.5" /> {{ item.label }}
-        <span v-if="item.note" class="ml-auto pl-3 text-[11px] text-ink-500">{{ item.note }}</span>
+        <span v-if="item.note" class="ml-auto pl-3 text-[11px] text-fg-3">{{ item.note }}</span>
         <Check v-if="item.checked" class="ml-auto size-3.5" />
       </button>
     </div>

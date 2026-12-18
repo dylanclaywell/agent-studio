@@ -13,16 +13,11 @@ const TABS = [
 </script>
 
 <template>
-  <div class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700">
+  <div class="seg shrink-0">
     <button
       v-for="t in TABS"
       :key="t.id"
-      class="inline-flex min-h-6 items-center gap-1 px-2.5 py-1"
-      :class="
-        current === t.id
-          ? 'bg-ink-200 font-medium dark:bg-ink-700'
-          : 'hover:bg-ink-100 dark:hover:bg-ink-800'
-      "
+      class="inline-flex items-center gap-1.5 hover:text-fg"
       :title="t.title"
       :aria-pressed="current === t.id"
       @click="current === t.id || (t.id === 'agent' ? emit('agent') : emit('review'))"

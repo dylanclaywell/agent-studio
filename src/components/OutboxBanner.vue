@@ -36,13 +36,14 @@ async function sendNow() {
 <template>
   <div
     v-if="line"
-    class="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-6 py-2 text-xs dark:border-amber-900 dark:bg-amber-950"
+    class="mx-3 my-2 flex items-center gap-2 rounded-control bg-warn/10 px-3 py-1.5 text-xs text-fg"
   >
+    <span class="size-1.5 shrink-0 rounded-full bg-warn" aria-hidden="true"></span>
     <span class="flex-1">{{ line }}</span>
-    <span v-if="error" class="text-red-600 dark:text-red-400">{{ error }}</span>
+    <span v-if="error" class="text-danger">{{ error }}</span>
     <button
       v-if="canSendAnyway(outbox)"
-      class="rounded border border-ink-300 px-2 py-0.5 hover:bg-white dark:border-ink-700 dark:hover:bg-ink-900"
+      class="btn btn-sm btn-outline"
       :title="sendAnyway.title"
       @click="sendNow"
     >
@@ -50,7 +51,7 @@ async function sendNow() {
     </button>
     <button
       v-if="outbox?.hold !== 'sending' && outbox?.hold !== 'blocked'"
-      class="rounded border border-ink-300 px-2 py-0.5 hover:bg-white dark:border-ink-700 dark:hover:bg-ink-900"
+      class="btn btn-sm btn-outline"
       title="Paste it into the terminal's input box without sending, so you can send it yourself"
       @click="putInInput"
     >

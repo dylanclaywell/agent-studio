@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage } from "./api";
@@ -21,7 +21,8 @@ import SettingsDialog from "./components/SettingsDialog.vue";
 import RunCommandsDialog from "./components/RunCommandsDialog.vue";
 import RepoSettingsDialog from "./components/RepoSettingsDialog.vue";
 import RepoRuns from "./components/RepoRuns.vue";
-import { Rocket, SlidersHorizontal, Trash2 } from "@lucide/vue";
+import { PanelLeftOpen, Plus, Rocket, SlidersHorizontal, Trash2 } from "@lucide/vue";
+import { isSearchShortcut } from "./sessionSearch";
 import { onSessionEvent, startSessionEvents } from "./sessionEvents";
 import { syncSession } from "./sessionSync";
 import { attention, dropSession, startAttention } from "./attention";
@@ -45,9 +46,6 @@ const shownStaged = computed(() => stagedIn(staged.items, selectedRepoId.value))
 const waitingRepos = computed(() => repoAttention(allSessions.value, attention.items, staged.items));
 /** As in the window title: open items and staged sessions, in every repository. */
 const waitingCount = computed(() => attention.items.length + staged.items.length);
-// The repository page's header gives way in steps as it narrows, as the terminal's does
-// (TerminalView.vue): these buttons drop to their icons, then the waiting count to its number.
-const ICON_ONLY = "@max-[900px]/header:sr-only";
 const repoError = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 
@@ -87,6 +85,22 @@ function setSidebarCollapsed(collapsed: boolean) {
 }
 const removing = ref<Session | null>(null);
 
+// Ctrl+Shift+K searches the sessions from anywhere, over the terminal too: caught before
+// xterm sees it, and showing the sidebar first if it's hidden.
+const sidebar = ref<InstanceType<typeof RepoSidebar> | null>(null);
+async function onShortcut(e: KeyboardEvent) {
+  if (!isSearchShortcut(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (sidebarCollapsed.value) {
+    setSidebarCollapsed(false);
+    await nextTick();
+  }
+  sidebar.value?.focusSearch();
+}
+window.addEventListener("keydown", onShortcut, true);
+onUnmounted(() => window.removeEventListener("keydown", onShortcut, true));
+
 const selectedRepo = computed(() => repos.value.find((r) => r.id === selectedRepoId.value));
 /** The session list, the backlog, or an open session: its agent in a terminal, or its review. */
 type Screen = { show: "sessions" | "backlog" } | { show: "terminal" | "review"; sessionId: string };
@@ -115,6 +129,13 @@ function openIn(show: "terminal" | "review", session: Session) {
 }
 const openReview = (session: Session) => openIn("review", session);
 const openTerminal = (session: Session) => openIn("terminal", session);
+
+/** Opens a session picked in the search. A repository selected stays selected if the session
+ *  is in it; otherwise its own is selected. All repositories stays as it is. */
+function openFromSearch(session: Session) {
+  if (selectedRepoId.value !== null) selectedRepoId.value = session.repoId;
+  openTerminal(session);
+}
 
 /** Shows what a clicked notification is about. The backend has brought the window forward. */
 function openNotification(target: NotificationTarget) {
@@ -242,23 +263,29 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex h-screen bg-ink-50 text-ink-900 dark:bg-ink-950 dark:text-ink-100">
-    <button
-      v-if="sidebarCollapsed"
-      class="flex w-6 shrink-0 justify-center border-r border-ink-200 bg-ink-100 pt-3 text-sm text-ink-500 hover:bg-ink-200 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800"
-      title="Show the sidebar"
-      @click="setSidebarCollapsed(false)"
-    >
-      »
-    </button>
+  <!-- The sidebar sits on the canvas; the open view is a rounded pane floating beside it. -->
+  <div class="flex h-screen bg-canvas p-2 text-fg">
+    <div v-if="sidebarCollapsed" class="flex shrink-0 flex-col pt-1.5 pr-2">
+      <button
+        class="btn btn-icon"
+        title="Show the sidebar"
+        aria-label="Show the sidebar"
+        @click="setSidebarCollapsed(false)"
+      >
+        <PanelLeftOpen class="size-4" />
+      </button>
+    </div>
     <RepoSidebar
       v-else
+      ref="sidebar"
       :style="{ width: `${sidebarWidth.width.value}px`, maxWidth: '40%' }"
       :repos="repos"
+      :sessions="allSessions"
       :selected-id="selectedRepoId"
       :waiting="waitingRepos"
       :error="repoError"
       @select="selectedRepoId = $event"
+      @open="openFromSearch"
       @add="addRepository"
       @new-project="repoError = null; showNewProject = true"
       @collapse="setSidebarCollapsed(true)"
@@ -272,8 +299,10 @@ onMounted(async () => {
       panel="left"
       @commit="sidebarWidth.save"
     />
+    <!-- The gap between the sidebar and the pane, which the resize handle straddles. -->
+    <div v-if="!sidebarCollapsed" class="w-2 shrink-0" />
 
-    <main v-if="openSession" class="flex min-w-0 flex-1 flex-col">
+    <main v-if="openSession" class="pane flex min-w-0 flex-1 flex-col">
       <ReviewView
         v-if="screen.show === 'review'"
         :key="`review-${openSession.id}`"
@@ -290,62 +319,59 @@ onMounted(async () => {
       />
     </main>
 
-    <main v-else class="flex min-w-0 flex-1 flex-col">
+    <main v-else class="pane flex min-w-0 flex-1 flex-col">
       <div class="@container/header shrink-0">
-      <header
-        class="flex items-center justify-between border-b border-ink-200 px-6 py-3 @max-[660px]/header:px-3 dark:border-ink-800"
-      >
-        <div class="min-w-0">
-          <h1 class="truncate text-base font-semibold">
+      <header class="flex items-center gap-2.5 px-5 py-3 @max-[660px]/header:px-3">
+        <div class="min-w-0 flex-1">
+          <h1 class="truncate font-display text-[15px] leading-tight font-semibold">
             {{ selectedRepo?.name ?? "All repositories" }}
           </h1>
-          <p v-if="selectedRepo" class="truncate text-xs text-ink-500" :title="selectedRepo.path">{{ selectedRepo.path }}</p>
+          <p v-if="selectedRepo" class="mt-px truncate text-[11.5px] text-fg-3" :title="selectedRepo.path">{{ selectedRepo.path }}</p>
         </div>
-        <nav v-if="selectedRepo" class="ml-4 flex shrink-0 gap-1 text-sm">
+        <template v-if="selectedRepo">
+          <nav class="seg shrink-0" aria-label="Repository view">
+            <button
+              v-for="v in (['sessions', 'backlog'] as const)"
+              :key="v"
+              :aria-pressed="showBacklog === (v === 'backlog')"
+              class="hover:text-fg"
+              @click="showList(v)"
+            >
+              {{ v === "sessions" ? "Sessions" : "Backlog" }}
+            </button>
+          </nav>
+          <span class="mx-0.5 h-[18px] w-px shrink-0 bg-line-strong" aria-hidden="true" />
           <button
-            v-for="v in (['sessions', 'backlog'] as const)"
-            :key="v"
-            class="rounded px-2 py-1"
-            :class="showBacklog === (v === 'backlog') ? 'bg-ink-200 font-medium dark:bg-ink-800' : 'text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900'"
-            @click="showList(v)"
-          >
-            {{ v === "sessions" ? "Sessions" : "Backlog" }}
-          </button>
-          <button
-            class="inline-flex min-h-7 items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
-            title="The repository's dev commands, which a session's Run button starts in its worktree"
+            class="btn btn-icon"
+            title="Run commands: the repository's dev commands, which a session's Run button starts in its worktree"
             @click="editingRunCommands = selectedRepo ?? null"
           >
-            <Rocket class="size-3.5" /> <span :class="ICON_ONLY">Run commands</span>
+            <Rocket class="size-4" /> <span class="sr-only">Run commands</span>
           </button>
           <button
-            class="inline-flex min-h-7 items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
-            title="This repository's settings, such as the Claude config folder its agents use"
+            class="btn btn-icon"
+            title="Repo settings: this repository's settings, such as the Claude config folder its agents use"
             @click="editingRepoSettings = selectedRepo ?? null"
           >
-            <SlidersHorizontal class="size-3.5" /> <span :class="ICON_ONLY">Repo settings</span>
+            <SlidersHorizontal class="size-4" /> <span class="sr-only">Repo settings</span>
           </button>
           <button
-            class="inline-flex min-h-7 items-center gap-1 rounded px-2 py-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-900"
-            title="Stop tracking this repository in Agent Studio; nothing in its folder changes"
+            class="btn btn-icon btn-danger"
+            title="Remove: stop tracking this repository in Agent Studio; nothing in its folder changes"
             @click="removingRepo = selectedRepo ?? null"
           >
-            <Trash2 class="size-3.5" /> <span :class="ICON_ONLY">Remove</span>
+            <Trash2 class="size-4" /> <span class="sr-only">Remove</span>
           </button>
-        </nav>
+        </template>
         <span
           v-if="waitingCount"
-          class="mr-auto ml-3 shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+          class="pill shrink-0 [--tone:var(--color-warn)]"
           :title="`${waitingCount} waiting on you: open items and staged sessions, across all repositories`"
         >
-          {{ waitingCount }}<span class="@max-[660px]/header:sr-only"> waiting on you</span>
+          <span class="size-1.5 rounded-full bg-current" aria-hidden="true"></span>{{ waitingCount }}<span class="@max-[660px]/header:sr-only"> waiting on you</span>
         </span>
-        <button
-          :disabled="repos.length === 0"
-          class="ml-3 shrink-0 rounded bg-accent font-medium hover:bg-accent-strong px-3 py-1.5 text-sm text-accent-ink disabled:opacity-40"
-          @click="showNewFeature = true"
-        >
-          New feature
+        <button :disabled="repos.length === 0" class="btn btn-primary" @click="showNewFeature = true">
+          <Plus class="size-3.5" /> New feature
         </button>
       </header>
       </div>
@@ -353,13 +379,13 @@ onMounted(async () => {
       <section v-if="showBacklog && selectedRepo" class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <BacklogView :key="selectedRepo.id" :repo="selectedRepo" @start="startTask" />
       </section>
-      <section v-else class="flex-1 overflow-y-auto px-6 py-2">
+      <section v-else class="flex-1 overflow-y-auto px-5 pt-1 pb-5">
         <RepoRuns v-if="selectedRepo" :key="selectedRepo.id" :sessions="sessions" @open="openTerminal" />
-        <p v-if="loadError" class="py-4 text-sm text-red-600 dark:text-red-400">{{ loadError }}</p>
-        <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-ink-500">
+        <p v-if="loadError" class="py-4 text-sm text-danger">{{ loadError }}</p>
+        <p v-else-if="repos.length === 0" class="py-10 text-center text-sm text-fg-3">
           Add a repository to get started.
         </p>
-        <p v-else-if="sessions.length === 0 && shownStaged.length === 0" class="py-10 text-center text-sm text-ink-500">
+        <p v-else-if="sessions.length === 0 && shownStaged.length === 0" class="py-10 text-center text-sm text-fg-3">
           No sessions yet. Start one with “New feature”.
         </p>
         <Dashboard
