@@ -3,7 +3,7 @@
  * component, since the diff shows the card as a Monaco overlay widget.
  */
 import "./threadCard.css";
-import { commentActions, menuPosition, pinnedLabel, statusLook, timeAgo, type CommentAction } from "./review";
+import { commentActions, commentLook, menuPosition, pinnedLabel, timeAgo, type CommentAction } from "./review";
 import type { ReviewComment } from "./types";
 
 /**
@@ -116,7 +116,7 @@ export function commentCard(c: ReviewComment, o: CardOptions): HTMLElement {
       e.stopPropagation();
       action();
     });
-  const look = statusLook(c.status);
+  const look = commentLook(c);
   const thread = el("div", `thread thread-${look.tone}`);
 
   // Right-clicking it would otherwise open the webview's own menu.
@@ -197,7 +197,8 @@ export function commentCard(c: ReviewComment, o: CardOptions): HTMLElement {
     onPress(link, o.openTerminal);
     note.append(link);
     thread.append(note);
-  } else if (c.status === "submitted") {
+  } else if (c.status === "submitted" && look.tone === "sent") {
+    // Not yet answered (once it is, it looks replied: see commentLook).
     const text = c.thread.length
       ? "Waiting for the agent's reply."
       : `Sent as ${c.label ?? "part of a review"}. The agent's reply will show here.`;

@@ -365,9 +365,10 @@ async function resolveComment(c: ReviewComment) {
   }
 }
 
-// A turn's end may have brought the agent's replies to a review (saved before the event).
+// The agent's replies show as it makes them, and a turn's end marks the comments it
+// answered (both saved before the event).
 const stopListening = onSessionEvent((e) => {
-  if (e.name === "session-turn" && e.sessionId === props.session.id) loadComments();
+  if ((e.name === "review-reply" || e.name === "session-turn") && e.sessionId === props.session.id) loadComments();
 });
 onBeforeUnmount(stopListening);
 

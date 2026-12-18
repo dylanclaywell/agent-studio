@@ -1,6 +1,6 @@
 // The Review view (design doc §5.5): pure helpers, tested without the app.
 
-import type { BranchCommit, ChangedFile, ReviewRange } from "./types";
+import type { BranchCommit, ChangedFile, ReviewComment, ReviewRange } from "./types";
 
 export interface FolderGroup {
   /** Repo-relative folder, "" for the top level. */
@@ -179,6 +179,15 @@ export function commentActions(status: string): CommentAction[] {
   if (status === "draft") return ["edit", "delete"];
   if (status === "submitted" || status === "addressed") return ["resolve"];
   return [];
+}
+
+/**
+ * How a comment reads on its thread. A sent comment the agent has answered in a turn
+ * still running looks replied; it's marked replied when the turn ends.
+ */
+export function commentLook(c: Pick<ReviewComment, "status" | "thread">): ReturnType<typeof statusLook> {
+  const answered = c.status === "submitted" && c.thread[c.thread.length - 1]?.author === "agent";
+  return statusLook(answered ? "addressed" : c.status);
 }
 
 /** How a comment's status reads on its thread, and the colour that marks it. */

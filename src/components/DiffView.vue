@@ -7,12 +7,12 @@ import { now, span } from "../perf";
 import { loadMonaco } from "../monacoLoader";
 import { accentColors, isDark } from "../settings";
 import {
+  commentLook,
   commentRange,
   languageFor,
   linesLabel,
   modifiedLine,
   rangeKey,
-  statusLook,
   type DiffLayout,
   type LineRange,
 } from "../review";
@@ -285,7 +285,7 @@ function renderComposer() {
       h(InlineComposer, {
         where: linesLabel(c.range),
         mode: c.mode,
-        tone: statusLook(props.comments.find((x) => x.id === c.commentId)?.status ?? "submitted").tone,
+        tone: commentLook(props.comments.find((x) => x.id === c.commentId) ?? { status: "submitted", thread: [] }).tone,
         body: state.body,
         "onUpdate:body": (body: string) => {
           state.body = body;

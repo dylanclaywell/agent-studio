@@ -16,6 +16,7 @@ import {
   reviewCounts,
   commentActions,
   statusLook,
+  commentLook,
   timeAgo,
   rangeKey,
   rangeFromKey,
@@ -195,6 +196,15 @@ describe("comment cards", () => {
     expect(statusLook("submitted").tone).toBe("sent");
     expect(statusLook("addressed")).toEqual({ label: "Replied", tone: "answered" });
     expect(statusLook("resolved").tone).toBe("done");
+  });
+
+  it("look replied once the agent has answered, before the turn marks it", () => {
+    const at = "2026-12-18T10:00:00Z";
+    const said = (author: "user" | "agent") => ({ author, body: "x", createdAt: at });
+    expect(commentLook({ status: "submitted", thread: [] }).label).toBe("Waiting for reply");
+    expect(commentLook({ status: "submitted", thread: [said("agent")] })).toEqual({ label: "Replied", tone: "answered" });
+    expect(commentLook({ status: "submitted", thread: [said("agent"), said("user")] }).tone).toBe("sent");
+    expect(commentLook({ status: "resolved", thread: [said("agent")] }).tone).toBe("done");
   });
 
   it("say how long ago a comment was written", () => {

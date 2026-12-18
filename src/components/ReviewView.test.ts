@@ -450,3 +450,17 @@ describe("More, for a narrow header", () => {
     expect((await labels())[1]).toBe("Conversation (1)");
   });
 });
+
+it("reloads the comments when the agent replies or a turn ends, for its own session only", async () => {
+  const { dispatch } = await import("../sessionEvents");
+  const loads = vi.spyOn(api, "listComments");
+  dispatch({ name: "review-reply", sessionId: "other" });
+  dispatch({ name: "session-turn", sessionId: "other" });
+  await nextTick();
+  expect(loads).not.toHaveBeenCalled();
+  dispatch({ name: "review-reply", sessionId: "s" });
+  await vi.waitFor(() => expect(loads).toHaveBeenCalledTimes(1));
+  dispatch({ name: "session-turn", sessionId: "s" });
+  await vi.waitFor(() => expect(loads).toHaveBeenCalledTimes(2));
+  loads.mockRestore();
+});

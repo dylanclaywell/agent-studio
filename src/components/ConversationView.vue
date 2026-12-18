@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, toRefs } from "vue";
 import { api, errorMessage } from "../api";
 import { conversation, missedReplies, shownThreads, type ThreadFilter } from "../conversation";
-import { linesLabel, statusLook, timeAgo } from "../review";
+import { commentLook, linesLabel, timeAgo } from "../review";
 import { reviewPlace } from "../reviewPlace";
 import { CommentMenu, type CardOptions } from "../threadCard";
 import type { Review, ReviewComment } from "../types";
@@ -217,7 +217,7 @@ function where(c: ReviewComment): string {
           class="mt-1"
           mode="reply"
           :where="where(c)"
-          :tone="statusLook(c.status).tone"
+          :tone="commentLook(c).tone"
           :error="composer.error"
           :busy="composer.busy"
           @save="(body: string) => save(c, body)"
