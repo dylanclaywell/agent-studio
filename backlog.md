@@ -35,6 +35,9 @@
 - [ ] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
 - [ ] [#49: Let a server started with pnpm finish shutting down when its run command is stopped](#task-49)
+- [ ] [#50: Let the agent annotate its changes for review through MCP tools](#task-50)
+- [ ] [#51: Theming pass: a modern, rounded look](#task-51)
+- [ ] [#52: Make the review screen fast](#task-52)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -679,6 +682,42 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 **The difficulty:** waiting for the whole job to empty would make Stop wait the full 5 seconds for processes that Ctrl+C never reaches, such as one started hidden with `Start-Process`. Today Stop ends those at once, and a test in `run.rs` expects that. The two need telling apart, for example by whether a process is attached to the command's console.
 **Tests:** a program that outlives its shell and takes 2 seconds to clean up finishes; the existing test with the detached process still passes.
 
+<a id="task-50"></a>
+### #50: Let the agent annotate its changes for review through MCP tools
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Epic:** #2
+* **Description:** Give feature sessions tools for telling the reviewer about their work, shown on the review screen:
+- **Notes on diff hunks:** "changed this because…", shown inline next to the lines, so "why did it do this?" is answered before the user asks.
+- **Review hints:** "look closely at the retry logic in `outbox.rs`; I'm least sure of it", so attention goes where the risk is.
+- **End-of-turn summary** (maybe): what changed, what it didn't do, what it's unsure about.
+**Why:** Agent Studio is review-first: it makes careful review of agent-written code cheaper, where tools like VS Code's Agents window are AI-first. Text parsing could never carry this reliably; MCP can (see the principle on epic #2).
+**Blocked on #43**, which serves the app's MCP server to feature sessions and checks that an allow rule stops permission prompts for its tools. If that check fails, these tools would prompt on every call; stop and discuss.
+**To settle when planning**
+- Which of the three ship first; the hunk notes are likely the most valuable.
+- How notes anchor to lines, and what happens to them when a later turn changes those lines.
+- How the agent is asked to use them (review message, launch prompt) without turning every turn into a wall of notes.
+
+<a id="task-51"></a>
+### #51: Theming pass: a modern, rounded look
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Description:** The visual design pass that feature slices have deferred: the user likes the modern, "bubbly" style of VS Code's Agents window (rounded surfaces, softer chrome) and wants Agent Studio to move in that direction.
+**Before starting:** collect reference screenshots from the user of what they like (taken by the user, or tab captures through the Chrome extension; never screen capture). Decide the scope with them: a theme (tokens for color, radius, spacing, type) applied across the app, versus restyling screens one at a time.
+**Notes**
+- Monaco's diff editor has its own theme; it should match.
+- Checked in the running app by the user; Claude doesn't start the app.
+
+<a id="task-52"></a>
+### #52: Make the review screen fast
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Epic:** #2
+* **Description:** The review screen performs badly next to VS Code's Agents window review pane (user report, 2026-12-18).
+**Measure before changing anything.** Ask the user which part is slow: opening a review, switching files, scrolling a large diff, typing or saving a comment, or something else. Then profile that path (browser devtools performance trace in the dev app, run by the user; Rust-side timings for the git calls behind it).
+**Known so far:** `ReviewView.vue` uses a single `DiffView.vue` (one Monaco diff editor) and swaps models in per file, so it isn't the one-editor-per-file problem. Candidates to check, not conclusions: git calls per file switch (diff and file contents fetched on demand?), model creation and disposal per switch, inline comment view zones being rebuilt, Vue reactivity over large diff data, and the file tree with many files.
+**Done when** the slow path the user named feels comparable to VS Code's, with a before/after measurement recorded in the task.
+
 ## Epics
 
 <a id="epic-1"></a>
@@ -688,6 +727,7 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 <a id="epic-2"></a>
 ### Epic #2: Review
 * **Description:** Reviewing a session's change set and sending feedback to its agent (design doc §5.5, §7).
+**Principle (2026-12-18): MCP for what the agent reports, hooks for what happens to it.** Anything the agent tells the app (review replies, notes on its changes, summaries) goes through a tool the app serves, not text parsed from the transcript: replies arrive structured, bad calls are rejected so the agent fixes them in the same turn, and nothing is lost on an interrupt. Things that happen *to* the agent (turn start/end, waiting on a permission or question, stalls, Esc) stay on hooks and the transcript, since the agent can't report them itself. Permissions and the CLI's built-in questions stay in the terminal: the user answers them there. This holds whether or not other agent CLIs are ever supported; if they are, each gets its own support rather than an abstraction designed around Claude Code alone. #43 is the pathfinder: its check that an allow rule stops permission prompts for the app's tool applies to every tool after it.
 
 <a id="epic-3"></a>
 ### Epic #3: Sessions and terminal
