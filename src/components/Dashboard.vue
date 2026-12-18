@@ -34,7 +34,7 @@ function repoName(id: string) {
 </script>
 
 <template>
-  <div class="space-y-6 py-4">
+  <div class="space-y-5 py-3">
     <ul v-if="layout.projectManager">
       <SessionRow
         :session="layout.projectManager.session"
@@ -44,7 +44,7 @@ function repoName(id: string) {
       />
     </ul>
     <section>
-      <h2 v-if="layout.projectManager" class="mb-2 text-xs uppercase tracking-wide text-ink-500">Sessions</h2>
+      <h2 v-if="layout.projectManager" class="mx-0.5 mb-2 text-[11.5px] font-semibold text-fg-3">Sessions</h2>
       <ul v-if="staged.length || layout.rows.length" class="space-y-2">
         <StagedRow
           v-for="s in staged"
@@ -64,7 +64,7 @@ function repoName(id: string) {
           @review="emit('review', r.session)"
         />
       </ul>
-      <p v-else class="py-6 text-center text-sm text-ink-500">No sessions yet. Start one with “New feature”.</p>
+      <p v-else class="py-6 text-center text-sm text-fg-3">No sessions yet. Start one with “New feature”.</p>
     </section>
   </div>
 </template>

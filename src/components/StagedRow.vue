@@ -24,32 +24,32 @@ async function dismiss() {
 
 <template>
   <li
-    class="relative rounded-lg border border-l-4 border-dashed border-ink-300 bg-white px-4 py-3 shadow-sm transition-colors hover:border-ink-400 hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-ink-500 dark:hover:bg-ink-800"
+    class="card relative px-3.5 py-3 [--card-bg:transparent] [--card-border-style:dashed] [--card-border:var(--color-line-strong)] hover:[--card-border:var(--color-fg-3)]"
   >
-    <div class="flex items-start gap-4">
+    <div class="flex items-start gap-3.5">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
           <!-- As on a session's card, the name's click area covers the whole card. -->
           <button
-            class="truncate font-medium after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
+            class="truncate text-[13.5px] font-semibold text-fg-2 after:absolute after:inset-0 after:rounded-card focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
             title="Review it and create the session"
             @click="emit('open')"
           >
             {{ staged.branchName }}
           </button>
-          <span v-if="staged.taskId !== null" class="text-xs text-ink-500" title="The backlog task it's for">
+          <span v-if="staged.taskId !== null" class="text-[11.5px] text-fg-3" title="The backlog task it's for">
             #{{ staged.taskId }}
           </span>
-          <span class="rounded bg-current/10 px-1.5 py-0.5 text-xs text-violet-700 dark:text-violet-400">STAGED</span>
+          <span class="pill [--tone:var(--color-staged)]">staged</span>
         </div>
-        <div class="mt-0.5 text-xs text-ink-500">
+        <div class="mt-0.5 text-[11.5px] text-fg-3">
           <span v-if="repoName">{{ repoName }} · </span>Staged by the project manager, not started
         </div>
-        <div class="mt-1 truncate text-sm" :title="staged.title">{{ staged.title }}</div>
-        <p v-if="error" class="mt-1 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <div class="mt-1.5 truncate text-[12.5px] text-fg-2" :title="staged.title">{{ staged.title }}</div>
+        <p v-if="error" class="mt-1 text-sm text-danger">{{ error }}</p>
       </div>
       <button
-        class="relative z-10 inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs hover:bg-ink-200 dark:hover:bg-ink-700"
+        class="btn btn-sm relative z-10"
         title="Remove this without creating a session"
         @click="dismiss"
       >

@@ -63,19 +63,18 @@ function stopAll() {
   });
 }
 
-const button =
-  "inline-flex items-center gap-1 rounded border border-ink-300 px-2 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800";
+const button = "btn btn-sm btn-outline";
 </script>
 
 <template>
   <section
     v-if="runs.length || error"
-    class="mt-4 overflow-hidden rounded-lg border border-ink-200 bg-white shadow-sm dark:border-ink-800 dark:bg-ink-900"
+    class="card mt-3 overflow-hidden"
   >
-    <div class="flex items-center gap-2 border-b border-ink-200 bg-ink-100 px-4 py-2 dark:border-ink-800 dark:bg-ink-800/60">
-      <h2 class="text-xs font-semibold uppercase tracking-wide text-ink-600 dark:text-ink-300">
+    <div class="flex items-center gap-2 border-b border-line px-3.5 py-2">
+      <h2 class="text-[11.5px] font-semibold text-fg-2">
         Running commands
-        <span v-if="runs.length" class="ml-1 font-normal text-ink-500">{{ runs.length }}</span>
+        <span v-if="runs.length" class="ml-1 font-normal text-fg-3">{{ runs.length }}</span>
       </h2>
       <div class="flex-1" />
       <button
@@ -88,13 +87,13 @@ const button =
         <Square class="size-3" /> Stop all
       </button>
     </div>
-    <p v-if="error" class="px-4 py-2 text-xs text-red-600 dark:text-red-400">{{ error }}</p>
-    <ul v-if="runs.length" class="divide-y divide-ink-200 dark:divide-ink-800">
-      <li v-for="r in runs" :key="key(r)" class="flex items-center gap-3 px-4 py-2 text-sm">
-        <span class="size-2 shrink-0 rounded-full bg-green-500" />
+    <p v-if="error" class="px-3.5 py-2 text-xs text-danger">{{ error }}</p>
+    <ul v-if="runs.length" class="divide-y divide-line">
+      <li v-for="r in runs" :key="key(r)" class="flex items-center gap-3 px-3.5 py-2 text-[12.5px]">
+        <span class="size-[7px] shrink-0 animate-pulse rounded-full bg-ok motion-reduce:animate-none" />
         <span class="shrink-0 font-medium">{{ runLabel(r) }}</span>
         <button
-          class="min-w-0 truncate text-left text-xs text-ink-500 hover:underline"
+          class="min-w-0 truncate text-left text-[11.5px] text-fg-3 hover:text-fg hover:underline"
           title="Open the session running it"
           @click="emit('open', r.session)"
         >

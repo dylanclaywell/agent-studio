@@ -195,9 +195,9 @@ function onKey(e: KeyboardEvent) {
 const rel = (file: string) => relativePath(props.repo.path, file);
 
 const PRIORITY: Record<TaskPriority, { label: string; bar: string }> = {
-  HIGH: { label: "High", bar: "bg-red-500" },
-  MEDIUM: { label: "Medium", bar: "bg-amber-400" },
-  LOW: { label: "Low", bar: "bg-ink-400 dark:bg-ink-500" },
+  HIGH: { label: "High", bar: "bg-danger" },
+  MEDIUM: { label: "Medium", bar: "bg-warn" },
+  LOW: { label: "Low", bar: "bg-fg-3" },
 };
 
 const STATUS_ICON: Record<TaskStatus, typeof Circle> = {
@@ -220,24 +220,24 @@ onMounted(load);
 <template>
   <div class="flex min-h-0 min-w-0 flex-1">
     <div class="flex min-w-0 flex-1 flex-col">
-      <div class="flex items-center gap-3 border-b border-ink-200 px-6 py-2 text-xs dark:border-ink-800">
-        <span v-if="data" class="min-w-0 truncate text-ink-500" :title="data.file">{{ rel(data.file) }}</span>
-        <span v-if="data && searching" class="shrink-0 tabular-nums text-ink-500">
+      <div class="flex items-center gap-3 border-b border-line px-5 pt-1 pb-2.5 text-xs">
+        <span v-if="data" class="min-w-0 truncate text-fg-3" :title="data.file">{{ rel(data.file) }}</span>
+        <span v-if="data && searching" class="shrink-0 tabular-nums text-fg-3">
           {{ shown.length }} of {{ data.tasks.length }} match
         </span>
-        <span v-else-if="data" class="shrink-0 tabular-nums text-ink-500">{{ todoCount }} to do</span>
-        <span v-else-if="busy" class="text-ink-500">Reading the backlog…</span>
+        <span v-else-if="data" class="shrink-0 tabular-nums text-fg-3">{{ todoCount }} to do</span>
+        <span v-else-if="busy" class="text-fg-3">Reading the backlog…</span>
         <div class="ml-auto flex shrink-0 items-center gap-2">
           <label
             v-if="data"
-            class="flex w-56 items-center gap-1.5 rounded-md border border-ink-200 px-2 py-0.5 focus-within:border-ink-400 dark:border-ink-800 dark:focus-within:border-ink-600"
+            class="flex h-7 w-56 items-center gap-1.5 rounded-control bg-hover px-2.5 text-fg-3 focus-within:bg-panel focus-within:text-fg focus-within:ring-2 focus-within:ring-accent"
           >
-            <Search class="h-3.5 w-3.5 shrink-0 text-ink-400" />
+            <Search class="h-3.5 w-3.5 shrink-0" />
             <input
               ref="searchBox"
               v-model="query"
               type="text"
-              class="min-w-0 flex-1 bg-transparent py-0.5 outline-none placeholder:text-ink-400"
+              class="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-fg-3"
               placeholder="Search tasks ( / )"
               aria-label="Search tasks"
               spellcheck="false"
@@ -245,7 +245,7 @@ onMounted(load);
             />
             <button
               v-if="query"
-              class="shrink-0 rounded text-ink-400 hover:text-ink-900 dark:hover:text-ink-100"
+              class="shrink-0 rounded text-fg-3 hover:text-fg"
               title="Clear the search (Esc)"
               @click="clearSearch"
             >
@@ -255,14 +255,14 @@ onMounted(load);
           <div v-if="data" class="flex items-center">
             <select
               v-model="sort.key"
-              class="rounded-l-md border border-ink-200 bg-transparent px-1.5 py-1 dark:border-ink-800 dark:bg-ink-950"
+              class="h-7 rounded-l-control border border-line-strong bg-raised px-2 text-fg"
               aria-label="Sort tasks by"
               title="Sort tasks within each group"
             >
               <option v-for="key in SORT_KEYS" :key="key" :value="key">{{ SORT_LABELS[key] }}</option>
             </select>
             <button
-              class="rounded-r-md border border-l-0 border-ink-200 px-1.5 py-1 text-ink-500 hover:text-ink-900 dark:border-ink-800 dark:hover:text-ink-100"
+              class="h-7 rounded-r-control border border-l-0 border-line-strong bg-raised px-2 text-fg-2 hover:bg-hover hover:text-fg"
               :title="sort.reversed ? 'Reversed; click for the usual order' : 'Reverse the order'"
               :aria-pressed="sort.reversed"
               @click="sort.reversed = !sort.reversed"
@@ -273,7 +273,7 @@ onMounted(load);
           </div>
           <div
             v-if="data"
-            class="flex rounded-md border border-ink-200 p-0.5 dark:border-ink-800"
+            class="seg"
             role="radiogroup"
             aria-label="Group tasks by"
           >
@@ -282,15 +282,14 @@ onMounted(load);
               :key="g"
               role="radio"
               :aria-checked="grouping === g"
-              class="rounded px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-ink-500"
-              :class="grouping === g ? 'bg-ink-200 font-medium dark:bg-ink-800' : 'text-ink-500 hover:text-ink-900 dark:hover:text-ink-100'"
+              class="hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
               @click="grouping = g"
             >
               {{ g === "status" ? "By status" : "By epic" }}
             </button>
           </div>
           <button
-            class="flex items-center gap-1 rounded px-1.5 py-1 text-ink-500 hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800"
+            class="btn btn-sm"
             title="Read the backlog file again"
             :disabled="busy"
             @click="load"
@@ -303,11 +302,11 @@ onMounted(load);
 
       <div
         ref="list"
-        class="min-h-0 flex-1 overflow-y-auto px-6 py-3 outline-none"
+        class="min-h-0 flex-1 overflow-y-auto px-5 py-3 outline-none"
         tabindex="0"
         @keydown="onKey"
       >
-        <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <p v-if="error" class="mb-3 text-sm text-danger">{{ error }}</p>
 
         <div v-if="unresolved" class="max-w-xl space-y-3 text-sm">
           <p>{{ unresolvedReason(repo.path, unresolved.active) }}</p>
@@ -315,7 +314,7 @@ onMounted(load);
             <li v-for="c in unresolved.candidates" :key="c" class="flex items-center gap-2">
               <span class="min-w-0 flex-1 truncate" :title="c">{{ rel(c) }}</span>
               <button
-                class="shrink-0 rounded border border-ink-300 px-2 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+                class="btn btn-sm btn-outline"
                 :disabled="busy"
                 @click="choose(c, false)"
               >
@@ -325,45 +324,45 @@ onMounted(load);
           </ul>
           <button
             v-if="creatable"
-            class="rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+            class="btn btn-sm btn-outline"
             :disabled="busy"
             @click="choose(creatable, true)"
           >
             Start a new backlog at {{ rel(creatable) }}
           </button>
-          <p class="text-xs text-ink-500">
+          <p class="text-xs text-fg-3">
             drbacklog saves the choice in .drbacklog.json in the repository, for agents too.
           </p>
-          <details class="text-xs text-ink-500">
+          <details class="text-xs text-fg-3">
             <summary class="cursor-pointer">drbacklog's message</summary>
             <p class="mt-1 whitespace-pre-wrap">{{ unresolved.message }}</p>
           </details>
         </div>
 
-        <p v-if="data && data.tasks.length === 0" class="py-10 text-center text-sm text-ink-500">
+        <p v-if="data && data.tasks.length === 0" class="py-10 text-center text-sm text-fg-3">
           The backlog has no tasks yet.
         </p>
-        <p v-else-if="data && searching && shown.length === 0" class="py-10 text-center text-sm text-ink-500">
+        <p v-else-if="data && searching && shown.length === 0" class="py-10 text-center text-sm text-fg-3">
           No tasks match “{{ query.trim() }}”.
         </p>
 
         <section v-for="g in groups" :key="g.key" class="mb-5">
           <button
-            class="mb-1 flex w-full items-center gap-2 py-1 text-left text-sm"
+            class="mb-1 flex w-full items-center gap-2 rounded-control px-1 py-1 text-left text-[12.5px] hover:bg-hover"
             :aria-expanded="!isFolded(g.key)"
             @click="toggleFold(g.key)"
           >
-            <ChevronRight v-if="isFolded(g.key)" class="h-3.5 w-3.5 text-ink-400" />
-            <ChevronDown v-else class="h-3.5 w-3.5 text-ink-400" />
+            <ChevronRight v-if="isFolded(g.key)" class="h-3.5 w-3.5 text-fg-3" />
+            <ChevronDown v-else class="h-3.5 w-3.5 text-fg-3" />
             <span class="font-semibold">{{ g.label }}</span>
-            <span class="tabular-nums text-ink-400">{{ g.tasks.length }}</span>
+            <span class="tabular-nums text-fg-3">{{ g.tasks.length }}</span>
             <template v-if="g.progress && g.progress.total">
-              <span class="ml-auto text-xs tabular-nums text-ink-500">
+              <span class="ml-auto text-xs tabular-nums text-fg-3">
                 {{ g.progress.done }} of {{ g.progress.total }} done
               </span>
-              <span class="h-1 w-20 overflow-hidden rounded-full bg-ink-200 dark:bg-ink-800">
+              <span class="h-[5px] w-20 overflow-hidden rounded-full bg-selected">
                 <span
-                  class="block h-full bg-ink-700 dark:bg-ink-300"
+                  class="block h-full rounded-full bg-ok"
                   :style="{ width: `${(100 * g.progress.done) / g.progress.total}%` }"
                 />
               </span>
@@ -373,11 +372,11 @@ onMounted(load);
           <ul v-if="!isFolded(g.key)">
             <li v-for="t in g.tasks" :key="t.id">
               <button
-                class="relative flex w-full items-start gap-3 rounded-md py-2 pr-3 pl-4 text-left focus-visible:outline-2 focus-visible:outline-ink-500"
+                class="relative flex w-full items-start gap-3 rounded-control py-2 pr-3 pl-4 text-left focus-visible:outline-2 focus-visible:outline-accent"
                 :class="
                   t.id === selectedId
-                    ? 'bg-ink-100 dark:bg-ink-900'
-                    : 'hover:bg-ink-50 dark:hover:bg-ink-900/50'
+                    ? 'bg-selected'
+                    : 'hover:bg-hover'
                 "
                 :data-task="t.id"
                 :aria-current="t.id === selectedId"
@@ -392,27 +391,27 @@ onMounted(load);
                 <component
                   :is="STATUS_ICON[t.status]"
                   v-if="grouping === 'epic'"
-                  class="mt-0.5 h-4 w-4 shrink-0 text-ink-400"
+                  class="mt-0.5 h-4 w-4 shrink-0 text-fg-3"
                   :aria-label="STATUS_LABELS[t.status]"
                 />
-                <span class="mt-px w-8 shrink-0 text-right text-xs tabular-nums text-ink-400">{{ t.id }}</span>
+                <span class="mt-px w-8 shrink-0 text-right text-xs tabular-nums text-fg-3">{{ t.id }}</span>
                 <span class="min-w-0 flex-1">
                   <span
-                    class="block truncate text-sm font-medium"
+                    class="block truncate text-[13px] font-medium"
                     :class="{
-                      'text-ink-500': t.status !== 'TODO',
-                      'line-through decoration-ink-400': t.status === 'CLOSED',
+                      'text-fg-3': t.status !== 'TODO',
+                      'line-through decoration-fg-3': t.status === 'CLOSED',
                     }"
                   >
                     {{ t.title }}
                   </span>
-                  <span v-if="excerpt(t.description)" class="mt-0.5 block truncate text-xs text-ink-500">
+                  <span v-if="excerpt(t.description)" class="mt-0.5 block truncate text-xs text-fg-3">
                     {{ excerpt(t.description) }}
                   </span>
                 </span>
                 <span
                   v-if="grouping === 'status' && epicTitle(data!.epics, t.epicId)"
-                  class="mt-px max-w-[12rem] shrink-0 truncate text-xs text-ink-500"
+                  class="mt-px max-w-[12rem] shrink-0 truncate text-xs text-fg-3"
                 >
                   {{ epicTitle(data!.epics, t.epicId) }}
                 </span>
@@ -438,25 +437,25 @@ onMounted(load);
     >
       <aside
         v-if="selected && data"
-        class="flex shrink-0 flex-col border-l border-ink-200 dark:border-ink-800"
+        class="flex shrink-0 flex-col border-l border-line"
         :style="{ width: `${detailWidth.width.value}px`, maxWidth: 'calc(100% - 20rem)' }"
         aria-label="Task details"
       >
         <div class="flex items-center gap-2 px-6 pt-4">
-          <span class="flex items-center gap-1.5 text-xs text-ink-500">
+          <span class="pill">
             <component :is="STATUS_ICON[selected.status]" class="h-3.5 w-3.5" />
             {{ STATUS_LABELS[selected.status] }}
           </span>
           <button
             v-if="selected.status === 'TODO'"
-            class="ml-auto rounded bg-accent font-medium hover:bg-accent-strong px-2.5 py-1 text-xs text-accent-ink"
+            class="btn btn-sm btn-primary ml-auto"
             title="Start a feature session for this task"
             @click="emit('start', selected, epicTitle(data.epics, selected.epicId))"
           >
             Start feature
           </button>
           <button
-            class="rounded p-1 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800"
+            class="btn btn-icon"
             :class="{ 'ml-auto': selected.status !== 'TODO' }"
             title="Close (Esc)"
             @click="select(null)"
@@ -472,23 +471,23 @@ onMounted(load);
           </header>
 
           <dl
-            class="mt-5 grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 border-y border-ink-200 py-3 text-sm dark:border-ink-800"
+            class="mt-5 grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 border-y border-line py-3 text-sm"
           >
-            <dt class="text-ink-500">Priority</dt>
+            <dt class="text-fg-3">Priority</dt>
             <dd class="flex items-center gap-2">
               <template v-if="selected.priority">
                 <span class="h-3 w-[3px] rounded-full" :class="PRIORITY[selected.priority].bar" />
                 {{ PRIORITY[selected.priority].label }}
               </template>
-              <span v-else class="text-ink-500">Not set</span>
+              <span v-else class="text-fg-3">Not set</span>
             </dd>
-            <dt class="text-ink-500">Epic</dt>
+            <dt class="text-fg-3">Epic</dt>
             <dd>
               <span v-if="epicTitle(data.epics, selected.epicId)">{{ epicTitle(data.epics, selected.epicId) }}</span>
-              <span v-else class="text-ink-500">None</span>
+              <span v-else class="text-fg-3">None</span>
             </dd>
             <template v-if="selected.created">
-              <dt class="text-ink-500">Created</dt>
+              <dt class="text-fg-3">Created</dt>
               <dd class="tabular-nums">{{ selected.created }}</dd>
             </template>
           </dl>
@@ -500,9 +499,9 @@ onMounted(load);
             @click="onMarkdownClick"
             v-html="renderMarkdown(selected.description)"
           />
-          <p v-else class="mt-5 text-sm text-ink-500">No description.</p>
+          <p v-else class="mt-5 text-sm text-fg-3">No description.</p>
 
-          <section v-if="selected.resolution" class="mt-6 border-t border-ink-200 pt-4 dark:border-ink-800">
+          <section v-if="selected.resolution" class="mt-6 border-t border-line pt-4">
             <h3 class="mb-2 text-sm font-semibold">Resolution</h3>
             <!-- eslint-disable-next-line vue/no-v-html -->
             <article
@@ -521,14 +520,14 @@ onMounted(load);
 /* The panel's one display moment: the task's number as a large ticket figure beside
    its title, in Segoe's display cut. */
 .ticket {
-  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-display);
 }
 .ticket-number {
   font-size: 2rem;
   line-height: 1;
   font-weight: 300;
   letter-spacing: -0.02em;
-  color: var(--color-ink-400);
+  color: var(--color-fg-3);
 }
 .ticket-number::before {
   content: "#";
@@ -542,8 +541,5 @@ onMounted(load);
   font-weight: 600;
   letter-spacing: -0.01em;
   text-wrap: balance;
-}
-.dark .ticket-number {
-  color: var(--color-ink-600);
 }
 </style>

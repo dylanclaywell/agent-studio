@@ -11,7 +11,7 @@ const DOTS: Partial<Record<WaitingKind, { color: string; label: string }>> = {
   PERMISSION: { color: "bg-warn", label: "Waiting on a permission" },
   QUESTION: { color: "bg-info", label: "Waiting on an answer" },
   REVIEW_READY: { color: "bg-ok", label: "Changes ready to review" },
-  STAGED: { color: "bg-blocked", label: "A staged session to review" },
+  STAGED: { color: "bg-staged", label: "A staged session to review" },
 };
 
 const props = defineProps<{

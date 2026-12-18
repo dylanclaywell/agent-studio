@@ -29,11 +29,11 @@
   --ui-fg: #142030;
   --ui-fg-2: #4c5a6c;
   --ui-fg-3: #8492a3;
-  /* Status: waiting on a permission, a question, an error, blocked, ready, running. */
+  /* Status: waiting on a permission, a question, an error, a staged session, ready, running. */
   --ui-warn: #a76500;
   --ui-info: #3d5bd9;
   --ui-danger: #c62828;
-  --ui-blocked: #9a2fb8;
+  --ui-staged: #9a2fb8;
   --ui-ok: #1a8a4f;
   --ui-run: #2f6fd6;
   --ui-diff-add: #2ea05a1f;
@@ -60,7 +60,7 @@
   --ui-warn: #f5b342;
   --ui-info: #8fa8ff;
   --ui-danger: #ff7a7a;
-  --ui-blocked: #e58cff;
+  --ui-staged: #e58cff;
   --ui-ok: #4ed192;
   --ui-run: #7fb6ff;
   --ui-diff-add: #2ea05a29;
@@ -105,7 +105,7 @@
   --color-warn: var(--ui-warn);
   --color-info: var(--ui-info);
   --color-danger: var(--ui-danger);
-  --color-blocked: var(--ui-blocked);
+  --color-staged: var(--ui-staged);
   --color-ok: var(--ui-ok);
   --color-run: var(--ui-run);
   --color-diff-add: var(--ui-diff-add);
@@ -259,15 +259,19 @@
   box-shadow: var(--shadow-pane);
 }
 /* A card in a pane: a session, a staged task. Its background is --ui-card (white in light
-   mode, raised in dark); to change one card's, set --card-bg ([--card-bg:transparent]) rather
-   than adding a bg-* class, whose order against this one isn't fixed. */
+   mode, raised in dark). To change one card's background or border, set --card-bg,
+   --card-border or --card-border-style ([--card-bg:transparent]) rather than adding bg-* or
+   border-* classes, whose order against this one isn't fixed. */
 @utility card {
-  border: 1px solid var(--color-line);
+  border-width: 1px;
+  border-style: var(--card-border-style, solid);
+  border-color: var(--card-border, var(--color-line));
   border-radius: var(--radius-card);
   background: var(--card-bg, var(--ui-card));
   transition: border-color 0.12s, background-color 0.12s;
 }
-/* A segmented control: `seg` around buttons, the chosen one aria-pressed="true". */
+/* A segmented control: `seg` around buttons, the chosen one aria-pressed="true" (or
+   aria-checked="true", for a radio group). */
 @utility seg {
   display: inline-flex;
   gap: 2px;
@@ -281,13 +285,15 @@
     color: var(--color-fg-2);
     font-size: 12.5px;
   }
-  & > button[aria-pressed="true"] {
+  & > button[aria-pressed="true"],
+  & > button[aria-checked="true"] {
     background: var(--color-panel);
     color: var(--color-fg);
     font-weight: 500;
     box-shadow: 0 0 0 1px var(--color-line), 0 1px 2px rgb(0 0 0 / 0.1);
   }
-  &:where(.dark *) > button[aria-pressed="true"] {
+  &:where(.dark *) > button[aria-pressed="true"],
+  &:where(.dark *) > button[aria-checked="true"] {
     background: var(--color-raised);
   }
 }
@@ -308,7 +314,8 @@ body.panel-resizing-rows * {
   cursor: row-resize !important;
 }
 
-/* Rendered markdown (specs, backlog descriptions). Plain styles, colors from the surrounding text. */
+/* Rendered markdown (specs, backlog descriptions). Text colours from the surrounding text,
+   the rest from the theme. */
 .spec-body > * + * {
   margin-top: 0.6em;
 }
@@ -340,13 +347,14 @@ body.panel-resizing-rows * {
 .spec-body code {
   font-family: ui-monospace, monospace;
   font-size: 0.9em;
-  background: rgb(127 127 127 / 0.15);
-  border-radius: 3px;
+  background: var(--color-selected);
+  border-radius: 4px;
   padding: 0 0.25em;
 }
 .spec-body pre {
-  background: rgb(127 127 127 / 0.12);
-  border-radius: 4px;
+  border: 1px solid var(--color-line);
+  background: var(--color-raised);
+  border-radius: var(--radius-control);
   padding: 0.6em 0.8em;
   overflow-x: auto;
 }
@@ -355,11 +363,12 @@ body.panel-resizing-rows * {
   padding: 0;
 }
 .spec-body blockquote {
-  border-left: 3px solid rgb(127 127 127 / 0.4);
+  border-left: 3px solid var(--color-line-strong);
   padding-left: 0.8em;
-  opacity: 0.85;
+  color: var(--color-fg-2);
 }
 .spec-body a {
+  color: var(--color-run);
   text-decoration: underline;
 }
 .spec-body table {
@@ -367,9 +376,9 @@ body.panel-resizing-rows * {
 }
 .spec-body th,
 .spec-body td {
-  border: 1px solid rgb(127 127 127 / 0.3);
+  border: 1px solid var(--color-line-strong);
   padding: 0.2em 0.5em;
 }
 .spec-body hr {
-  border-color: rgb(127 127 127 / 0.3);
+  border-color: var(--color-line);
 }

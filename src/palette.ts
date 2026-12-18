@@ -18,7 +18,7 @@ export interface ModeColors {
   warn: string;
   info: string;
   danger: string;
-  blocked: string;
+  staged: string;
   ok: string;
   run: string;
   diffAdd: string;
@@ -43,7 +43,7 @@ export const PALETTE: { light: ModeColors; dark: ModeColors } = {
     warn: "#a76500",
     info: "#3d5bd9",
     danger: "#c62828",
-    blocked: "#9a2fb8",
+    staged: "#9a2fb8",
     ok: "#1a8a4f",
     run: "#2f6fd6",
     diffAdd: "#2ea05a1f",
@@ -66,7 +66,7 @@ export const PALETTE: { light: ModeColors; dark: ModeColors } = {
     warn: "#f5b342",
     info: "#8fa8ff",
     danger: "#ff7a7a",
-    blocked: "#e58cff",
+    staged: "#e58cff",
     ok: "#4ed192",
     run: "#7fb6ff",
     diffAdd: "#2ea05a29",
