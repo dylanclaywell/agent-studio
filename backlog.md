@@ -34,7 +34,6 @@
 - [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
 - [ ] [#49: Let a server started with pnpm finish shutting down when its run command is stopped](#task-49)
 - [ ] [#50: Let the agent annotate its changes for review through MCP tools](#task-50)
-- [ ] [#51: Theming pass: a modern, rounded look](#task-51)
 - [ ] [#53: Merge a session's branch into main from the app](#task-53)
 - [ ] [#54: Have the agent fetch reviews through an MCP tool instead of pasting them](#task-54)
 - [ ] [#55: Spike: a read-only forked session for quick review questions](#task-55)
@@ -61,6 +60,7 @@
 - [x] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [x] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [x] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
+- [x] [#51: Theming pass: a modern, rounded look](#task-51)
 - [x] [#52: Make the review screen fast](#task-52)
 - [x] [#59: Keep a review thread's scroll position when its comments are redrawn](#task-59)
 
@@ -720,13 +720,14 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 
 <a id="task-51"></a>
 ### #51: Theming pass: a modern, rounded look
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-18
 * **Description:** The visual design pass that feature slices have deferred: the user likes the modern, "bubbly" style of VS Code's Agents window (rounded surfaces, softer chrome) and wants Agent Studio to move in that direction.
 **Before starting:** collect reference screenshots from the user of what they like (taken by the user, or tab captures through the Chrome extension; never screen capture). Decide the scope with them: a theme (tokens for color, radius, spacing, type) applied across the app, versus restyling screens one at a time.
 **Notes**
 - Monaco's diff editor has its own theme; it should match.
 - Checked in the running app by the user; Claude doesn't start the app.
+* **Resolution:** One app-wide theme (Ink palette, floating panes, roomier density), defined as role tokens in style.css and mirrored in palette.ts, which builds the Monaco and terminal themes; shared primitives (btn, field, pill, pane, card, seg) replace per-component classes. Restyled screen by screen: app shell with session search (Ctrl+Shift+K), dashboard and backlog (status-coloured pills, Open terminal on attention items), session view as two panes (one shared Plan/Info side pane, Esc steps back, Plan/Info in More when narrow), review screen (All/Uncommitted/Commit switch, new thread card layout with one-click resolve and the reply box as the thread's foot), and dialogs. The old ink palette is gone. Follow-up: theme customizer (#60).
 
 <a id="task-52"></a>
 ### #52: Make the review screen fast
