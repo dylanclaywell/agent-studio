@@ -230,7 +230,7 @@ function dot(t: RunTab): string {
         Nothing has started in this session yet.
       </p>
       <!-- Hidden, not removed, when collapsed: the terminal stays attached and keeps its size. -->
-      <div v-show="runPanelExpanded" class="min-h-0 flex-1 bg-[#15202c] p-2">
+      <div v-show="runPanelExpanded" class="min-h-0 flex-1 bg-term p-2">
         <div ref="container" class="h-full w-full" />
       </div>
     </section>

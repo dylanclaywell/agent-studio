@@ -8,6 +8,7 @@ import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
+import { studioTheme } from "./palette";
 
 self.MonacoEnvironment = {
   getWorker(_id: string, label: string) {
@@ -19,34 +20,11 @@ self.MonacoEnvironment = {
   },
 };
 
-// The app's palette (see style.css) over Monaco's built-in themes, so a diff sits on the
-// same navy as the rest of the app instead of VS Code's grey, with the chosen accent.
+// The app's theme (palette.ts, mirroring style.css) over Monaco's built-in themes, so a
+// diff sits on the same surfaces as the rest of the app, with the chosen accent.
 export function defineStudioThemes(accent: string) {
-  monaco.editor.defineTheme("studio-dark", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editor.background": "#15202c",
-      "editorGutter.background": "#15202c",
-      "editorWidget.background": "#1c2938",
-      "editorWidget.border": "#364457",
-      "editor.lineHighlightBackground": "#1c2938",
-      "editorLineNumber.foreground": "#4c5a6c",
-      "focusBorder": accent,
-    },
-  });
-  monaco.editor.defineTheme("studio-light", {
-    base: "vs",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editorWidget.background": "#f5f7f9",
-      "editorWidget.border": "#d8dfe7",
-      "editorLineNumber.foreground": "#8e9cad",
-      "focusBorder": accent,
-    },
-  });
+  monaco.editor.defineTheme("studio-dark", studioTheme("dark", accent));
+  monaco.editor.defineTheme("studio-light", studioTheme("light", accent));
 }
 
 export { monaco };

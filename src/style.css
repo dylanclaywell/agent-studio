@@ -4,9 +4,132 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * The app's palette, taken from its icon: navy-slate neutrals ("ink") instead of Tailwind's
- * zinc, so dark mode is a soft navy rather than black, and the icon's orange as the accent.
- * Components use these names (bg-ink-900, bg-accent); change the look here, not in them.
+ * The app's theme (task #51): the "Ink" palette, the icon's navy refined, as named roles
+ * that switch with the mode. Components use the roles (bg-panel, text-fg-2, border-line,
+ * text-warn, rounded-card); change the look here, not in them.
+ *
+ * The --ui-* variables between the palette markers are the source of truth. src/palette.ts
+ * mirrors them for Monaco and xterm, which take literal colours, and palette.test.ts fails
+ * if the two disagree. Keep every value there a hex colour (#rrggbb or #rrggbbaa). A theme
+ * customizer can later override them on :root without touching components.
+ */
+/* palette:start */
+:root {
+  /* Surfaces, back to front: the window, a pane, something raised in it, a popover. */
+  --ui-canvas: #e6ebf1;
+  --ui-panel: #ffffff;
+  --ui-raised: #f3f6f9;
+  --ui-overlay: #ffffff;
+  /* Tints laid over a surface: hover, and the selected item. */
+  --ui-hover: #15202c0d;
+  --ui-selected: #15202c14;
+  --ui-line: #15202c14;
+  --ui-line-strong: #15202c29;
+  /* Text: primary, secondary, faint. */
+  --ui-fg: #142030;
+  --ui-fg-2: #4c5a6c;
+  --ui-fg-3: #8492a3;
+  /* Status: waiting on a permission, a question, an error, blocked, ready, running. */
+  --ui-warn: #a76500;
+  --ui-info: #3d5bd9;
+  --ui-danger: #c62828;
+  --ui-blocked: #9a2fb8;
+  --ui-ok: #1a8a4f;
+  --ui-run: #2f6fd6;
+  --ui-diff-add: #2ea05a1f;
+  --ui-diff-add-strong: #2ea05a47;
+  --ui-diff-del: #dc3c3c1a;
+  --ui-diff-del-strong: #dc3c3c3d;
+  /* The terminal stays dark in light mode too. */
+  --ui-term-bg: #141e2a;
+  --ui-term-fg: #e4e9f0;
+  --ui-term-selection: #2c3d52;
+}
+.dark {
+  --ui-canvas: #0e1620;
+  --ui-panel: #141e2a;
+  --ui-raised: #1b2735;
+  --ui-overlay: #1e2b3a;
+  --ui-hover: #ffffff0d;
+  --ui-selected: #ffffff14;
+  --ui-line: #b4c8e114;
+  --ui-line-strong: #b4c8e129;
+  --ui-fg: #e4e9f0;
+  --ui-fg-2: #9eabbb;
+  --ui-fg-3: #66768a;
+  --ui-warn: #f5b342;
+  --ui-info: #8fa8ff;
+  --ui-danger: #ff7a7a;
+  --ui-blocked: #e58cff;
+  --ui-ok: #4ed192;
+  --ui-run: #7fb6ff;
+  --ui-diff-add: #2ea05a29;
+  --ui-diff-add-strong: #2ea05a57;
+  --ui-diff-del: #e6505024;
+  --ui-diff-del-strong: #e6505052;
+}
+/* palette:end */
+
+/* Elevation: a floating pane, and a popover or dialog. Not colours, so not mirrored. */
+:root {
+  --ui-shadow-pane: 0 1px 2px rgb(21 32 44 / 0.05), 0 4px 16px rgb(21 32 44 / 0.05);
+  --ui-shadow-pop: 0 24px 60px rgb(21 32 44 / 0.18);
+}
+.dark {
+  --ui-shadow-pane: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px rgb(0 0 0 / 0.28);
+  --ui-shadow-pop: 0 20px 50px rgb(0 0 0 / 0.5);
+}
+
+/* A card's surface: the pane's white in light mode, a step up from the pane in dark. */
+:root {
+  --ui-card: var(--ui-panel);
+}
+.dark {
+  --ui-card: var(--ui-raised);
+}
+
+/* The roles as Tailwind names. `inline` so each utility reads the variable where it's used,
+   which is what lets the values switch with the mode. */
+@theme inline {
+  --color-canvas: var(--ui-canvas);
+  --color-panel: var(--ui-panel);
+  --color-raised: var(--ui-raised);
+  --color-overlay: var(--ui-overlay);
+  --color-hover: var(--ui-hover);
+  --color-selected: var(--ui-selected);
+  --color-line: var(--ui-line);
+  --color-line-strong: var(--ui-line-strong);
+  --color-fg: var(--ui-fg);
+  --color-fg-2: var(--ui-fg-2);
+  --color-fg-3: var(--ui-fg-3);
+  --color-warn: var(--ui-warn);
+  --color-info: var(--ui-info);
+  --color-danger: var(--ui-danger);
+  --color-blocked: var(--ui-blocked);
+  --color-ok: var(--ui-ok);
+  --color-run: var(--ui-run);
+  --color-diff-add: var(--ui-diff-add);
+  --color-diff-add-strong: var(--ui-diff-add-strong);
+  --color-diff-del: var(--ui-diff-del);
+  --color-diff-del-strong: var(--ui-diff-del-strong);
+  --color-term: var(--ui-term-bg);
+  --shadow-pane: var(--ui-shadow-pane);
+  --shadow-pop: var(--ui-shadow-pop);
+}
+
+/* Corner radii by what is rounded, rather than overriding Tailwind's sm/md/lg. */
+@theme {
+  --radius-chip: 6px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-pane: 16px;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+
+/*
+ * The fixed palette from before the theme pass. Components still using it move to the roles
+ * above screen by screen (task #51); remove it once nothing uses it. The accent stays here:
+ * the accent setting overrides it at runtime (settings.ts).
  */
 @theme {
   --color-ink-50: #f5f7f9;
@@ -25,6 +148,148 @@
   --color-accent-strong: #c94a15;
   --color-accent-ink: #ffffff;
   --color-teal: #1b8a8c;
+}
+
+/*
+ * Shared primitives on the roles. A button is `btn` plus at most one look (btn-outline,
+ * btn-solid, btn-primary, btn-danger) and size (btn-sm, btn-icon). The looks and sizes set
+ * only --btn-* variables, so the result doesn't depend on the order Tailwind emits them in.
+ */
+@utility btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--btn-h, 28px);
+  width: var(--btn-w, auto);
+  padding: 0 var(--btn-px, 10px);
+  border: 1px solid var(--btn-border, transparent);
+  border-radius: var(--btn-radius, var(--radius-control));
+  background: var(--btn-bg, transparent);
+  color: var(--btn-fg, var(--color-fg-2));
+  font-size: var(--btn-text, 12.5px);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s, border-color 0.12s;
+  &:hover:not(:disabled) {
+    background: var(--btn-bg-hover, var(--color-hover));
+    color: var(--btn-fg-hover, var(--color-fg));
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+@utility btn-outline {
+  --btn-border: var(--color-line-strong);
+  --btn-fg: var(--color-fg);
+}
+@utility btn-solid {
+  --btn-bg: var(--color-raised);
+  --btn-border: var(--color-line);
+  --btn-fg: var(--color-fg);
+  --btn-bg-hover: var(--color-selected);
+}
+@utility btn-primary {
+  --btn-bg: var(--color-accent);
+  --btn-fg: var(--color-accent-ink);
+  --btn-bg-hover: var(--color-accent-strong);
+  --btn-fg-hover: var(--color-accent-ink);
+}
+@utility btn-danger {
+  --btn-fg: var(--color-fg-3);
+  --btn-fg-hover: var(--color-danger);
+  --btn-bg-hover: color-mix(in oklab, var(--color-danger) 12%, transparent);
+}
+@utility btn-sm {
+  --btn-h: 24px;
+  --btn-px: 8px;
+  --btn-text: 11.5px;
+  --btn-radius: var(--radius-chip);
+}
+@utility btn-icon {
+  --btn-w: var(--btn-h, 28px);
+  --btn-px: 0px;
+}
+/* A text input, select or textarea. */
+@utility field {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font-size: 12.5px;
+  &::placeholder {
+    color: var(--color-fg-3);
+  }
+  &:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+/* A status pill. Set --tone to a status colour (style="--tone: var(--color-warn)" or
+   [--tone:var(--color-warn)]); without one it's neutral. */
+@utility pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--tone, var(--color-fg-3)) 14%, transparent);
+  color: var(--tone, var(--color-fg-2));
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+/* A floating pane: the main area and side panels, as rounded islands on the canvas. */
+@utility pane {
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pane);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-pane);
+}
+/* A card in a pane: a session, a staged task. Its background is --ui-card (white in light
+   mode, raised in dark); to change one card's, set --card-bg ([--card-bg:transparent]) rather
+   than adding a bg-* class, whose order against this one isn't fixed. */
+@utility card {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--card-bg, var(--ui-card));
+  transition: border-color 0.12s, background-color 0.12s;
+}
+/* A segmented control: `seg` around buttons, the chosen one aria-pressed="true". */
+@utility seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: var(--color-hover);
+  & > button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: var(--radius-chip);
+    color: var(--color-fg-2);
+    font-size: 12.5px;
+  }
+  & > button[aria-pressed="true"] {
+    background: var(--color-panel);
+    color: var(--color-fg);
+    font-weight: 500;
+    box-shadow: 0 0 0 1px var(--color-line), 0 1px 2px rgb(0 0 0 / 0.1);
+  }
+  &:where(.dark *) > button[aria-pressed="true"] {
+    background: var(--color-raised);
+  }
 }
 
 /* While a panel is being resized (ResizeHandle.vue): no text selection, and the resize cursor everywhere. */

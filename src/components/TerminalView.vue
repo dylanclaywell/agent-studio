@@ -358,7 +358,7 @@ onUnmounted(() => {
     <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <OutboxBanner :session-id="session.id" />
     <div class="relative isolate flex min-h-0 flex-1">
-      <div class="relative min-h-0 min-w-0 flex-1 bg-[#15202c] p-2">
+      <div class="relative min-h-0 min-w-0 flex-1 bg-term p-2">
         <div ref="container" class="h-full w-full" />
         <div
           v-if="foreign"

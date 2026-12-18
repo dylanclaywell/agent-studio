@@ -10,6 +10,7 @@ import "@xterm/xterm/css/xterm.css";
 import { api } from "./api";
 import { isCopyKey, isPasteKey } from "./terminalKeys";
 import { accentColors, settings, terminalFontStack } from "./settings";
+import { terminalTheme } from "./palette";
 
 export interface SessionTerminal {
   term: Terminal;
@@ -24,19 +25,11 @@ const terminals = new Map<string, SessionTerminal>();
  *  changes. */
 const all = new Set<SessionTerminal>();
 
-// The dark end of the app's palette (style.css), with the accent as the cursor. Terminals
+// The theme's terminal colours (palette.ts), with the accent as the cursor. Terminals
 // already open take a new accent too.
-function terminalTheme() {
-  return {
-    background: "#15202c",
-    foreground: "#e9edf2",
-    cursor: accentColors.value.base,
-    cursorAccent: "#15202c",
-    selectionBackground: "#364457",
-  };
-}
+const theme = () => terminalTheme(accentColors.value.base);
 watch(accentColors, () => {
-  for (const t of all) t.term.options.theme = terminalTheme();
+  for (const t of all) t.term.options.theme = theme();
 });
 // A new font or size changes how many columns and rows fit, so the terminal showing is
 // refitted (which tells its agent the new size); the others refit when next shown.
@@ -79,7 +72,7 @@ export function newTerminal(): SessionTerminal {
     fontFamily: terminalFontStack(settings.terminalFont),
     fontSize: settings.terminalFontSize,
     cursorBlink: true,
-    theme: terminalTheme(),
+    theme: theme(),
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
