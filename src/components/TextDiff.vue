@@ -3,6 +3,7 @@
 // app's default. Loads Monaco on first use, as the review's diff does.
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type * as Monaco from "monaco-editor";
+import { loadMonaco } from "../monacoLoader";
 import { accentColors, isDark } from "../settings";
 
 const props = defineProps<{ original: string; modified: string; language?: string }>();
@@ -31,7 +32,7 @@ function show() {
 }
 
 onMounted(async () => {
-  const loaded = await import("../monaco");
+  const loaded = await loadMonaco();
   if (!host.value) return;
   monaco = loaded.monaco;
   defineThemes = loaded.defineStudioThemes;

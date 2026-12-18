@@ -4,6 +4,7 @@ import InlineComposer from "./InlineComposer.vue";
 import type * as Monaco from "monaco-editor";
 import { api, errorMessage } from "../api";
 import { now, span } from "../perf";
+import { loadMonaco } from "../monacoLoader";
 import { accentColors, isDark } from "../settings";
 import {
   commentRange,
@@ -199,7 +200,7 @@ function wireSide(m: typeof Monaco, side: CommentSide, ed: Monaco.editor.IStanda
 
 async function ensureEditor() {
   if (editor.value || !host.value) return;
-  const loaded = await import("../monaco");
+  const loaded = await loadMonaco();
   if (!host.value || editor.value) return;
   const m = loaded.monaco;
   defineThemes = loaded.defineStudioThemes;
