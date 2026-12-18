@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.12.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.11.0...agent-studio-v0.12.0) (2026-12-18)
+
+
+### Features
+
+* add a chevron to Run with a menu of run configurations ([043ffed](https://github.com/dylanclaywell/agent-studio/commit/043ffedfaf73c44680f5295d2194f7caacda1db4))
+* ask for review replies through reply_to_review and drop the reply block ([4d389b8](https://github.com/dylanclaywell/agent-studio/commit/4d389b8d30b79ee396176a340c76f3341b1b4fa0))
+* edit run configurations in sections in the Run commands dialog ([61801ba](https://github.com/dylanclaywell/agent-studio/commit/61801ba0100159e735411513882ba1408c782cd6))
+* key runs by configuration and list only started ones ([6253e33](https://github.com/dylanclaywell/agent-studio/commit/6253e33be982b1e8340e1340855dba8bd6781c7e))
+* serve a reply_to_review tool to feature sessions ([4a837ef](https://github.com/dylanclaywell/agent-studio/commit/4a837ef695b29967c4e7b4ea326b32451c779066))
+* show the agent's tool replies in their threads as they arrive ([734c4a1](https://github.com/dylanclaywell/agent-studio/commit/734c4a172116deeb79b7c058318432cd92c6f26b))
+* store run configurations and start the default one ([53cd683](https://github.com/dylanclaywell/agent-studio/commit/53cd6838a629fb0008aa6693accd14eaf65d5462))
+* **theme:** add design tokens and match Monaco and the terminal to them ([87c031d](https://github.com/dylanclaywell/agent-studio/commit/87c031dccb4304f1d4cfc4218a4c26a7072f6fee))
+* **theme:** restyle the app shell and add session search ([378be42](https://github.com/dylanclaywell/agent-studio/commit/378be420cc4d372209bd25eaa231ef0e19da0388))
+* **theme:** restyle the dashboard and backlog ([c0a4712](https://github.com/dylanclaywell/agent-studio/commit/c0a4712871151a871f9e4831634ae8f429a2b606))
+* **theme:** restyle the dialogs and drop the old palette ([45b243d](https://github.com/dylanclaywell/agent-studio/commit/45b243d237a28f337194508fc6c535ee3d04dc53))
+* **theme:** restyle the review screen and its threads ([8cf064a](https://github.com/dylanclaywell/agent-studio/commit/8cf064abe22d4dd1aee8ba19de63b9913bdd2785))
+* **theme:** restyle the session view as floating panes ([bc780ff](https://github.com/dylanclaywell/agent-studio/commit/bc780ff9e31ba61d7a329faee5ee3400960534b8))
+
+
+### Bug Fixes
+
+* **review:** keep a thread's scroll position when its comments are redrawn ([d9ae4a8](https://github.com/dylanclaywell/agent-studio/commit/d9ae4a845f168f96c8ac7a2abdb15329a705ebc3))
+
+
+### Performance
+
+* **review:** open a review in one call, with git runs side by side ([bfd8263](https://github.com/dylanclaywell/agent-studio/commit/bfd8263c02887da769416877b5636b8fa6bdc2a8))
+* **review:** place a review's comments with the changes it opens on ([2f69281](https://github.com/dylanclaywell/agent-studio/commit/2f69281b89f92da4a46225b5dba04408a45305ca))
+* **review:** preload the diff editor while the app is idle ([3408452](https://github.com/dylanclaywell/agent-studio/commit/340845258fd97dbcc3b47f54f09113a0528e6e1e))
+* **review:** read only the picked file when switching files ([1adbba3](https://github.com/dylanclaywell/agent-studio/commit/1adbba373376f10a380169c24983630b35254f6f))
+
+
+### Chores
+
+* **review:** time the review screen's git runs and loads ([40523ca](https://github.com/dylanclaywell/agent-studio/commit/40523cab65750581278263bac68bc9c0422b2ac0))
+
 ## [0.11.0](https://github.com/dylanclaywell/agent-studio/compare/agent-studio-v0.10.0...agent-studio-v0.11.0) (2026-12-17)
 
 
