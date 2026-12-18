@@ -38,6 +38,11 @@
 - [ ] [#51: Theming pass: a modern, rounded look](#task-51)
 - [ ] [#52: Make the review screen fast](#task-52)
 - [ ] [#53: Merge a session's branch into main from the app](#task-53)
+- [ ] [#54: Have the agent fetch reviews through an MCP tool instead of pasting them](#task-54)
+- [ ] [#55: Spike: a read-only forked session for quick review questions](#task-55)
+- [ ] [#56: Quick-ask assistant panel on the review screen](#task-56)
+- [ ] [#57: Ask threads on diff lines, with Turn into comment](#task-57)
+- [ ] [#58: Unread replies: attention item when a turn ends without changes](#task-58)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -739,6 +744,83 @@ Steps:
 Out of scope: updating main from origin first (step 1 of CLAUDE.md's branching flow), pushing, rerunning tests after the rebase, and squash or merge-commit strategies (#12). Discard already exists as Remove session.
 Tests: Rust tests on throwaway repos (git::test_support::temp_repo) for the happy path, each failed pre-check, and a rebase conflict that leaves the branch and worktree as they were.
 Once this ships, check that the wording in CLAUDE.md:63 and ship-slice/SKILL.md:37 matches what was built.
+
+<a id="task-54"></a>
+### #54: Have the agent fetch reviews through an MCP tool instead of pasting them
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Epic:** #2
+* **Description:** The outbox types a one-line pointer into the terminal ("Review 3 is ready: fetch it with get_review") and the agent calls a `get_review` tool the app serves, which returns the review's comments structured: IDs, file, side, line range, the anchored text, body. Same for approval-with-comments and thread messages.
+**Why:** long multi-line pastes into the CLI's input box are the fragile part of the outbox, and they fill the user's terminal. The content still enters the agent's context (as a tool result), so this doesn't shrink context; it makes the paste short and the payload structured, and the agent can call the tool again after compaction.
+**Decided (2026-12-18)**
+- An MCP tool, not a file written to the worktree: a file there needs `.git/info/exclude`, can be edited, deleted or staged by the agent, and outside the worktree it needs `--add-dir` or prompts on Read.
+**Blocked on #43**, which serves the app's MCP server to feature sessions and checks that an allow rule stops permission prompts for its tools.
+**To settle when planning**
+- What the typed line says when the tool is unavailable or the call is denied, so the review isn't silently lost (fall back to pasting the full text?).
+- Whether `get_review` takes a review ID or always returns the latest unanswered one.
+- How the reply ask (#43's `reply_to_review`) is phrased in the tool result rather than in the typed message.
+
+<a id="task-55"></a>
+### #55: Spike: a read-only forked session for quick review questions
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Epic:** #2
+* **Description:** Check, with the installed CLI, that a session can be forked into a read-only side agent that answers questions about the work without touching the main session or worktree. First of three tasks for a quick-ask assistant on the review screen (then the panel, #56, then inline Ask threads, #57).
+**The idea (2026-12-18):** "ask me something quick" while reviewing, e.g. "why did you do this?", without cluttering the main agent's conversation. A fork answers from the agent's actual history rather than by inference. Change requests still go to the main agent as review comments; the assistant is for understanding. It only speaks when asked (no Clippy-style interruptions).
+**Approach to check:** `claude -p --resume <session> --fork-session --output-format stream-json`, with tools limited to read-only (Read, Grep, Glob). Follow-up questions resume the fork's own session ID. Print mode means no permission prompt can leave it waiting on the user; a disallowed tool just fails.
+**Check**
+1. The flags combine as expected on the installed CLI (`--fork-session` exists in 2.1.352); capture real stream-json output as fixtures.
+2. The fork's hooks stay separate from the main session's: it must not change the main session's status, attention items or transcript tracking (own `--settings`, or none).
+3. Running it while the main session is mid-turn doesn't disturb the main session (one writer per session: the fork has its own ID).
+4. Cost and latency on a long session; whether it reuses the main session's prompt cache when that session was recently active.
+5. How print mode is billed on the user's plan.
+6. Whether the tool restriction holds (no edits or shell), whatever permission mode the main session runs in.
+**Outcome:** findings and fixtures, and a go/no-go for #56. If a check fails, stop and discuss.
+
+<a id="task-56"></a>
+### #56: Quick-ask assistant panel on the review screen
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Epic:** #2
+* **Description:** A small panel docked to a corner of the review screen, collapsed to a button until opened (with a keyboard shortcut), where the user asks a forked, read-only copy of the session quick questions and sees answers as rendered markdown.
+**Blocked on #55** (the fork spike).
+**Scope**
+- Each question runs the fork in print mode with stream-json; the panel streams and renders the answer. Follow-ups resume the fork.
+- Selected lines in the diff attach to the question as a chip, e.g. "`outbox.rs` 40–52 (new)", carrying path, side, range and the lines' text (the anchor `comments.rs` builds). With no selection the question is general.
+- One fork per review round; fork again when the main session has had new turns since, so answers aren't about stale state.
+- Plain UI; visual design is a separate pass.
+**To settle when planning**
+- Whether the conversation persists (SQLite) across closing the panel or restarting the app, or is thrown away per round.
+- What the panel shows while a fresh fork is starting, and on failure.
+- Whether an answer can be copied into a draft review comment from here (#57 adds Turn into comment).
+
+<a id="task-57"></a>
+### #57: Ask threads on diff lines, with Turn into comment
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Epic:** #2
+* **Description:** Next to **Comment**, the line-selection gesture on the review screen offers **Ask**: the question goes to the quick-ask assistant (fork) and shows inline on those lines as a thread, styled differently from review comments. **Turn into comment** makes it a draft review comment for the main agent, so an answer that reveals a real problem becomes feedback in one click.
+**Blocked on #56** (the quick-ask assistant panel).
+**To settle when planning**
+- Whether Ask threads also appear in the panel's conversation, or only inline.
+- How Ask threads relocate when the code moves (reuse `comments::relocate`) and what happens to them after the round.
+- What Turn into comment carries over: the question, the answer, or both, and whether the user edits it first.
+- Whether Ask threads show in the conversation view (#29) or stay out of the session's review history.
+
+<a id="task-58"></a>
+### #58: Unread replies: attention item when a turn ends without changes
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Description:** Problem: a turn that ends IDLE (no worktree changes) leaves nothing on the dashboard, so "the agent replied and is waiting on me" looks the same as "nothing to do". The PM session always ends IDLE (it has no branch diff); feature sessions do too when they ask a clarifying question or answer one. This breaks the "nothing blocks silently" rule.
+Decisions (2026-12-18):
+- Model it as a new non-blocking attention item kind (e.g. "Replied"), not a new session status. Status is about the agent; unread is about the user.
+- Created when a turn ends IDLE (hooks.rs `at_rest`). Not for NEEDS_REVIEW, which already gets "Changes ready to review". At most one open per session.
+- Automatic turns count: a turn started by the outbox (e.g. a sent review) that ends IDLE still creates it.
+- Read = opening that session's terminal with the window focused. No keystroke needed. Also resolved when the next turn starts (RUNNING/PLANNING in `attention::apply`).
+- Not created if the user is already viewing that session's terminal with the window focused when the turn ends (same focus info notify.rs uses).
+- Same mechanism for PM and feature sessions; no PM special case.
+Optional: show the start of the Stop hook's `last_assistant_message` as the item's summary, so the dashboard shows what the agent said.
+Tests: Rust tests for create on IDLE, no create on NEEDS_REVIEW, resolve on new turn, resolve on view, no create while viewed.
 
 ## Epics
 
