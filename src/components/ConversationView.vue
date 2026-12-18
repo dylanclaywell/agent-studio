@@ -124,7 +124,7 @@ function where(c: ReviewComment): string {
 </script>
 
 <template>
-  <div class="conversation min-h-0 flex-1 overflow-y-auto px-5 py-4">
+  <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
     <div class="mb-4 flex max-w-5xl items-center gap-3">
       <div class="seg shrink-0">
         <button
@@ -214,7 +214,6 @@ function where(c: ReviewComment): string {
         <InlineComposer
           v-if="composer && isComposing(c, 'reply')"
           v-model:body="composer.body"
-          class="mt-1"
           mode="reply"
           :where="where(c)"
           :tone="commentLook(c).tone"
@@ -228,25 +227,3 @@ function where(c: ReviewComment): string {
   </div>
 </template>
 
-<style>
-/*
- * The thread cards and the composer take their colours from Monaco's theme variables, which
- * are only set inside the editor. These stand in for them out here, with the same theme roles
- * the editor's theme uses (palette.ts), in both modes.
- */
-.conversation {
-  --vscode-editorWidget-background: var(--color-overlay);
-  --vscode-editorWidget-border: var(--color-line-strong);
-  --vscode-editor-foreground: var(--color-fg);
-  --vscode-editor-background: var(--color-panel);
-  --vscode-descriptionForeground: var(--color-fg-2);
-  --vscode-input-background: var(--color-raised);
-  --vscode-input-border: var(--color-line-strong);
-  --vscode-input-foreground: var(--color-fg);
-  --vscode-input-placeholderForeground: var(--color-fg-3);
-  --vscode-focusBorder: var(--color-accent);
-  --vscode-textLink-foreground: var(--color-run);
-  --vscode-editorWarning-foreground: var(--color-warn);
-  --vscode-errorForeground: var(--color-danger);
-}
-</style>

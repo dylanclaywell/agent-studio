@@ -85,6 +85,10 @@ export class CommentMenu {
   }
 }
 
+/** Lucide's check, for the resolve button (plain DOM, so not the Vue component). */
+const CHECK_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
 export interface CardOptions {
   menu: CommentMenu;
   /** A resolved thread the user has opened again; otherwise it shows as one line. */
@@ -117,7 +121,7 @@ export function commentCard(c: ReviewComment, o: CardOptions): HTMLElement {
       action();
     });
   const look = commentLook(c);
-  const thread = el("div", `thread thread-${look.tone}`);
+  const thread = el("div", `thread thread-${look.tone}${o.replying ? " thread-replying" : ""}`);
 
   // Right-clicking it would otherwise open the webview's own menu.
   thread.addEventListener("contextmenu", (e) => {
@@ -139,31 +143,27 @@ export function commentCard(c: ReviewComment, o: CardOptions): HTMLElement {
     return thread;
   }
 
-  // One entry: an avatar, a line with the author and what happened, and the text.
-  const entry = (who: "you" | "agent", name: string, meta: HTMLElement[], body: string) => {
-    const row = el("div", `thread-entry thread-entry-${who}`);
-    const avatar = el("span", "thread-avatar", who === "you" ? "You" : ">_");
-    avatar.setAttribute("aria-hidden", "true");
-    const main = el("div", "thread-main");
-    const head = el("div", "thread-head");
-    head.append(el("span", "thread-author", name), ...meta);
-    main.append(head, el("div", "thread-body", body));
-    row.append(avatar, main);
-    return { row, head };
-  };
-
-  const time = el("span", "thread-time", timeAgo(c.createdAt));
-  time.title = new Date(c.createdAt).toLocaleString();
-  const meta = [el("span", "thread-pill", look.label), time];
-  const pinned = pinnedLabel(c);
-  if (pinned) {
-    const tag = el("span", "thread-time", pinned);
-    tag.title = `Written on commit ${c.textRef?.commit}; the agent gets its line numbers there`;
-    meta.push(tag);
+  // The thread's head: its status, where it is and how long it is, then its buttons.
+  const top = el("div", "thread-top");
+  const where = c.startLine === c.endLine ? `Line ${c.startLine}` : `Lines ${c.startLine}–${c.endLine}`;
+  const count = 1 + c.thread.length;
+  top.append(
+    el("span", "thread-pill", look.label),
+    el("span", "thread-where", c.outdated ? `Was ${where.toLowerCase()}` : where),
+    el("span", "thread-count", `· ${count} comment${count === 1 ? "" : "s"}`),
+  );
+  const tools = el("span", "thread-tools");
+  if (commentActions(c.status).includes("resolve")) {
+    // One click for the usual end of a thread; the menu offers it too.
+    const resolve = el("button", "thread-icon thread-resolve");
+    resolve.title = "Resolve this thread";
+    resolve.setAttribute("aria-label", resolve.title);
+    resolve.innerHTML = CHECK_ICON;
+    onPress(resolve, o.actions.resolve);
+    tools.append(resolve);
   }
-  const mine = entry("you", "You", meta, c.body);
   if (commentActions(c.status).length) {
-    const more = el("button", "thread-more", "⋯");
+    const more = el("button", "thread-icon thread-more", "⋯");
     more.title = c.status === "draft" ? "Edit or delete" : "Resolve";
     more.setAttribute("aria-label", more.title);
     more.dataset.menuFor = c.id;
@@ -172,22 +172,51 @@ export function commentCard(c: ReviewComment, o: CardOptions): HTMLElement {
       const r = more.getBoundingClientRect();
       o.menu.show(c, r.right, r.bottom + 2, true, o.actions);
     });
-    mine.head.append(more);
+    tools.append(more);
   } else if (c.status === "resolved") {
     const fold = el("button", "thread-fold", "Hide");
     fold.title = "Fold this resolved conversation";
     onPress(fold, () => o.toggle(false));
-    mine.head.append(fold);
+    tools.append(fold);
   }
-  thread.append(mine.row);
+  top.append(tools);
+  thread.append(top);
+
+  // One message: an avatar, then a small line with who and when, then the text.
+  const message = (who: "you" | "agent", at: string, extra: { text: string; title?: string }[], body: string) => {
+    const row = el("div", `thread-entry thread-entry-${who}`);
+    const avatar = el("span", "thread-avatar", who === "you" ? "You" : ">_");
+    avatar.setAttribute("aria-hidden", "true");
+    const main = el("div", "thread-main");
+    const line = el("div", "thread-who");
+    const time = el("span", "", timeAgo(at));
+    time.title = new Date(at).toLocaleString();
+    line.append(el("span", "thread-author", who === "you" ? "You" : "Agent"), " · ", time);
+    for (const x of extra) {
+      const tag = el("span", "", x.text);
+      if (x.title) tag.title = x.title;
+      line.append(" · ", tag);
+    }
+    main.append(line, el("div", "thread-body", body));
+    row.append(avatar, main);
+    return row;
+  };
+
+  const pinned = pinnedLabel(c);
+  thread.append(
+    message(
+      "you",
+      c.createdAt,
+      pinned ? [{ text: pinned, title: `Written on commit ${c.textRef?.commit}; the agent gets its line numbers there` }] : [],
+      c.body,
+    ),
+  );
 
   // The conversation since: the agent's replies and your answers, oldest first.
   for (const [i, m] of c.thread.entries()) {
-    const when = el("span", "thread-time", timeAgo(m.createdAt));
-    when.title = new Date(m.createdAt).toLocaleString();
     const agent = m.author === "agent";
-    const meta = agent && i === 0 && c.label ? [el("span", "thread-time", `replying to ${c.label}`), when] : [when];
-    thread.append(entry(agent ? "agent" : "you", agent ? "Agent" : "You", meta, m.body).row);
+    const extra = agent && i === 0 && c.label ? [{ text: `replying to ${c.label}` }] : [];
+    thread.append(message(agent ? "agent" : "you", m.createdAt, extra, m.body));
   }
 
   if (c.status === "submitted" && c.missedReply) {
@@ -206,10 +235,12 @@ export function commentCard(c: ReviewComment, o: CardOptions): HTMLElement {
   }
 
   if ((c.status === "submitted" || c.status === "addressed") && !o.replying) {
+    const foot = el("div", "thread-foot");
     const reply = el("button", "thread-reply", "Reply…");
     reply.title = "Answer in this thread; it's sent to the agent right away";
     onPress(reply, o.reply);
-    thread.append(reply);
+    foot.append(reply);
+    thread.append(foot);
   }
   return thread;
 }

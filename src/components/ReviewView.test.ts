@@ -107,14 +107,23 @@ function close() {
 }
 const diff = () => root.querySelector("output")?.textContent;
 const shows = (text: string) => vi.waitFor(() => expect(diff()).toBe(text));
-function pick(range: string) {
-  const select = root.querySelector("select")!;
+/** Picks a range with the switch above the file list, and a commit with its dropdown. */
+async function pick(range: string) {
+  const kind = range.startsWith("commit:") ? "commit" : range;
+  root.querySelector<HTMLElement>(`[role=radiogroup] [role=radio]:nth-child(${["all", "uncommitted", "commit"].indexOf(kind) + 1})`)!.click();
+  // Commit starts on the newest; only another one needs the dropdown.
+  if (kind !== "commit" || range === `commit:${commits[0]?.sha}`) return;
+  const select = await vi.waitFor(() => {
+    const found = root.querySelector("select");
+    if (!found) throw new Error("no commit dropdown yet");
+    return found;
+  });
   select.value = range;
   select.dispatchEvent(new Event("change"));
 }
 /** Picks the commit, then its second file. */
 async function pickInCommit() {
-  pick("commit:abc123");
+  await pick("commit:abc123");
   await shows("commit:abc123 a.ts");
   root.querySelector<HTMLElement>('button[title="b.ts"]')!.click();
   await shows("commit:abc123 b.ts");
@@ -189,13 +198,13 @@ it("isn't changed by a load left running when it was closed", async () => {
   await shows("uncommitted c.ts");
   let release = () => {};
   held = new Promise((r) => (release = r));
-  pick("commit:abc123");
+  await pick("commit:abc123");
   await new Promise((r) => setTimeout(r));
   close();
   held = null;
   open();
   await shows("commit:abc123 a.ts");
-  pick("all");
+  await pick("all");
   await shows("all a.ts");
   release();
   await new Promise((r) => setTimeout(r));
@@ -227,7 +236,7 @@ describe("text being typed", () => {
   // The comment's file is the one shown.
   beforeEach(async () => {
     vi.clearAllMocks();
-    pick("all");
+    await pick("all");
     await shows("all c.ts");
     root.querySelector<HTMLElement>('button[title="a.ts"]')!.click();
     await shows("all a.ts");
@@ -347,7 +356,7 @@ describe("a comment whose file leaves the changes", () => {
     await press("Refresh");
     await shows("uncommitted b.ts");
     expect(root.textContent).toContain("first");
-    pick("commit:abc123");
+    await pick("commit:abc123");
     await shows("commit:abc123 b.ts");
     await press("Comment");
     await type("second");
@@ -463,4 +472,30 @@ it("reloads the comments when the agent replies or a turn ends, for its own sess
   dispatch({ name: "session-turn", sessionId: "s" });
   await vi.waitFor(() => expect(loads).toHaveBeenCalledTimes(2));
   loads.mockRestore();
+});
+
+describe("the range switch", () => {
+  const radio = (label: string) =>
+    [...root.querySelectorAll<HTMLButtonElement>("[role=radiogroup] [role=radio]")].find((b) => b.textContent?.trim() === label)!;
+
+  it("marks the range shown, and offers the commits only on Commit", async () => {
+    await shows("uncommitted c.ts");
+    expect(radio("Uncommitted").getAttribute("aria-checked")).toBe("true");
+    expect(root.querySelector("select")).toBeNull();
+    radio("Commit").click();
+    await shows("commit:abc123 a.ts");
+    expect(radio("Commit").getAttribute("aria-checked")).toBe("true");
+    expect(root.querySelector("select")!.value).toBe("commit:abc123");
+    radio("All").click();
+    await shows("all a.ts");
+    expect(root.querySelector("select")).toBeNull();
+  });
+
+  it("can't pick Commit on a branch with no commits of its own", async () => {
+    close();
+    commits = [];
+    open();
+    await shows("uncommitted c.ts");
+    expect(radio("Commit").disabled).toBe(true);
+  });
 });

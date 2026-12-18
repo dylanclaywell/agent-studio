@@ -299,6 +299,8 @@ function renderComposer() {
       }),
   });
   app.mount(node);
+  // A reply box is drawn as its thread's foot, so it keeps no gap above it.
+  const above = c.mode === "reply" ? 0 : THREAD_GAP;
   const widget: Monaco.editor.IOverlayWidget = {
     getId: () => "agent-studio.comment-composer",
     getDomNode: () => node,
@@ -308,10 +310,10 @@ function renderComposer() {
   const zone: Monaco.editor.IViewZone = {
     afterLineNumber: c.range.endLine,
     ordinal: 1,
-    heightInPx: node.offsetHeight + 2 * THREAD_GAP,
+    heightInPx: node.offsetHeight + above + THREAD_GAP,
     domNode: document.createElement("div"),
     onDomNodeTop: (top) => {
-      node.style.top = `${top + THREAD_GAP}px`;
+      node.style.top = `${top + above}px`;
       node.style.visibility = "";
       if (!focused) {
         focused = true;
@@ -326,7 +328,7 @@ function renderComposer() {
   let zoneId = "";
   s.editor.changeViewZones((zones) => (zoneId = zones.addZone(zone)));
   const observer = new ResizeObserver(() => {
-    const height = node.offsetHeight + 2 * THREAD_GAP;
+    const height = node.offsetHeight + above + THREAD_GAP;
     if (!open || open.node !== node || height === zone.heightInPx) return;
     zone.heightInPx = height;
     s.editor.changeViewZones((zones) => zones.layoutZone(zoneId));
@@ -388,9 +390,11 @@ function renderComments() {
       s.zones.forEach((id) => zones.removeZone(id));
       s.zones = shown.map((c, i) => {
         const card = s.cards[i].getDomNode();
+        // The thread being replied to keeps no gap below: its reply box is drawn as its foot.
+        const below = props.composer?.mode === "reply" && props.composer.commentId === c.id ? 0 : THREAD_GAP;
         return zones.addZone({
           afterLineNumber: c.endLine,
-          heightInPx: heights[i] + 2 * THREAD_GAP,
+          heightInPx: heights[i] + THREAD_GAP + below,
           // Before a composer under the same line, so a reply box sits under its thread.
           ordinal: 0,
           domNode: document.createElement("div"),
@@ -522,10 +526,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="relative min-h-0 flex-1">
-    <p v-if="loading" class="p-6 text-sm text-ink-500">Loading {{ file.path }}…</p>
-    <p v-else-if="error" class="p-6 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-    <p v-else-if="diff?.binary" class="p-6 text-sm text-ink-500">Binary file; no text diff.</p>
-    <p v-else-if="diff?.tooLarge" class="p-6 text-sm text-ink-500">
+    <p v-if="loading" class="p-6 text-sm text-fg-3">Loading {{ file.path }}…</p>
+    <p v-else-if="error" class="p-6 text-sm text-danger">{{ error }}</p>
+    <p v-else-if="diff?.binary" class="p-6 text-sm text-fg-3">Binary file; no text diff.</p>
+    <p v-else-if="diff?.tooLarge" class="p-6 text-sm text-fg-3">
       This file is over 2 MB, too large to show here.
     </p>
     <!-- Kept mounted so the editor survives switching to a binary file. Hidden with
@@ -549,8 +553,8 @@ onBeforeUnmount(() => {
   height: 100%;
   align-items: center;
   justify-content: center;
-  border-radius: 3px;
-  background: rgb(37 99 235);
+  border-radius: 4px;
+  background: var(--color-run);
   color: white;
   font-weight: 600;
   cursor: pointer;
@@ -561,11 +565,11 @@ onBeforeUnmount(() => {
   height: 100%;
   align-items: center;
   justify-content: center;
-  color: rgb(217 119 6);
+  color: var(--color-warn);
   font-size: 10px;
 }
 .comment-line {
-  background: rgb(217 119 6 / 0.08);
+  background: color-mix(in srgb, var(--color-warn) 8%, transparent);
 }
 /*
  * Tooltips on Monaco's buttons (the find box's, for one) only show text, so they let the
@@ -576,76 +580,5 @@ onBeforeUnmount(() => {
 .context-view:has(> .workbench-hover-container),
 .context-view:has(> .workbench-hover-container) * {
   pointer-events: none;
-}
-.thread-input {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  max-width: 80ch;
-  min-height: 64px;
-  margin-top: 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--vscode-input-border, rgb(208 215 222));
-  border-radius: 6px;
-  background: var(--vscode-input-background, white);
-  color: var(--vscode-input-foreground, rgb(31 35 40));
-  font: inherit;
-  resize: vertical;
-}
-.thread-input:focus {
-  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
-  outline-offset: -1px;
-}
-.thread-error {
-  margin-top: 4px;
-  color: var(--vscode-errorForeground, rgb(209 36 47));
-  font-size: 12px;
-}
-.thread-actions {
-  display: flex;
-  max-width: 80ch;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-.thread-hint {
-  flex: 1;
-  color: var(--vscode-descriptionForeground, rgb(101 109 118));
-  font-size: 12px;
-  text-align: right;
-}
-.thread-button {
-  padding: 3px 12px;
-  border: 1px solid var(--vscode-editorWidget-border, rgb(208 215 222));
-  border-radius: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.thread-button:hover:not(:disabled) {
-  background: rgb(127 127 127 / 0.15);
-}
-.thread-button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-.thread-button:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder, rgb(9 105 218));
-  outline-offset: 1px;
-}
-.thread-button-primary {
-  border-color: transparent;
-  background: var(--vscode-button-background, rgb(31 136 61));
-  color: var(--vscode-button-foreground, white);
-}
-.thread-button-primary:hover:not(:disabled) {
-  background: var(--vscode-button-hoverBackground, rgb(26 127 55));
-}
-.thread-button-danger {
-  color: var(--vscode-errorForeground, rgb(209 36 47));
-}
-/* A reply box reads as the end of the thread above it. */
-.thread-reply-box {
-  margin-left: 24px;
 }
 </style>

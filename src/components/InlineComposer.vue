@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../threadCard.css";
 import { nextTick, onMounted, ref } from "vue";
 
 // Writing or editing a comment inside the diff, under its lines. Mounted by DiffView
@@ -42,41 +43,38 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <div class="thread" :class="mode === 'reply' ? `thread-${tone ?? 'sent'} thread-reply-box` : 'thread-draft'">
-    <div class="thread-entry">
-      <span class="thread-avatar" aria-hidden="true">You</span>
-      <div class="thread-main">
-        <div class="thread-head">
-          <span class="thread-author">
-            {{ mode === "reply" ? "Reply to the agent" : mode === "edit" ? "Edit your comment on " + where : "Comment on " + where }}
-          </span>
-        </div>
-        <textarea
-          ref="box"
-          v-model="body"
-          rows="3"
-          class="thread-input"
-          :placeholder="mode === 'reply' ? 'Answer, or ask a follow-up' : 'What should change here?'"
-          @keydown="onKeydown"
-          @keyup.stop
-          @keypress.stop
-        />
-        <p v-if="error" class="thread-error">{{ error }}</p>
-        <div class="thread-actions">
-          <button v-if="mode === 'edit'" class="thread-button thread-button-danger" :disabled="busy" @click="emit('delete')">
-            Delete
-          </button>
-          <span class="thread-hint">
-            {{ mode === "reply" ? "Sent to the agent right away. Ctrl+Enter to send, Esc to cancel" : "Ctrl+Enter to save, Esc to cancel" }}
-          </span>
-          <button class="thread-button" :disabled="busy" @click="emit('cancel')">Cancel</button>
-          <button
-            class="thread-button thread-button-primary"
-            :disabled="busy || !body.trim()"
-            @click="emit('save', body)"
-          >
-            {{ mode === "reply" ? "Send reply" : mode === "edit" ? "Save" : "Add draft" }}
-          </button>
-        </div>
+    <div v-if="mode !== 'reply'" class="thread-top">
+      <span class="thread-where">
+        {{ mode === "edit" ? "Edit your comment on " + where : "Comment on " + where }}
+      </span>
+    </div>
+    <div class="thread-compose">
+      <textarea
+        ref="box"
+        v-model="body"
+        rows="3"
+        class="thread-input"
+        :aria-label="mode === 'reply' ? 'Reply to the agent' : undefined"
+        :placeholder="mode === 'reply' ? 'Answer, or ask a follow-up. It\'s sent to the agent right away.' : 'What should change here?'"
+        @keydown="onKeydown"
+        @keyup.stop
+        @keypress.stop
+      />
+      <p v-if="error" class="thread-error">{{ error }}</p>
+      <div class="thread-actions">
+        <button v-if="mode === 'edit'" class="thread-button thread-button-danger" :disabled="busy" @click="emit('delete')">
+          Delete
+        </button>
+        <span class="flex-1" />
+        <button class="thread-button" :disabled="busy" title="Esc" @click="emit('cancel')">Cancel</button>
+        <button
+          class="thread-button thread-button-primary"
+          :disabled="busy || !body.trim()"
+          :title="mode === 'reply' ? 'Send it to the agent now (Ctrl+Enter)' : 'Ctrl+Enter'"
+          @click="emit('save', body)"
+        >
+          {{ mode === "reply" ? "Send reply" : mode === "edit" ? "Save" : "Add draft" }}
+        </button>
       </div>
     </div>
   </div>

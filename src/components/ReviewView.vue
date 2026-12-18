@@ -9,8 +9,10 @@ import type {
   CommentSide,
   Review,
   ReviewComment,
+  ReviewRange,
   Session,
 } from "../types";
+import { statusWords } from "../types";
 import {
   draftCounts,
   onViewedLines,
@@ -43,6 +45,7 @@ import {
   Ellipsis,
   ExternalLink,
   Files,
+  FileText,
   MessagesSquare,
   RefreshCw,
   Rows2,
@@ -85,6 +88,18 @@ function pickRange(key: string) {
   picked.value = rangeFromKey(key);
   composer.value = null;
   reload();
+}
+/** The switch above the file list. Commit starts on the newest; a dropdown picks another. */
+const RANGE_KINDS = [
+  { kind: "all", label: "All", title: "Everything the branch changes, against its base branch" },
+  { kind: "uncommitted", label: "Uncommitted", title: "The changes not committed yet, against HEAD" },
+  { kind: "commit", label: "Commit", title: "One of the branch's commits, against its parent" },
+] as const;
+function pickKind(kind: ReviewRange["kind"]) {
+  if (range.value.kind === kind) return;
+  if (kind !== "commit") return pickRange(kind);
+  const newest = commits.value[0];
+  if (newest) pickRange(`commit:${newest.sha}`);
 }
 
 async function reload() {
@@ -423,12 +438,12 @@ async function openInVsCode(f: ChangedFile) {
 }
 
 const STATUS_COLORS: Record<string, string> = {
-  A: "text-emerald-600 dark:text-emerald-400",
-  U: "text-emerald-600 dark:text-emerald-400",
-  M: "text-amber-600 dark:text-amber-400",
-  R: "text-sky-600 dark:text-sky-400",
-  D: "text-red-600 dark:text-red-400",
-  "!": "text-red-600 dark:text-red-400",
+  A: "text-ok",
+  U: "text-ok",
+  M: "text-warn",
+  R: "text-run",
+  D: "text-danger",
+  "!": "text-danger",
 };
 </script>
 
@@ -437,22 +452,18 @@ const STATUS_COLORS: Record<string, string> = {
     <!-- Above the content below (isolated, for the editor's own z-indexes), so the menu covers it. -->
     <div class="@container/header relative z-1 shrink-0">
     <header
-      class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 @max-[830px]/header:gap-2 @max-[830px]/header:px-3 dark:border-ink-800"
+      class="flex items-center gap-2.5 border-b border-line px-4 py-2.5 @max-[830px]/header:gap-2 @max-[830px]/header:px-3"
     >
-      <button
-        class="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
-        title="Back to the sessions list"
-        @click="emit('back')"
-      >
+      <button class="btn" title="Back to the sessions list" @click="emit('back')">
         <ArrowLeft class="size-3.5" /> <span class="@max-[890px]/header:sr-only">Sessions</span>
       </button>
       <SessionTabs current="review" @agent="emit('terminal')" />
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-base font-semibold">
+        <h1 class="truncate font-display text-[15px] leading-tight font-semibold">
           <span class="@max-[740px]/header:sr-only">Review · </span>{{ session.branchName }}
         </h1>
-        <p class="truncate text-xs text-ink-500">
-          {{ session.status }} ·
+        <p class="mt-px truncate text-[11.5px] text-fg-3">
+          {{ statusWords(session.status) }} ·
           <template v-if="range.kind === 'uncommitted'">uncommitted, against HEAD</template>
           <template v-else-if="range.kind === 'commit'">one commit, against its parent</template>
           <template v-else>against {{ session.baseBranch }}</template>
@@ -460,8 +471,8 @@ const STATUS_COLORS: Record<string, string> = {
             <template v-if="range.kind === 'all'">(merge base {{ changes.mergeBase.slice(0, 8) }})</template>
             · {{ changes.files.length }}
             file{{ changes.files.length === 1 ? "" : "s" }}
-            <span class="text-emerald-600 dark:text-emerald-400">+{{ sum.additions }}</span>
-            <span class="text-red-600 dark:text-red-400">−{{ sum.deletions }}</span>
+            <span class="text-ok">+{{ sum.additions }}</span>
+            <span class="text-danger">−{{ sum.deletions }}</span>
             <template v-if="draftTotal">
               · {{ draftTotal }} draft comment{{ draftTotal === 1 ? "" : "s" }}
             </template>
@@ -469,14 +480,11 @@ const STATUS_COLORS: Record<string, string> = {
           </template>
         </p>
       </div>
-      <div
-        class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs @max-[630px]/header:hidden dark:border-ink-700"
-      >
+      <div class="seg shrink-0 @max-[630px]/header:hidden">
         <button
           v-for="v in VIEWS"
           :key="v.id"
-          class="inline-flex min-h-6 items-center gap-1 px-2 py-1"
-          :class="view === v.id ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+          class="inline-flex items-center gap-1.5 hover:text-fg"
           :title="v.title"
           :aria-pressed="view === v.id"
           @click="showView(v.id)"
@@ -484,22 +492,18 @@ const STATUS_COLORS: Record<string, string> = {
           <component :is="v.icon" :class="ICON" /> <span :class="ICON_ONLY">{{ v.label }}</span>
           <span
             v-if="v.id === 'conversation' && missed.length"
-            class="rounded bg-amber-100 px-1 text-[10px] leading-4 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+            class="rounded-full bg-warn/15 px-1.5 text-[10px] leading-4 text-warn"
             :title="missedTitle"
           >
             {{ missed.length }}
           </span>
         </button>
       </div>
-      <div
-        v-if="view === 'files'"
-        class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs @max-[830px]/header:hidden dark:border-ink-700"
-      >
+      <div v-if="view === 'files'" class="seg shrink-0 @max-[830px]/header:hidden">
         <button
           v-for="l in LAYOUTS"
           :key="l.id"
-          class="inline-flex min-h-6 items-center gap-1 px-2 py-1"
-          :class="layout === l.id ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+          class="inline-flex items-center gap-1.5 hover:text-fg"
           :title="l.title"
           :aria-pressed="layout === l.id"
           @click="setLayout(l.id)"
@@ -508,23 +512,7 @@ const STATUS_COLORS: Record<string, string> = {
         </button>
       </div>
       <button
-        class="inline-flex shrink-0 items-center gap-1 rounded bg-accent font-medium hover:bg-accent-strong px-2 py-1 text-xs text-accent-ink disabled:opacity-40"
-        :disabled="!counts.toSend || submit?.busy"
-        :title="counts.toSend ? 'Send the draft comments to the agent as one message' : 'No draft comments to send'"
-        @click="openSubmit(false)"
-      >
-        <Send class="size-3.5" /> Submit review<template v-if="counts.toSend"> ({{ counts.toSend }})</template>
-      </button>
-      <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-400 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:border-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950"
-        :disabled="submit?.busy"
-        title="Tell the agent the changes are approved (any drafts go with it as suggestions)"
-        @click="openSubmit(true)"
-      >
-        <Check class="size-3.5" /> Approve
-      </button>
-      <button
-        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 disabled:opacity-50 @max-[830px]/header:hidden dark:border-ink-700 dark:hover:bg-ink-800"
+        class="btn btn-sm @max-[830px]/header:hidden"
         :disabled="loading"
         title="Reload the changes"
         @click="reload"
@@ -541,41 +529,54 @@ const STATUS_COLORS: Record<string, string> = {
         :items="moreItems"
         :badge="missed.length ? { text: String(missed.length), title: missedTitle, class: ONLY_NARROWEST } : undefined"
       />
+      <button
+        class="btn btn-sm [--btn-bg-hover:color-mix(in_oklab,var(--color-ok)_12%,transparent)] [--btn-border:color-mix(in_oklab,var(--color-ok)_50%,transparent)] [--btn-fg-hover:var(--color-ok)] [--btn-fg:var(--color-ok)]"
+        :disabled="submit?.busy"
+        title="Tell the agent the changes are approved (any drafts go with it as suggestions)"
+        @click="openSubmit(true)"
+      >
+        <Check class="size-3.5" /> Approve
+      </button>
+      <button
+        class="btn btn-sm btn-primary"
+        :disabled="!counts.toSend || submit?.busy"
+        :title="counts.toSend ? 'Send the draft comments to the agent as one message' : 'No draft comments to send'"
+        @click="openSubmit(false)"
+      >
+        <Send class="size-3.5" /> Submit review<template v-if="counts.toSend"> ({{ counts.toSend }})</template>
+      </button>
     </header>
     </div>
 
-    <p v-if="error" class="px-6 py-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="px-4 py-3 text-sm text-danger">{{ error }}</p>
     <p
       v-if="sent !== null"
-      class="flex items-center gap-2 border-b border-ink-200 px-6 py-2 text-xs dark:border-ink-800"
+      class="mx-3 mt-2 flex items-center gap-2 rounded-control border border-ok/30 bg-ok/8 px-3 py-1.5 text-xs"
     >
+      <Check class="size-3.5 shrink-0 text-ok" />
       <span class="flex-1">
         Review submitted with {{ sent }} comment{{ sent === 1 ? "" : "s" }}. It goes to the agent
         (see the Agent tab); replies show up on the comments here.
       </span>
-      <button class="rounded px-2 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800" @click="sent = null">
-        Dismiss
-      </button>
+      <button class="btn btn-sm" @click="sent = null">Dismiss</button>
     </p>
 
     <div
       v-for="(c, i) in setAside"
       :key="i"
-      class="flex items-start gap-2 border-b border-ink-200 px-6 py-2 text-xs dark:border-ink-800"
+      class="mx-3 mt-2 flex items-start gap-2 rounded-control border border-warn/35 bg-warn/8 px-3 py-2 text-xs"
     >
       <div class="min-w-0 flex-1">
-        <p class="text-amber-700 dark:text-amber-400">
+        <p class="text-warn">
           Your unsaved {{ c.reply ? "reply" : "comment" }} on {{ c.filePath }}, {{ linesLabel(c.range) }}, has no place
           any more: the file is no longer in the changes it was written on.
         </p>
         <p class="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap select-text">{{ c.body }}</p>
       </div>
-      <button class="rounded px-2 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800" @click="copyAside(c)">
+      <button class="btn btn-sm" @click="copyAside(c)">
         {{ copied === c ? "Copied" : "Copy" }}
       </button>
-      <button class="rounded px-2 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800" @click="discardAside(c)">
-        Discard
-      </button>
+      <button class="btn btn-sm" @click="discardAside(c)">Discard</button>
     </div>
 
     <OutboxBanner :session-id="session.id" />
@@ -603,51 +604,58 @@ const STATUS_COLORS: Record<string, string> = {
     </div>
     <div v-else class="isolate flex min-h-0 flex-1">
       <div
-        class="flex shrink-0 flex-col border-r border-ink-200 dark:border-ink-800"
+        class="flex shrink-0 flex-col border-r border-line"
         :style="{ width: `${filesWidth.width.value}px`, maxWidth: 'calc(100% - 20rem)' }"
       >
-      <div class="border-b border-ink-200 px-3 py-2 dark:border-ink-800">
+      <div class="space-y-2 px-2.5 pt-2.5 pb-1.5">
+        <div class="seg flex w-full" role="radiogroup" aria-label="Which changes to show">
+          <button
+            v-for="k in RANGE_KINDS"
+            :key="k.kind"
+            role="radio"
+            class="min-w-0 flex-1 truncate hover:text-fg"
+            :aria-checked="range.kind === k.kind"
+            :disabled="k.kind === 'commit' && !commits.length"
+            :title="k.kind === 'commit' && !commits.length ? 'The branch has no commits of its own yet' : k.title"
+            @click="pickKind(k.kind)"
+          >
+            {{ k.label }}
+          </button>
+        </div>
         <select
-          class="w-full truncate rounded border border-ink-300 bg-transparent px-1.5 py-1 text-xs dark:border-ink-700"
+          v-if="range.kind === 'commit'"
+          class="w-full truncate rounded-chip border border-line-strong bg-raised px-1.5 py-1 text-xs text-fg"
           :value="rangeKey(range)"
-          title="Which changes to show"
+          title="Which commit to show"
           @change="pickRange(($event.target as HTMLSelectElement).value)"
         >
-          <option value="all">All changes</option>
-          <option value="uncommitted">Uncommitted changes</option>
-          <optgroup v-if="commits.length" label="Commits">
-            <option v-for="c in commits" :key="c.sha" :value="`commit:${c.sha}`">
-              {{ c.shortSha }} {{ c.subject }}
-            </option>
-          </optgroup>
+          <option v-for="c in commits" :key="c.sha" :value="`commit:${c.sha}`">
+            {{ c.shortSha }} {{ c.subject }}
+          </option>
         </select>
       </div>
-      <nav class="min-h-0 flex-1 overflow-y-auto py-2 text-sm">
-        <p v-if="changes && changes.files.length === 0" class="px-4 py-6 text-center text-xs text-ink-500">
+      <nav class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 text-[13px]">
+        <p v-if="changes && changes.files.length === 0" class="px-3 py-6 text-center text-xs text-fg-3">
           <template v-if="range.kind === 'uncommitted'">No uncommitted changes.</template>
           <template v-else-if="range.kind === 'commit'">This commit changes no files.</template>
           <template v-else>No changes against {{ session.baseBranch }} yet.</template>
         </p>
         <div v-for="g in groups" :key="g.folder" class="mb-1">
-          <div v-if="g.folder" class="truncate px-4 pt-2 pb-0.5 text-[11px] text-ink-500" :title="g.folder">
+          <div v-if="g.folder" class="truncate px-2.5 pt-2 pb-0.5 text-[11px] text-fg-3" :title="g.folder">
             {{ g.folder }}/
           </div>
           <div
             v-for="f in g.files"
             :key="f.path"
-            class="group flex items-center pr-1"
-            :class="
-              f.path === selected
-                ? 'bg-ink-200 dark:bg-ink-800'
-                : 'hover:bg-ink-100 dark:hover:bg-ink-900'
-            "
+            class="group flex items-center rounded-control pr-1"
+            :class="f.path === selected ? 'bg-selected text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg'"
           >
             <button
-              class="flex min-w-0 flex-1 items-center gap-2 py-0.5 pl-4 pr-1 text-left"
+              class="flex h-7 min-w-0 flex-1 items-center gap-2 pr-1 pl-2.5 text-left"
               :title="f.oldPath ? `${f.oldPath} → ${f.path}` : f.path"
               @click="selected = f.path"
             >
-              <span class="w-3 shrink-0 font-mono text-xs" :class="STATUS_COLORS[statusLetter(f)]">
+              <span class="w-3 shrink-0 text-center font-mono text-[10.5px] font-semibold" :class="STATUS_COLORS[statusLetter(f)]">
                 {{ statusLetter(f) }}
               </span>
               <span class="min-w-0 flex-1 truncate" :class="f.status === 'deleted' ? 'line-through opacity-70' : ''">
@@ -655,27 +663,27 @@ const STATUS_COLORS: Record<string, string> = {
               </span>
               <span
                 v-if="drafts.get(f.path)"
-                class="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                class="shrink-0 rounded-full bg-warn/15 px-1.5 text-[10px] leading-4 text-warn"
                 :title="`${drafts.get(f.path)} draft comment(s)`"
               >
                 {{ drafts.get(f.path) }}
               </span>
-              <span v-if="f.binary" class="shrink-0 text-[11px] text-ink-500">binary</span>
+              <span v-if="f.binary" class="shrink-0 text-[11px] text-fg-3">binary</span>
               <span v-else class="shrink-0 font-mono text-[11px]">
-                <span class="text-emerald-600 dark:text-emerald-400">+{{ f.additions }}</span>
-                <span class="ml-1 text-red-600 dark:text-red-400">−{{ f.deletions }}</span>
+                <span class="text-ok">+{{ f.additions }}</span>
+                <span class="ml-1 text-danger">−{{ f.deletions }}</span>
               </span>
             </button>
             <button
               v-if="f.status !== 'deleted'"
-              class="shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-ink-300 dark:hover:bg-ink-700"
+              class="btn btn-sm btn-icon opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [--btn-h:22px]"
               :title="vsCodeTitle(f, false)"
               :aria-label="`Open ${f.path} in VS Code`"
               @click="openInVsCode(f)"
             >
               <ExternalLink class="size-3.5" />
             </button>
-            <span v-else class="w-[18px] shrink-0" />
+            <span v-else class="w-[22px] shrink-0" />
           </div>
         </div>
       </nav>
@@ -689,12 +697,17 @@ const STATUS_COLORS: Record<string, string> = {
 
       <section class="flex min-w-0 flex-1 flex-col">
         <template v-if="current">
-          <div class="flex items-center gap-2 border-b border-ink-200 px-4 py-1 dark:border-ink-800">
-            <p class="min-w-0 flex-1 truncate font-mono text-xs">
-              <template v-if="current.oldPath">{{ current.oldPath }} → </template>{{ current.path }}
+          <div class="flex items-center gap-2 border-b border-line px-3.5 py-1.5">
+            <FileText class="size-3.5 shrink-0 text-fg-3" />
+            <p class="min-w-0 flex-1 truncate font-mono text-xs text-fg">
+              <template v-if="current.oldPath"><span class="text-fg-3">{{ current.oldPath }} → </span></template>{{ current.path }}
             </p>
+            <span v-if="!current.binary" class="shrink-0 font-mono text-[11px]">
+              <span class="text-ok">+{{ current.additions }}</span>
+              <span class="ml-1 text-danger">−{{ current.deletions }}</span>
+            </span>
             <button
-              class="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800"
+              class="btn btn-sm"
               :disabled="current.status === 'deleted'"
               :title="vsCodeTitle(current, true)"
               @click="openInVsCode(current)"
@@ -725,7 +738,7 @@ const STATUS_COLORS: Record<string, string> = {
             @composer-cancel="composer = null"
           />
         </template>
-        <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-ink-500">Pick a file.</p>
+        <p v-else-if="changes && changes.files.length" class="p-6 text-xs text-fg-3">Pick a file.</p>
         <SubmitReview
           v-if="submit"
           class="mt-auto"

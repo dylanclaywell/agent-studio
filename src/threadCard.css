@@ -1,22 +1,24 @@
 /*
- * Review threads. Colours come from Monaco's theme where it has one, so a thread sits in
- * the editor in light and dark alike, and from the app's theme (style.css) outside it; the
- * status colour, a theme role, marks the thread's edge and pill.
+ * Review threads and the comment box, in the diff (as Monaco widgets) and in the
+ * Conversation tab alike. Plain CSS, since the diff builds them outside Vue. Colours are the
+ * app's theme roles (style.css), which also hold inside the editor; the status colour marks
+ * the thread's pill and your avatar.
  */
 .thread {
   --thread-tone: var(--color-warn);
   box-sizing: border-box;
   max-height: 360px;
   overflow: auto;
-  border: 1px solid var(--vscode-editorWidget-border, var(--color-line-strong));
-  border-left: 3px solid var(--thread-tone);
-  border-radius: 6px;
-  background: var(--vscode-editorWidget-background, var(--color-overlay));
-  color: var(--vscode-editor-foreground, var(--color-fg));
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-pane);
+  color: var(--color-fg);
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.5;
   cursor: auto;
+  container: thread / inline-size;
 }
 .thread-sent {
   --thread-tone: var(--color-run);
@@ -33,61 +35,83 @@
   gap: 10px;
   padding: 10px 12px;
 }
-/* The line from your avatar down to the agent's: the reply answers the comment. */
-.thread-entry + .thread-entry::before {
-  content: "";
-  position: absolute;
-  top: -10px;
-  left: 25px;
-  height: 20px;
-  border-left: 2px solid var(--vscode-editorWidget-border, var(--color-line-strong));
-}
 .thread-entry + .thread-entry {
-  border-top: 1px solid var(--vscode-editorWidget-border, var(--color-line-strong));
+  border-top: 1px solid var(--color-line);
+}
+/* A comment box: its head, then the text box and buttons. */
+.thread-compose {
+  padding: 10px 12px;
 }
 .thread-avatar {
-  display: flex;
+  display: grid;
   flex: none;
-  width: 28px;
-  height: 28px;
-  align-items: center;
-  justify-content: center;
+  width: 24px;
+  height: 24px;
+  place-items: center;
   border-radius: 50%;
   background: var(--thread-tone);
   color: white;
-  font-size: 10px;
+  font-family: var(--font-display);
+  font-size: 9.5px;
   font-weight: 600;
 }
 .thread-entry-agent .thread-avatar {
-  border-radius: 7px;
-  background: var(--vscode-editor-foreground, var(--color-fg));
-  color: var(--vscode-editor-background, var(--color-panel));
+  border-radius: var(--radius-chip);
+  background: var(--color-fg);
+  color: var(--color-panel);
   font-family: var(--vscode-editor-font-family, monospace);
-  font-size: 11px;
+  font-size: 10.5px;
 }
 .thread-main {
   min-width: 0;
   flex: 1;
 }
-.thread-head {
+/* The thread's head (a card's, or a comment box's): one line whose labels give way, cut
+   short with an ellipsis, before the pill and the buttons do. */
+.thread-top {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
-  gap: 4px 8px;
+  gap: 8px;
+  padding: 7px 8px 7px 12px;
+  border-bottom: 1px solid var(--color-line);
 }
-.thread-author {
+.thread-top > * {
+  flex: none;
+}
+.thread-where {
   font-weight: 600;
 }
-.thread-time {
-  color: var(--vscode-descriptionForeground, var(--color-fg-2));
+.thread-count {
+  color: var(--color-fg-3);
   font-size: 12px;
 }
+.thread-top > .thread-where,
+.thread-top > .thread-count {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A message's line above its text: who, when, and what it answers. */
+.thread-who {
+  overflow: hidden;
+  color: var(--color-fg-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-author {
+  color: var(--color-fg);
+  font-weight: 600;
+}
 .thread-pill {
-  padding: 0 7px;
-  border: 1px solid var(--thread-tone);
+  padding: 0 8px;
   border-radius: 999px;
+  background: color-mix(in srgb, var(--thread-tone) 14%, transparent);
   color: var(--thread-tone);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 18px;
 }
@@ -97,66 +121,90 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.thread-more,
-.thread-fold {
+/* The buttons at the end of a thread's head: resolve, ⋯ or fold. */
+.thread-tools {
+  display: flex;
+  gap: 2px;
   margin-left: auto;
+}
+.thread-icon,
+.thread-fold {
+  display: inline-grid;
+  min-width: 24px;
+  height: 24px;
+  place-items: center;
   padding: 0 6px;
-  border-radius: 4px;
-  color: var(--vscode-descriptionForeground, var(--color-fg-2));
+  border-radius: var(--radius-chip);
+  color: var(--color-fg-2);
   font-size: 12px;
-  line-height: 20px;
   cursor: pointer;
+}
+.thread-resolve svg {
+  width: 14px;
+  height: 14px;
+}
+/* A narrow card leaves Resolve to the ⋯ menu, which always has it. */
+@container thread (max-width: 400px) {
+  .thread-resolve {
+    display: none;
+  }
 }
 .thread-more {
   font-size: 16px;
 }
-.thread-more:hover,
+.thread-icon:hover,
 .thread-fold:hover,
 .thread-folded:hover .thread-folded-open {
-  background: rgb(127 127 127 / 0.18);
-  color: var(--vscode-editor-foreground, var(--color-fg));
+  background: var(--color-hover);
+  color: var(--color-fg);
 }
-.thread-more:focus-visible,
+.thread-resolve:hover {
+  color: var(--color-ok);
+}
+.thread-icon:focus-visible,
 .thread-fold:focus-visible,
-.thread-folded:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder, var(--color-accent));
+.thread-folded:focus-visible,
+.thread-reply:focus-visible,
+.thread-link:focus-visible {
+  outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 .thread-waiting {
-  padding: 6px 12px 8px 50px;
-  border-top: 1px dashed var(--vscode-editorWidget-border, var(--color-line-strong));
-  color: var(--vscode-descriptionForeground, var(--color-fg-2));
+  padding: 6px 12px 8px 46px;
+  border-top: 1px dashed var(--color-line-strong);
+  color: var(--color-fg-2);
   font-size: 12px;
 }
 .thread-missed {
-  color: var(--vscode-editorWarning-foreground, var(--color-warn));
+  color: var(--color-warn);
 }
 .thread-link {
-  color: var(--vscode-textLink-foreground, var(--color-run));
+  color: var(--color-run);
   text-decoration: underline;
   cursor: pointer;
+}
+/* The thread's foot: a box that opens the reply composer. */
+.thread-foot {
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-raised);
 }
 .thread-reply {
   display: block;
   box-sizing: border-box;
-  /* A button doesn't stretch to fill; the width leaves room for both margins. */
-  width: calc(100% - 62px);
+  width: 100%;
   max-width: 80ch;
-  margin: 0 12px 10px 50px;
-  padding: 5px 8px;
-  border: 1px solid var(--vscode-input-border, var(--color-line-strong));
-  border-radius: 6px;
-  background: var(--vscode-input-background, var(--color-raised));
-  color: var(--vscode-input-placeholderForeground, var(--color-fg-3));
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+  color: var(--color-fg-3);
   text-align: left;
   cursor: text;
 }
 .thread-reply:hover {
-  border-color: var(--vscode-focusBorder, var(--color-accent));
-}
-.thread-reply:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder, var(--color-accent));
-  outline-offset: -1px;
+  border-color: var(--color-accent);
 }
 .thread-folded {
   display: flex;
@@ -171,51 +219,132 @@
   min-width: 0;
   flex: 1;
   overflow: hidden;
-  color: var(--vscode-descriptionForeground, var(--color-fg-2));
+  color: var(--color-fg-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .thread-folded-open {
   padding: 0 6px;
-  border-radius: 4px;
-  color: var(--vscode-descriptionForeground, var(--color-fg-2));
+  border-radius: var(--radius-chip);
+  color: var(--color-fg-2);
   font-size: 12px;
   line-height: 20px;
 }
+
+/* The comment box (InlineComposer): a new comment, an edit, or a reply. */
+.thread-input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 80ch;
+  min-height: 64px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+  resize: vertical;
+}
+.thread-input::placeholder {
+  color: var(--color-fg-3);
+}
+.thread-input:focus {
+  border-color: var(--color-accent);
+  outline: 3px solid color-mix(in srgb, var(--color-accent) 22%, transparent);
+  outline-offset: 0;
+}
+.thread-error {
+  margin-top: 4px;
+  color: var(--color-danger);
+  font-size: 12px;
+}
+.thread-actions {
+  display: flex;
+  max-width: 80ch;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.thread-button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  color: var(--color-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.thread-button:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.thread-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.thread-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.thread-button-primary {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+.thread-button-primary:hover:not(:disabled) {
+  background: var(--color-accent-strong);
+}
+.thread-button-danger {
+  color: var(--color-danger);
+}
+/*
+ * Replying: the reply box is drawn as the thread's own foot. The card gives up its bottom
+ * edge and the box its top one, and they sit with no gap between (DiffView, ConversationView).
+ */
+.thread-replying {
+  border-bottom: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+  box-shadow: none;
+}
+.thread-reply-box {
+  border-top-color: var(--color-line);
+  border-top-right-radius: 0;
+  border-top-left-radius: 0;
+  box-shadow: none;
+}
+.thread-reply-box .thread-compose {
+  background: var(--color-raised);
+}
+
+/* A thread's menu, on the page body. */
 .comment-menu {
   position: fixed;
   z-index: 50;
   display: flex;
-  min-width: 120px;
+  min-width: 128px;
   flex-direction: column;
-  padding: 4px 0;
-  border: 1px solid var(--color-ink-300);
-  border-radius: 6px;
-  background: white;
-  color: var(--color-ink-900);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
-  font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: 12px;
+  padding: 4px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-overlay);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-pop);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 12.5px;
 }
 .comment-menu-item {
-  padding: 4px 12px;
+  padding: 5px 10px;
+  border-radius: var(--radius-chip);
   text-align: left;
   cursor: pointer;
 }
-.comment-menu-item:hover {
-  background: var(--color-ink-100);
+.comment-menu-item:hover,
+.comment-menu-item:focus-visible {
+  background: var(--color-hover);
+  outline: none;
 }
 .comment-menu-danger {
-  color: rgb(220 38 38);
-}
-.dark .comment-menu {
-  border-color: var(--color-ink-700);
-  background: var(--color-ink-900);
-  color: var(--color-ink-100);
-}
-.dark .comment-menu-item:hover {
-  background: var(--color-ink-800);
-}
-.dark .comment-menu-danger {
-  color: rgb(248 113 113);
+  color: var(--color-danger);
 }
