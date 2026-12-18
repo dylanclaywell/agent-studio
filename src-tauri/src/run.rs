@@ -61,7 +61,11 @@ pub fn validate(configurations: &[RunConfiguration]) -> AppResult<Vec<RunConfigu
             if name.chars().any(char::is_control) {
                 return Err(AppError::Invalid(format!("the run configuration {name:?} has a control character in its name")));
             }
-            let commands = validate_commands(&c.commands)?;
+            // With several configurations, a command's error says whose it is.
+            let commands = validate_commands(&c.commands).map_err(|e| match e {
+                AppError::Invalid(message) => AppError::Invalid(format!("{name}: {message}")),
+                e => e,
+            })?;
             Ok(RunConfiguration { name, is_default: c.is_default, commands })
         })
         .collect::<AppResult<Vec<_>>>()?;
@@ -94,7 +98,8 @@ pub fn configuration<'a>(configurations: &'a [RunConfiguration], name: &str) -> 
 }
 
 /// Trims each command and checks it before it is stored: a name and a command are
-/// required, names are unique (a running command is known by its name), and the folder
+/// required, names are unique within the configuration (a running command is known by
+/// its configuration and its name), and the folder
 /// must stay inside the worktree.
 pub fn validate_commands(commands: &[RunCommand]) -> AppResult<Vec<RunCommand>> {
     let commands = commands
@@ -444,8 +449,12 @@ mod tests {
         assert!(validate(&[config("  ", true, &[])]).is_err());
         let err = validate(&[config("Dev", true, &[]), config(" dev ", false, &[])]).unwrap_err().to_string();
         assert!(err.contains("two run configurations are named dev"), "{err}");
-        // A configuration's commands are checked as before.
+        // A configuration's commands are checked as before, and their errors name it.
         assert!(validate(&[config("Dev", true, &[rc("x", "../other", "y")])]).is_err());
+        let err = validate(&[config("Dev", true, &[]), config("Install", false, &[rc("API", "", "a"), rc("api", "", "b")])])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "Install: two run commands are named api");
         // An empty configuration can be saved.
         assert_eq!(validate(&[config("Dev", true, &[])]).unwrap(), [config("Dev", true, &[])]);
         assert_eq!(validate(&[]).unwrap(), []);

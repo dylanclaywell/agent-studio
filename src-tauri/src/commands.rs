@@ -555,11 +555,6 @@ pub fn set_run_configurations(
     configurations: Vec<run::RunConfiguration>,
 ) -> AppResult<Vec<run::RunConfiguration>> {
     let configurations = run::validate(&configurations)?;
-    // Until running commands are told apart by configuration as well as name, two
-    // configurations could start different commands under one name.
-    if configurations.len() > 1 {
-        return Err(AppError::Invalid("a repository can have only one run configuration for now".into()));
-    }
     let mut store = lock(&store)?;
     store.set_run_configurations(&repo_id, &configurations)?;
     store.run_configurations(&repo_id)

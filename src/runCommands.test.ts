@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   blankCommand,
   defaultConfiguration,
+  draftConfigurations,
+  forSaving,
   moved,
   notRunning,
   nothingToRun,
@@ -16,8 +18,10 @@ import {
   runTabs,
   runTabTitle,
   sameRun,
-  withDefaultCommands,
+  withConfigurationAdded,
+  withDefault,
   withoutBlankRows,
+  withoutConfiguration,
 } from "./runCommands";
 import type { RunState, Session } from "./types";
 
@@ -75,11 +79,43 @@ describe("run commands", () => {
     expect(runButtonTitle([empty, unit], "worktree")).toBe(nothingToRun([empty, unit]));
   });
 
-  it("put the dialog's commands in the default configuration, keeping its name and the others", () => {
-    expect(withDefaultCommands([unit, dev], [client])).toEqual([unit, { ...dev, commands: [client] }]);
-    expect(withDefaultCommands([dev], [])).toEqual([{ ...dev, commands: [] }]);
-    expect(withDefaultCommands([], [api])).toEqual([{ name: "Dev", isDefault: true, commands: [api] }]);
-    expect(withDefaultCommands([], [])).toEqual([]);
+  it("open the dialog on copies of the configurations, or a Dev one to fill in", () => {
+    const draft = draftConfigurations([unit, dev]);
+    expect(draft).toEqual([unit, dev]);
+    expect(draft[1].commands[0]).not.toBe(dev.commands[0]);
+    expect(draftConfigurations([unit, { ...dev, isDefault: false }]).map((c) => c.isDefault)).toEqual([true, false]);
+    expect(draftConfigurations([])).toEqual([{ name: "Dev", isDefault: true, commands: [blankCommand()] }]);
+  });
+
+  it("add configurations unnamed, the first one as the default", () => {
+    expect(withConfigurationAdded([dev])).toEqual([dev, { name: "", isDefault: false, commands: [blankCommand()] }]);
+    expect(withConfigurationAdded([])).toEqual([{ name: "", isDefault: true, commands: [blankCommand()] }]);
+  });
+
+  it("choose the default, and keep it through a rename or a move", () => {
+    const chosen = withDefault([dev, unit], 1);
+    expect(chosen.map((c) => c.isDefault)).toEqual([false, true]);
+    chosen[1].name = "Unit tests";
+    expect(defaultConfiguration(chosen)?.name).toBe("Unit tests");
+    expect(defaultConfiguration(moved(chosen, 1, -1))?.name).toBe("Unit tests");
+  });
+
+  it("pass the default on to the first remaining configuration when it is removed", () => {
+    const smoke = { name: "Smoke", isDefault: false, commands: [] };
+    expect(withoutConfiguration([unit, dev, smoke], 1)).toEqual([{ ...unit, isDefault: true }, smoke]);
+    expect(withoutConfiguration([unit, dev, smoke], 0)).toEqual([dev, smoke]);
+    expect(withoutConfiguration([dev], 0)).toEqual([]);
+  });
+
+  it("drop empty rows and unnamed empty configurations on Save, keeping named empty ones", () => {
+    const blank = { name: "", isDefault: true, commands: [blankCommand()] };
+    const named = { name: "Later", isDefault: false, commands: [blankCommand()] };
+    expect(forSaving([blank, { ...dev, commands: [api, blankCommand()] }, named])).toEqual([
+      { ...dev, isDefault: true, commands: [api] },
+      { ...named, commands: [] },
+    ]);
+    const unnamedWithCommands = { name: "", isDefault: false, commands: [client] };
+    expect(forSaving([dev, unnamedWithCommands])).toEqual([dev, unnamedWithCommands]);
   });
 
   it("know a run by its configuration and its name", () => {

@@ -1,19 +1,21 @@
 <script setup lang="ts">
-// Edits a repository's dev commands (backlog #22): stored in the app's database, shared
-// by every session of the repository, started together by the Run button. For now it
-// edits only the default run configuration's commands (backlog #45).
-import { onMounted, ref } from "vue";
+// Edits a repository's run configurations (backlog #22, #45): stored in the app's
+// database and shared by every session of the repository. Each configuration has its own
+// commands, started together; Run starts the default one.
+import { computed, onMounted, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2 } from "@lucide/vue";
 import { api, errorMessage } from "../api";
 import type { Repository, RunCommand, RunConfiguration } from "../types";
 import {
   blankCommand,
-  defaultConfiguration,
+  draftConfigurations,
+  forSaving,
   moved,
   relativeFolder,
-  withDefaultCommands,
-  withoutBlankRows,
+  withConfigurationAdded,
+  withDefault,
+  withoutConfiguration,
 } from "../runCommands";
 import ModalShell from "./ModalShell.vue";
 
@@ -21,24 +23,31 @@ const props = defineProps<{ repo: Repository }>();
 const emit = defineEmits<{ close: []; saved: [configurations: RunConfiguration[]] }>();
 
 const configurations = ref<RunConfiguration[]>([]);
-const rows = ref<RunCommand[]>([]);
 const loaded = ref(false);
 const error = ref<string | null>(null);
 const busy = ref(false);
 
 onMounted(async () => {
   try {
-    configurations.value = await api.listRunConfigurations(props.repo.id);
-    const list = defaultConfiguration(configurations.value)?.commands ?? [];
-    rows.value = list.length ? list.map((c) => ({ ...c })) : [blankCommand()];
+    configurations.value = draftConfigurations(await api.listRunConfigurations(props.repo.id));
     loaded.value = true;
   } catch (e) {
     error.value = errorMessage(e);
   }
 });
 
-function move(i: number, by: -1 | 1) {
-  rows.value = moved(rows.value, i, by);
+const defaultIndex = computed(() => configurations.value.findIndex((c) => c.isDefault));
+
+function setDefault(event: Event) {
+  configurations.value = withDefault(configurations.value, Number((event.target as HTMLSelectElement).value));
+}
+
+function moveConfiguration(i: number, by: -1 | 1) {
+  configurations.value = moved(configurations.value, i, by);
+}
+
+function moveCommand(config: RunConfiguration, i: number, by: -1 | 1) {
+  config.commands = moved(config.commands, i, by);
 }
 
 // Picks the folder in the main checkout; worktrees share its layout, so the relative
@@ -60,8 +69,7 @@ async function save() {
   busy.value = true;
   error.value = null;
   try {
-    const next = withDefaultCommands(configurations.value, withoutBlankRows(rows.value));
-    emit("saved", await api.setRunConfigurations(props.repo.id, next));
+    emit("saved", await api.setRunConfigurations(props.repo.id, forSaving(configurations.value)));
   } catch (e) {
     error.value = errorMessage(e);
   } finally {
@@ -71,68 +79,118 @@ async function save() {
 
 const input =
   "w-full rounded border border-ink-300 bg-transparent px-2 py-1 text-sm dark:border-ink-700";
+const icon = "rounded p-1 hover:bg-ink-100 disabled:opacity-30 dark:hover:bg-ink-800";
+// The configuration's own buttons, on its tinted header.
+const headerIcon = "rounded p-1 hover:bg-ink-200 disabled:opacity-30 dark:hover:bg-ink-700";
+const add =
+  "inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-ink-100 dark:hover:bg-ink-800";
 </script>
 
 <template>
   <ModalShell title="Run commands" wide @close="emit('close')">
     <p class="text-xs text-ink-500">
-      Run opens Windows Terminal with one tab per command, each in PowerShell in its folder.
-      Folders are relative to the worktree root (empty for the root). The same commands
-      apply to every session of this repository.
+      Each configuration's commands start together, each in its own tab in the Run panel
+      below the agent, in PowerShell in its folder. Run starts the default configuration.
+      Folders are relative to the worktree root (empty for the root). The same
+      configurations apply to every session of this repository.
     </p>
 
-    <div v-if="loaded" class="mt-4 space-y-2">
-      <div class="grid grid-cols-[7rem_11rem_1fr_auto] gap-2 text-xs text-ink-500">
-        <span>Name</span><span>Folder</span><span>Command</span><span />
-      </div>
-      <div
-        v-for="(row, i) in rows"
-        :key="i"
-        class="grid grid-cols-[7rem_11rem_1fr_auto] items-center gap-2"
+    <div v-if="loaded" class="mt-4 space-y-3">
+      <label v-if="configurations.length" class="flex items-center gap-2 text-sm">
+        Default configuration:
+        <select
+          :value="defaultIndex"
+          class="rounded border border-ink-300 bg-transparent px-2 py-1 text-sm dark:border-ink-700"
+          @change="setDefault"
+        >
+          <option v-for="(c, ci) in configurations" :key="ci" :value="ci" class="dark:bg-ink-900">
+            {{ c.name.trim() || "(unnamed)" }}
+          </option>
+        </select>
+      </label>
+
+      <section
+        v-for="(config, ci) in configurations"
+        :key="ci"
+        class="overflow-hidden rounded border border-ink-200 dark:border-ink-700"
       >
-        <input v-model="row.name" :class="input" placeholder="API" aria-label="Name" />
-        <div class="flex items-center gap-1">
-          <input v-model="row.folder" :class="input" class="min-w-0 font-mono" placeholder="src/Server" aria-label="Folder" />
-          <button
-            class="shrink-0 rounded p-1 hover:bg-ink-100 dark:hover:bg-ink-800"
-            title="Choose the folder in the main checkout"
-            @click="pickFolder(row)"
-          >
-            <FolderOpen class="size-3.5" />
-          </button>
+        <div class="flex items-center gap-2 border-b border-ink-200 bg-ink-50 px-3 py-2 dark:border-ink-700 dark:bg-ink-800">
+          <input
+            v-model="config.name"
+            :class="input"
+            class="max-w-60 font-medium"
+            placeholder="Configuration name"
+            aria-label="Configuration name"
+          />
+          <span v-if="config.isDefault" class="text-xs text-ink-500">Default</span>
+          <div class="ml-auto flex">
+            <button :class="headerIcon" title="Move configuration up" :disabled="ci === 0" @click="moveConfiguration(ci, -1)">
+              <ArrowUp class="size-3.5" />
+            </button>
+            <button
+              :class="headerIcon"
+              title="Move configuration down"
+              :disabled="ci === configurations.length - 1"
+              @click="moveConfiguration(ci, 1)"
+            >
+              <ArrowDown class="size-3.5" />
+            </button>
+            <button
+              :class="headerIcon"
+              title="Remove configuration"
+              @click="configurations = withoutConfiguration(configurations, ci)"
+            >
+              <Trash2 class="size-3.5" />
+            </button>
+          </div>
         </div>
-        <input v-model="row.command" :class="input" class="font-mono" placeholder="dotnet watch run" aria-label="Command" />
-        <div class="flex">
-          <button
-            class="rounded p-1 hover:bg-ink-100 disabled:opacity-30 dark:hover:bg-ink-800"
-            title="Move up"
-            :disabled="i === 0"
-            @click="move(i, -1)"
-          >
-            <ArrowUp class="size-3.5" />
-          </button>
-          <button
-            class="rounded p-1 hover:bg-ink-100 disabled:opacity-30 dark:hover:bg-ink-800"
-            title="Move down"
-            :disabled="i === rows.length - 1"
-            @click="move(i, 1)"
-          >
-            <ArrowDown class="size-3.5" />
-          </button>
-          <button
-            class="rounded p-1 hover:bg-ink-100 dark:hover:bg-ink-800"
-            title="Remove"
-            @click="rows.splice(i, 1)"
-          >
-            <Trash2 class="size-3.5" />
-          </button>
+
+        <div class="space-y-2 p-3">
+        <div v-if="config.commands.length" class="grid grid-cols-[7rem_11rem_1fr_auto] gap-2 text-xs text-ink-500">
+          <span>Name</span><span>Folder</span><span>Command</span><span />
         </div>
-      </div>
-      <button
-        class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-ink-100 dark:hover:bg-ink-800"
-        @click="rows.push(blankCommand())"
-      >
-        <Plus class="size-3.5" /> Add command
+        <div
+          v-for="(row, i) in config.commands"
+          :key="i"
+          class="grid grid-cols-[7rem_11rem_1fr_auto] items-center gap-2"
+        >
+          <input v-model="row.name" :class="input" placeholder="API" aria-label="Name" />
+          <div class="flex items-center gap-1">
+            <input v-model="row.folder" :class="input" class="min-w-0 font-mono" placeholder="src/Server" aria-label="Folder" />
+            <button
+              class="shrink-0 rounded p-1 hover:bg-ink-100 dark:hover:bg-ink-800"
+              title="Choose the folder in the main checkout"
+              @click="pickFolder(row)"
+            >
+              <FolderOpen class="size-3.5" />
+            </button>
+          </div>
+          <input v-model="row.command" :class="input" class="font-mono" placeholder="dotnet watch run" aria-label="Command" />
+          <div class="flex">
+            <button :class="icon" title="Move up" :disabled="i === 0" @click="moveCommand(config, i, -1)">
+              <ArrowUp class="size-3.5" />
+            </button>
+            <button
+              :class="icon"
+              title="Move down"
+              :disabled="i === config.commands.length - 1"
+              @click="moveCommand(config, i, 1)"
+            >
+              <ArrowDown class="size-3.5" />
+            </button>
+            <button :class="icon" title="Remove" @click="config.commands.splice(i, 1)">
+              <Trash2 class="size-3.5" />
+            </button>
+          </div>
+        </div>
+        <button :class="add" @click="config.commands.push(blankCommand())">
+          <Plus class="size-3.5" /> Add command
+        </button>
+        </div>
+      </section>
+
+      <button :class="add" @click="configurations = withConfigurationAdded(configurations)">
+        <Plus class="size-3.5" /> Add configuration
       </button>
     </div>
 

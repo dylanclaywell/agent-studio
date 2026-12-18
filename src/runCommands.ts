@@ -47,13 +47,42 @@ export function runButtonTitle(configurations: RunConfiguration[], folderName: s
   return [`Start ${config.name} in the ${folderName}, each command in its own tab below the agent:`, ...lines].join("\n");
 }
 
-/** The configurations with `commands` as the default's commands, until the Run commands
- *  dialog edits configurations itself: a repository with none gets "Dev" when there are
- *  commands to keep. */
-export function withDefaultCommands(configurations: RunConfiguration[], commands: RunCommand[]): RunConfiguration[] {
+/** What the Run commands dialog edits: copies of the repository's configurations, the
+ *  default marked on exactly one, or a "Dev" configuration with an empty row when there
+ *  are none yet. */
+export function draftConfigurations(configurations: RunConfiguration[]): RunConfiguration[] {
+  if (!configurations.length) return [{ name: "Dev", isDefault: true, commands: [blankCommand()] }];
   const config = defaultConfiguration(configurations);
-  if (!config) return commands.length ? [{ name: "Dev", isDefault: true, commands }] : [];
-  return configurations.map((c) => (c === config ? { ...c, commands } : c));
+  return configurations.map((c) => ({ name: c.name, isDefault: c === config, commands: c.commands.map((r) => ({ ...r })) }));
+}
+
+/** The configurations with a new, unnamed one at the end, with an empty row; the default
+ *  when it is the only one. */
+export function withConfigurationAdded(configurations: RunConfiguration[]): RunConfiguration[] {
+  return [...configurations, { name: "", isDefault: !configurations.length, commands: [blankCommand()] }];
+}
+
+/** The configurations with the one at `index` as the default. */
+export function withDefault(configurations: RunConfiguration[], index: number): RunConfiguration[] {
+  return configurations.map((c, i) => ({ ...c, isDefault: i === index }));
+}
+
+/** The configurations without the one at `index`. Removing the default makes the first
+ *  remaining one the default. */
+export function withoutConfiguration(configurations: RunConfiguration[], index: number): RunConfiguration[] {
+  const rest = configurations.filter((_, i) => i !== index);
+  return configurations[index]?.isDefault && rest.length ? withDefault(rest, 0) : rest;
+}
+
+/** What Save sends: empty command rows dropped, and configurations left with no name and
+ *  no commands, passing the default on as removing them would. Empty but named
+ *  configurations are kept. */
+export function forSaving(configurations: RunConfiguration[]): RunConfiguration[] {
+  let next = configurations.map((c) => ({ ...c, commands: withoutBlankRows(c.commands) }));
+  for (let i = next.length - 1; i >= 0; i--) {
+    if (!next[i].name.trim() && !next[i].commands.length) next = withoutConfiguration(next, i);
+  }
+  return next;
 }
 
 /** What a running command is known by: "API" in two configurations is two runs. */
