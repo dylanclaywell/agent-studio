@@ -117,7 +117,7 @@ claude --permission-mode <manual|auto|acceptEdits|…> (--session-id <uuid> | --
 ```
 
 * **Launch:** in the worktree, with the app's own environment (on Windows the PTY would otherwise start from the registry's, whose `PATH` lacks per-shell additions that hooks need). `--session-id` on the first launch, `--resume` once the conversation exists (its transcript file is on disk). The app always passes `--permission-mode`, so it knows the starting mode. Permission mode names: the flag takes `manual` (there is no `default`), but hooks report that mode as `"default"`; the others are `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `plan`.
-* **`--append-system-prompt-file`** (checked against CLI 2.1.346) adds the app's text to the system prompt, from a file written per launch beside the hooks file. For a feature session that's the review and thread messages and their `[REVIEW REPLY]` block (`reviews::SYSTEM_PROMPT`), where plans go and to plan with `agent-studio:plan` first (`specs::SYSTEM_PROMPT`), and the scratchpad. The project manager gets its role (`pm::SYSTEM_PROMPT`) and the scratchpad. A file rather than the text, so it reaches the CLI intact through an npm `.cmd` shim, where `cmd` would mangle a quoted argument. The CLI records a conversation's system prompt on its first request and reuses it until the conversation is compacted, so the text reaches conversations started after it changed.
+* **`--append-system-prompt-file`** (checked against CLI 2.1.346) adds the app's text to the system prompt, from a file written per launch beside the hooks file. For a feature session that's the review and thread messages and answering them with the `reply_to_review` tool (`reviews::SYSTEM_PROMPT`), where plans go and to plan with `agent-studio:plan` first (`specs::SYSTEM_PROMPT`), and the scratchpad. The project manager gets its role (`pm::SYSTEM_PROMPT`) and the scratchpad. A file rather than the text, so it reaches the CLI intact through an npm `.cmd` shim, where `cmd` would mangle a quoted argument. The CLI records a conversation's system prompt on its first request and reuses it until the conversation is compacted, so the text reaches conversations started after it changed.
 * **`--plugin-dir`** loads the app's planning skills (`agent-studio:plan`, `build-slice`, `review-slice`, `ship-slice`) into feature sessions, not the project manager's. The app installs them into its data folder at startup and keeps the user's edits across updates (`plugin.rs`). An edit reaches an open session after `/reload-plugins` there.
 * **Hooks tell the app what the agent is doing.** The `--settings` file adds `http` hooks (posting to a small server in the app, one URL per session) for `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied`, `Stop`, `StopFailure` and `SessionEnd`; `SessionStart` doesn't allow `http` hooks, so it gets a command hook that posts with `curl`. They add to the user's own hooks. Every response is empty ("no decision") and a failed delivery doesn't block the agent: **the user answers permissions, questions and plans in the terminal**, and the app only reports them.
   * `UserPromptSubmit` starts a turn (`RUNNING`); `Stop` ends it with the final reply (`NEEDS_REVIEW` if the worktree has changes, else `IDLE`); `StopFailure` ends it as `ERROR` with an attention item.
@@ -144,10 +144,10 @@ Built in Phase 2 on the headless stream (`can_use_tool` requests answered from t
 * **Drafting comments:** click a gutter line or select a range to open a comment box. Comments are **drafts** until the review is submitted.
 * **Anchoring:** each comment stores the file, line range, side, the code snippet, a few lines of surrounding context, and the commit/content hash it was written against. When the diff refreshes, comments are re-located by snippet + context. Comments that can't be placed are marked **outdated** (shown in the Conversation view, not on a line). Placement is worked out each time comments are listed and isn't written back, so a comment whose code returns is placed again.
 * **Submit review:** sends all draft comments plus an optional overall message as **one** message to the session (format in §7). The review then shows as submitted, and the session's next turn is linked to it.
-* **Approve:** like approving a PR. Sends an approval with an optional comment, with or without drafts (drafts go with it as suggestions that don't block it, and get the usual reply block). The agent decides the next step itself, e.g. committing. The app then switches to the session's terminal. Not tied to merging (§5.7).
-* **Threads:** once the agent has replied, a comment is a thread: the user can answer in it, and each answer is sent to the agent **on its own** (format in §7), through the outbox (§5.3). The first review is still one batched message; only follow-ups in a thread are sent singly. The agent answers in the reply block, questions back included, and the answer joins the thread.
+* **Approve:** like approving a PR. Sends an approval with an optional comment, with or without drafts (drafts go with it as suggestions that don't block it, and are answered with the reply tool as usual). The agent decides the next step itself, e.g. committing. The app then switches to the session's terminal. Not tied to merging (§5.7).
+* **Threads:** once the agent has replied, a comment is a thread: the user can answer in it, and each answer is sent to the agent **on its own** (format in §7), through the outbox (§5.3). The first review is still one batched message; only follow-ups in a thread are sent singly. The agent answers with the reply tool, questions back included, and the answer joins the thread.
 * **Comment lifecycle:** `draft` → `submitted` (waiting for a reply) → `addressed` (agent replied) → `resolved` (user) — or `outdated`. An answer in the thread puts it back to `submitted`, and reopening a resolved one puts it back to `addressed` if the agent has replied, else `submitted`. If a turn that was asked about a comment ends without answering it (no block for it, or the turn was interrupted or the agent exited), the comment is flagged and its thread points the user to the terminal rather than waiting for ever.
-* **Conversation view:** a **Files | Conversation** toggle on the review screen, like a PR's Conversation tab. Each submitted review or approval in time order, with its summary, followed by the threads of the comments it carried; drafts not yet sent (outdated ones included) last. Each thread shows its file, lines and code snippet; Reply and Resolve work on every thread, outdated ones included, and a placed comment has **Show in diff**. An Open / All filter hides resolved threads (All shows them folded, with **Reopen**). Threads a turn ended without answering are badged and counted at the top and on the toggle, pointing to the terminal. The agent's answer to a review summary isn't captured (only the reply block is), so an entry shows what the user sent.
+* **Conversation view:** a **Files | Conversation** toggle on the review screen, like a PR's Conversation tab. Each submitted review or approval in time order, with its summary, followed by the threads of the comments it carried; drafts not yet sent (outdated ones included) last. Each thread shows its file, lines and code snippet; Reply and Resolve work on every thread, outdated ones included, and a placed comment has **Show in diff**. An Open / All filter hides resolved threads (All shows them folded, with **Reopen**). Threads a turn ended without answering are badged and counted at the top and on the toggle, pointing to the terminal. The agent's answer to a review summary isn't captured (only its replies to comments are), so an entry shows what the user sent.
 
 ### 5.6 Terminal View & Session Info
 
@@ -296,18 +296,16 @@ Address each comment. If a comment asks a question, answer it without changing
 code; change code only where a comment asks for a change. If the overall message
 conflicts with these instructions, follow the overall message.
 
-End your reply with this block, one line per comment, starting with its ID,
-saying what you changed or why you didn't:
-[REVIEW REPLY]
-C1: ...
-C2: ...
-[/REVIEW REPLY]
-Write anything else before the block.
+Answer each comment (C1, C2) with the reply_to_review tool; one call can
+answer them all. Each reply goes into its comment's thread in the review view,
+where the reviewer reads it, not the chat: say what you changed or why you
+didn't, and ask any question you have about a comment there. If the tool isn't
+available, answer in the chat instead.
 ```
 
 Comments are numbered in file and line order, with the lines they have when the review is sent. Numbering carries on across a session's reviews (a second review after C1–C3 starts at C4), so an ID names one comment in the session's conversation. Outdated drafts aren't sent and stay drafts. If any comment is on the `original` side, a line explains that it means the base branch's version of the file. A comment written on a commit's text (§5.5 ranges) is marked `(modified, as of commit 1a2b3c4d)` with its line numbers there, and a line explains that (thread replies too). The message goes through the outbox (§5.3), and the drafts are marked `submitted` only once it's sent. The header names the app, so the agent can tell the message didn't come from the user typing it.
 
-The app reads the `C<n>:` lines inside the agent's last `[REVIEW REPLY]` block, and nothing outside it, to mark comments `addressed` and attach each reply; the agent can explain at length before the block. It's read from each turn's final response and added to the matching comments' threads before the turn's end is announced; a resolved comment takes no more replies. IDs are unique within a session; for comments from before that (when each review started again at C1), a reply goes to the comment that turn was asked about (the app notes which comments a message carries before sending it, and which turn that message starts, since messages wait in the outbox), then to one still waiting for a reply, then to the newest review's. Parsing allows list markers and bold or code around the IDs, a missing end marker, and replies over several lines. The reply is `Stop`'s `last_assistant_message`. If there's no block, or it can't be read, the full response is still in the terminal. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
+The agent answers with `reply_to_review({ replies: [{ id: "C1", body: "..." }] })`, a tool the app serves to feature sessions over its hook server (`mcp.rs`, given with `--mcp-config`; the project manager gets `stage_session` instead). The per-launch settings file allows it, so a reply doesn't stop for a permission prompt (checked with CLI 2.1.352 in manual, auto, acceptEdits, dontAsk and bypassPermissions). Plan mode refuses it even so; reviews don't happen while planning, and a review sent then shows its comments as missing a reply. Each reply is saved to its comment's thread as written (paragraphs and code blocks kept) and shown at once (the `review-reply` event); the comment looks replied, but is marked `addressed`, and the user notified, only when the turn ends, whether it stops, fails or is interrupted, so replies made before an interrupt are kept. A second reply to a comment joins the thread after the first. A call with an unknown or resolved ID, an empty reply or an ID twice is rejected whole and saves nothing, and the error says what to fix, so the agent corrects it in the same turn. IDs are unique within a session; for comments from before that (when each review started again at C1), a reply goes to the comment that turn was asked about (the app notes which comments a message carries before sending it, and which turn that message starts, since messages wait in the outbox), then to one still waiting for a reply, then to the newest review's. Comments a turn was asked about that got no reply are marked as missing one, and their threads point to the terminal, where the agent's answer went if it couldn't call the tool. Checks to run after changes (tests, lint) are left to the repository's own instructions, not this message.
 
 An approval has the header `[REVIEW APPROVED from Agent Studio]`, the same "Reviewing…" line and optional `Overall:` line, then:
 
@@ -317,7 +315,7 @@ or carry on with the next step of your plan), following the user's and the
 repository's instructions.
 ```
 
-Draft comments sent with an approval are listed as in a review, followed by a variant of that paragraph saying they're suggestions that don't block the approval, and the reply block.
+Draft comments sent with an approval are listed as in a review, followed by a variant of that paragraph saying they're suggestions that don't block the approval, and the request to answer with the tool.
 
 An answer in a comment's thread is sent as its own message:
 
@@ -329,12 +327,11 @@ Comment: Why load it twice?
 You: The second load picks up the refreshed token.
 Reviewer, now: Can the refresh return it instead?
 
-Answer in the review thread, not the chat: put your whole answer in this block,
-even if it's a question back to the reviewer, who reads and answers it in the
-thread. Change code only if the reviewer asks for a change.
-[REVIEW REPLY]
-C2: ...
-[/REVIEW REPLY]
+Answer with the reply_to_review tool, for C2: your reply goes into the review
+thread, where the reviewer reads and answers it, not the chat. Put your whole
+answer there, even if it's a question back to the reviewer. Change code only if
+the reviewer asks for a change. If the tool isn't available, answer in the chat
+instead.
 ```
 
 The thread so far is included, since the agent may have moved on since.

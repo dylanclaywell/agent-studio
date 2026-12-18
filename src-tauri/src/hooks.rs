@@ -234,12 +234,6 @@ pub fn unwrap_pasted(prompt: &str) -> String {
     out
 }
 
-fn turn_ended(reply: Option<&str>) -> Update {
-    Update::TurnEnded {
-        reply: reply.map(str::to_string),
-    }
-}
-
 /// A permission, question or plan waiting in the terminal.
 struct Pending {
     request_id: String,
@@ -344,13 +338,13 @@ impl HookTracker {
             "Stop" => {
                 self.in_turn = false;
                 self.resolve_all(&mut updates);
-                updates.push(turn_ended(field("last_assistant_message")));
+                updates.push(Update::TurnEnded);
                 updates.push(Update::Status(at_rest(has_changes)));
             }
             "StopFailure" => {
                 self.in_turn = false;
                 self.resolve_all(&mut updates);
-                updates.push(turn_ended(None));
+                updates.push(Update::TurnEnded);
                 let error = field("error").unwrap_or("the API request failed");
                 updates.push(Update::Status(status::ERROR));
                 updates.push(Update::TurnFailed(format!("The agent's turn failed: {error}")));
@@ -420,12 +414,11 @@ impl HookTracker {
         updates
     }
 
-    /// Ends a turn cut short (interrupted, or the agent exited): nothing is waiting, and
-    /// it has no final reply.
+    /// Ends a turn cut short (interrupted, or the agent exited): nothing is waiting.
     fn end_turn(&mut self, updates: &mut Vec<Update>) {
         self.resolve_all(updates);
         if std::mem::take(&mut self.in_turn) {
-            updates.push(turn_ended(None));
+            updates.push(Update::TurnEnded);
         }
     }
 
@@ -516,10 +509,7 @@ mod tests {
             Update::TurnFailed(m) => format!("failed {m}"),
             Update::TurnStarted { text } => format!("started {}", text.len()),
             Update::ConversationChanged(id) => format!("conversation {id}"),
-            Update::TurnEnded { reply } => match reply {
-                Some(r) => format!("ended {}", r.len()),
-                None => "ended -".into(),
-            },
+            Update::TurnEnded => "ended".into(),
         }
     }
 
@@ -542,7 +532,7 @@ mod tests {
                 "status AWAITING_USER",
                 "resolved hook-1",
                 "status RUNNING",
-                "ended 156",
+                "ended",
                 "status NEEDS_REVIEW",
                 // A question, answered.
                 "pending hook-2 AskUserQuestion",
@@ -554,7 +544,7 @@ mod tests {
                 "pending hook-3 ExitPlanMode",
                 "status AWAITING_USER",
                 "resolved hook-3",
-                "ended -",
+                "ended",
             ]
         );
         let pending = inputs()
@@ -578,10 +568,10 @@ mod tests {
     fn a_turn_without_changes_ends_idle_and_the_process_exit_clears_requests() {
         let mut t = HookTracker::default();
         run(&mut t, &hook("UserPromptSubmit", json!({})), false);
-        assert_eq!(run(&mut t, &hook("Stop", json!({})), false), ["ended -", "status IDLE"]);
+        assert_eq!(run(&mut t, &hook("Stop", json!({})), false), ["ended", "status IDLE"]);
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
         let exit: Vec<String> = t.on_exit(&|| true).iter().map(describe).collect();
-        assert_eq!(exit, ["resolved hook-1", "ended -", "status NEEDS_REVIEW"]);
+        assert_eq!(exit, ["resolved hook-1", "ended", "status NEEDS_REVIEW"]);
     }
 
     #[test]
@@ -626,7 +616,7 @@ mod tests {
             out,
             [
                 "mode default",
-                "ended -",
+                "ended",
                 "status ERROR",
                 "failed The agent's turn failed: rate_limit"
             ]
@@ -666,7 +656,7 @@ mod tests {
         run(&mut t, &hook("PermissionRequest", json!({ "tool_name": "Bash" })), false);
         assert_eq!(
             on_line(&mut t, &interrupt_line(), true),
-            ["resolved hook-1", "ended -", "status NEEDS_REVIEW"]
+            ["resolved hook-1", "ended", "status NEEDS_REVIEW"]
         );
         assert!(on_line(&mut t, &interrupt_line(), true).is_empty(), "already over");
     }
@@ -685,7 +675,7 @@ mod tests {
             .skip_while(|v| v.get("toolDenialKind").is_none())
             .nth(1)
             .unwrap();
-        assert_eq!(on_line(&mut t, &after_rejection, false), ["ended -", "status IDLE"]);
+        assert_eq!(on_line(&mut t, &after_rejection, false), ["ended", "status IDLE"]);
     }
 
     #[test]

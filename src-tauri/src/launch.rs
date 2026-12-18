@@ -518,7 +518,7 @@ mod tests {
     fn system_prompt_texts_are_joined_cleanly() {
         let text = reviews::SYSTEM_PROMPT;
         assert!(text.contains("[CODE REVIEW from Agent Studio]") && text.contains("[REVIEW THREAD from Agent Studio]"));
-        assert!(text.contains(reviews::REPLY_START));
+        assert!(text.contains("reply_to_review"));
         for text in [reviews::SYSTEM_PROMPT, pm::SYSTEM_PROMPT, specs::SYSTEM_PROMPT] {
             assert!(!text.contains(['\n', '\r']), "{text}");
             assert!(!text.contains("  "), "joined lines left a double space: {text}");

@@ -59,10 +59,8 @@ pub enum Update {
     TurnStarted {
         text: String,
     },
-    /// A turn ended, with its final reply (none if it was cut short).
-    TurnEnded {
-        reply: Option<String>,
-    },
+    /// A turn ended, finished or cut short.
+    TurnEnded,
     /// A turn ended in an error the user should see (an attention item).
     TurnFailed(String),
     /// The terminal switched to another conversation (`/clear` or `/resume`), with this
@@ -108,10 +106,10 @@ pub fn recorder(store: Arc<Mutex<Store>>, emit: Emitter, session_id: &str) -> im
             }),
             // Review comments carried by this turn's message are what it should answer.
             Update::TurnStarted { text } => with_store(&store, |st| reviews::turn_started(st, &id, &text)),
-            Update::TurnEnded { reply } => {
-                // Replies to review comments, saved before the turn is announced so the
+            Update::TurnEnded => {
+                // The comments the turn answered are marked before it's announced, so the
                 // review view reloads them on it.
-                let r = with_store(&store, |st| reviews::turn_ended(st, &id, reply.as_deref()));
+                let r = with_store(&store, |st| reviews::turn_ended(st, &id));
                 send("session-turn", json!({}));
                 r
             }
@@ -247,11 +245,11 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_end_is_announced_after_its_replies_are_saved() {
+    fn a_turn_end_is_announced() {
         let (store, id, emit, rx) = setup();
         let mut record = recorder(store, emit, &id);
         record(Update::TurnStarted { text: "hello".into() });
-        record(Update::TurnEnded { reply: Some("[REVIEW REPLY]\nC1: done\n[/REVIEW REPLY]".into()) });
+        record(Update::TurnEnded);
         let turn = rx.try_iter().find(|e| e.name == "session-turn").unwrap();
         assert_eq!(turn.payload["sessionId"], id.as_str());
     }

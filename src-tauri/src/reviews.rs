@@ -121,10 +121,6 @@ pub fn prepare_from(
     Ok(Prepared { summary, approve, comments: submitted, text })
 }
 
-/// Marks the block of per-comment replies the agent ends with; only it is parsed.
-pub const REPLY_START: &str = "[REVIEW REPLY]";
-pub const REPLY_END: &str = "[/REVIEW REPLY]";
-
 /// Added to the agent's system prompt (launch.rs), so it knows the review messages'
 /// conventions from the start of a session, not only from each message. One line, with
 /// no quotes or percent signs, since it's passed on the command line. The CLI records a
@@ -133,11 +129,10 @@ pub const REPLY_END: &str = "[/REVIEW REPLY]";
 pub const SYSTEM_PROMPT: &str = "Agent Studio, the app running this session, sends code \
 review messages headed [CODE REVIEW from Agent Studio] and follow-ups in a comment's \
 thread headed [REVIEW THREAD from Agent Studio]. They come from the user reviewing your \
-changes. Answer each in the [REVIEW REPLY] block the message asks for, one line per \
-comment ID: the user reads those replies in each comment's thread in the review view, \
-not in the chat, so put your whole answer to a comment there. If you need to ask the user \
-something about a comment, ask it inside the block on that comment's line. Write anything \
-else before the block.";
+changes. Answer each comment by its ID with the reply_to_review tool: the user reads \
+those replies in each comment's thread in the review view, not in the chat, so put your \
+whole answer to a comment there, a question for the user about it included. If the tool \
+can't be called, answer in the chat instead.";
 
 const INSTRUCTIONS: &str = "
 Address each comment. If a comment asks a question, answer it without changing
@@ -161,13 +156,18 @@ on with the next step of your plan), following the user's and the repository's
 instructions.
 ";
 
-/// Asks for the reply block, one line per comment.
-const REPLY_INSTRUCTIONS: &str = "
-End your reply with this block, one line per comment, starting with its ID,
-saying what you changed or why you didn't. If you need to ask the reviewer
-something about a comment, ask it on that comment's line; they answer in the
-comment's thread:
-";
+/// Asks for replies through the tool (`reply_tool`), naming the comments to answer.
+fn reply_instructions(labels: &str) -> String {
+    format!(
+        "
+Answer each comment ({labels}) with the reply_to_review tool; one call can
+answer them all. Each reply goes into its comment's thread in the review view,
+where the reviewer reads it, not the chat: say what you changed or why you
+didn't, and ask any question you have about a comment there. If the tool isn't
+available, answer in the chat instead.
+"
+    )
+}
 
 /// The review message (design doc §7), or an approval's.
 pub fn prompt(
@@ -211,14 +211,8 @@ pub fn prompt(
         (true, false) => APPROVED_WITH_COMMENTS,
         (false, _) => INSTRUCTIONS,
     });
-    out.push_str(REPLY_INSTRUCTIONS);
-    out.push_str(REPLY_START);
-    out.push('\n');
-    for (_, s) in comments {
-        out.push_str(&format!("{}: ...\n", s.label));
-    }
-    out.push_str(REPLY_END);
-    out.push_str("\nWrite anything else before the block.\n");
+    let labels: Vec<&str> = comments.iter().map(|(_, s)| s.label.as_str()).collect();
+    out.push_str(&reply_instructions(&labels.join(", ")));
     out
 }
 
@@ -254,7 +248,7 @@ pub struct ThreadReply {
 }
 
 /// Puts the user's reply in a comment's thread in a message of its own: the comment,
-/// the thread so far, the reply, and the block to answer in.
+/// the thread so far, the reply, and how to answer it.
 /// In tests; the commands read the store and run git separately, to let go of the lock.
 #[cfg(test)]
 pub fn prepare_thread_reply(
@@ -324,10 +318,11 @@ pub fn thread_prompt(c: &ReviewComment, body: &str) -> String {
     }
     out.push_str(&format!("Reviewer, now: {body}\n"));
     out.push_str(&format!(
-        "\nAnswer in the review thread, not the chat: put your whole answer in this block,\n\
-         even if it's a question back to the reviewer, who reads and answers it in the\n\
-         thread. Change code only if the reviewer asks for a change.\n\
-         {REPLY_START}\n{label}: ...\n{REPLY_END}\n"
+        "\nAnswer with the reply_to_review tool, for {label}: your reply goes into the review\n\
+         thread, where the reviewer reads and answers it, not the chat. Put your whole\n\
+         answer there, even if it's a question back to the reviewer. Change code only if\n\
+         the reviewer asks for a change. If the tool isn't available, answer in the chat\n\
+         instead.\n"
     ));
     out
 }
@@ -344,74 +339,6 @@ pub fn record_thread_reply(store: &Store, reply: &ThreadReply) -> AppResult<Revi
     store.get_comment(&reply.comment_id)
 }
 
-/// The per-comment replies in the last `[REVIEW REPLY]` block of `text`, as (label,
-/// reply) pairs. Only the block is read, so the agent can write anything before it.
-/// Lenient about what models tend to add: list markers, bold or code around the label,
-/// a missing end marker, and replies that run onto further lines. A label left as the
-/// template's "..." or empty is skipped. A repeated label keeps its last reply.
-pub fn parse_reply(text: &str) -> Vec<(String, String)> {
-    let Some(start) = text.rfind(REPLY_START) else {
-        return Vec::new();
-    };
-    let block = &text[start + REPLY_START.len()..];
-    let block = block.find(REPLY_END).map_or(block, |end| &block[..end]);
-
-    let mut replies: Vec<(String, String)> = Vec::new();
-    for line in block.lines() {
-        match reply_line(line) {
-            Some((label, reply)) => {
-                replies.retain(|(l, _)| *l != label);
-                replies.push((label, reply.to_string()));
-            }
-            // A line that doesn't start a reply continues the one before it.
-            None if !line.trim().is_empty() => {
-                if let Some((_, reply)) = replies.last_mut() {
-                    reply.push('\n');
-                    reply.push_str(line.trim());
-                }
-            }
-            None => {}
-        }
-    }
-    replies
-        .into_iter()
-        .map(|(l, r)| (l, r.trim().to_string()))
-        .filter(|(_, r)| !r.is_empty() && r != "..." && r != "…")
-        .collect()
-}
-
-/// "C3: text", optionally as "- **C3:** text", "`C3`: text" and the like.
-fn reply_line(line: &str) -> Option<(String, &str)> {
-    let mut rest = line.trim_start();
-    for marker in ["- ", "* ", "• "] {
-        rest = rest.strip_prefix(marker).unwrap_or(rest);
-    }
-    let rest = rest.trim_start_matches(['*', '`', '_']);
-    let digits = rest.strip_prefix('C')?;
-    let n = digits.chars().take_while(char::is_ascii_digit).count();
-    if n == 0 {
-        return None;
-    }
-    let after = digits[n..].trim_start_matches(['*', '`', '_']);
-    let reply = after.strip_prefix(':')?;
-    let reply = reply.trim_start_matches(['*', '`', '_']);
-    Some((format!("C{}", &digits[..n]), reply.trim()))
-}
-
-/// Saves the agent's replies in `text` (a turn's final response) to their comments'
-/// threads (see `Store::reply_target` for which comment a label means). Returns how
-/// many comments got a reply.
-pub fn apply_reply(store: &Store, session_id: &str, text: &str) -> AppResult<usize> {
-    let mut updated = 0;
-    for (label, reply) in parse_reply(text) {
-        if let Some(id) = store.reply_target(session_id, &label)? {
-            store.add_thread_message(&id, "agent", &reply)?;
-            updated += 1;
-        }
-    }
-    Ok(updated)
-}
-
 /// A turn began with `text`: if it carries review comments, they're what it should answer.
 pub fn turn_started(store: &Store, session_id: &str, text: &str) -> AppResult<()> {
     store.mark_in_turn(session_id, &message_ref(text))?;
@@ -424,12 +351,9 @@ pub fn message_ref(text: &str) -> String {
     comments::content_ref(text.trim())
 }
 
-/// A turn ended with `text` as its final response (none if it was interrupted): replies
-/// are saved, and comments it was asked about and didn't answer are marked missed.
-pub fn turn_ended(store: &Store, session_id: &str, text: Option<&str>) -> AppResult<()> {
-    if let Some(text) = text {
-        apply_reply(store, session_id, text)?;
-    }
+/// A turn ended, finished or cut short: comments the agent replied to (`reply_tool`) are
+/// addressed, and the ones it was asked about and didn't answer are marked missed.
+pub fn turn_ended(store: &Store, session_id: &str) -> AppResult<()> {
     store.finish_turn(session_id)?;
     Ok(())
 }
@@ -629,16 +553,11 @@ C1: y"));
              code; change code only where a comment asks for a change. If the overall message\n\
              conflicts with these instructions, follow the overall message.\n\
              \n\
-             End your reply with this block, one line per comment, starting with its ID,\n\
-             saying what you changed or why you didn't. If you need to ask the reviewer\n\
-             something about a comment, ask it on that comment's line; they answer in the\n\
-             comment's thread:\n\
-             [REVIEW REPLY]\n\
-             C1: ...\n\
-             C2: ...\n\
-             C3: ...\n\
-             [/REVIEW REPLY]\n\
-             Write anything else before the block.\n",
+             Answer each comment (C1, C2, C3) with the reply_to_review tool; one call can\n\
+             answer them all. Each reply goes into its comment's thread in the review view,\n\
+             where the reviewer reads it, not the chat: say what you changed or why you\n\
+             didn't, and ask any question you have about a comment there. If the tool isn't\n\
+             available, answer in the chat instead.\n",
                 &merge_base[..8]
             )
         );
@@ -661,37 +580,6 @@ C1: y"));
 
         // Nothing left to send.
         assert!(prepare(&store, &sid, p, ("feat", "main"), None, false).is_err());
-    }
-
-    #[test]
-    fn replies_are_read_from_the_last_block_only() {
-        let text = "I looked at C1: it was fine.\n\
-                    [REVIEW REPLY]\nC1: an earlier draft\n[/REVIEW REPLY]\n\
-                    Then:\n\
-                    [REVIEW REPLY]\n\
-                    C1: Renamed it.\n\
-                    - **C2:** Kept it; the caller\n  needs the old name.\n\
-                    `C3`: ...\n\
-                    C4:\n\
-                    * C10**:** Done.\n\
-                    C2: Kept it, see above.\n\
-                    [/REVIEW REPLY]\n\
-                    C5: after the block, so ignored";
-        assert_eq!(
-            parse_reply(text),
-            [
-                ("C1".to_string(), "Renamed it.".to_string()),
-                ("C10".into(), "Done.".into()),
-                ("C2".into(), "Kept it, see above.".into()),
-            ]
-        );
-        // A continued line, and no end marker.
-        assert_eq!(
-            parse_reply("[REVIEW REPLY]\nC2: Kept it; the caller\n  needs the old name.\n"),
-            [("C2".to_string(), "Kept it; the caller\nneeds the old name.".to_string())]
-        );
-        assert!(parse_reply("C1: no block at all").is_empty());
-        assert!(parse_reply("[REVIEW REPLY]\nChanges: none\n[/REVIEW REPLY]").is_empty());
     }
 
     #[test]
@@ -739,8 +627,10 @@ C1: y"));
             get(id).thread.into_iter().map(|m| (m.author, m.body)).collect::<Vec<_>>()
         };
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // As the tool does.
+        let reply = |label: &str, body: &str| save_replies(&store, &sid, &json!({ "replies": [{ "id": label, "body": body }] }));
 
-        assert_eq!(apply_reply(&store, &sid, "[REVIEW REPLY]\nC1: x").unwrap(), 0, "no review yet");
+        assert!(reply("C1", "x").is_err(), "no review yet");
         let first = add(2, "two?");
         let first_review = submit(); // first is C1
         let (second, third) = (add(1, "one?"), add(3, "three?"));
@@ -752,8 +642,8 @@ C1: y"));
 
         // The second review's turn answers C2 only; C3 is left unanswered and flagged.
         turn_started(&store, &sid, &second_review).unwrap();
-        let text = "Done.\n[REVIEW REPLY]\nC2: Kept.\nC9: no such comment\n[/REVIEW REPLY]";
-        turn_ended(&store, &sid, Some(text)).unwrap();
+        reply("C2", "Kept.").unwrap();
+        turn_ended(&store, &sid).unwrap();
         assert_eq!(thread(&second.id), [pair("agent", "Kept.")]);
         assert_eq!((get(&second.id).status.as_str(), get(&second.id).missed_reply), ("addressed", false));
         assert_eq!((get(&third.id).status.as_str(), get(&third.id).missed_reply), ("submitted", true));
@@ -765,10 +655,11 @@ C1: y"));
             "[REVIEW THREAD from Agent Studio]\nMore on review comment C3: a.txt, line 3 (modified)\n    three\n\
              Comment: three?\nReviewer, now: Why three?\n"
         ));
-        assert!(text.ends_with("[REVIEW REPLY]\nC3: ...\n[/REVIEW REPLY]\n"));
+        assert!(text.contains("Reviewer, now: Why three?\n\nAnswer with the reply_to_review tool, for C3:"), "{text}");
         assert_eq!((get(&third.id).status.as_str(), get(&third.id).missed_reply), ("submitted", false));
         turn_started(&store, &sid, &text).unwrap();
-        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC3: Because\nit counts.\n[/REVIEW REPLY]")).unwrap();
+        reply("C3", "Because\nit counts.").unwrap();
+        turn_ended(&store, &sid).unwrap();
         assert_eq!(thread(&third.id), [pair("user", "Why three?"), pair("agent", "Because\nit counts.")]);
         assert_eq!(get(&third.id).status, "addressed");
 
@@ -777,11 +668,11 @@ C1: y"));
         assert!(text.contains("Comment: three?\nReviewer: Why three?\nYou: Because\nit counts.\nReviewer, now: OK, and four?\n"));
         // A turn cut short (interrupted: no final text) leaves it flagged, not waiting.
         turn_started(&store, &sid, &text).unwrap();
-        turn_ended(&store, &sid, None).unwrap();
+        turn_ended(&store, &sid).unwrap();
         assert!(get(&third.id).missed_reply);
 
         // A reply outside any turn about it still finds its comment by ID.
-        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC1: late answer")).unwrap();
+        reply("C1", "late answer").unwrap();
         assert_eq!(thread(&first.id), [pair("agent", "late answer")]);
         assert_eq!(thread(&second.id).len(), 1);
         let _ = first_review;
@@ -794,7 +685,7 @@ C1: y"));
         assert_eq!(store.resolve_comment(&second.id).unwrap().status, "resolved");
         assert!(prepare_thread_reply(&store, &sid, p, "main", &second.id, "x").is_err());
         // A resolved comment keeps its thread and takes no more replies.
-        turn_ended(&store, &sid, Some("[REVIEW REPLY]\nC2: again")).unwrap();
+        assert!(reply("C2", "again").is_err());
         assert_eq!(thread(&second.id), [pair("agent", "Kept.")]);
 
         // Reopened, it goes back to addressed (the agent has replied) and takes replies.
@@ -884,7 +775,7 @@ C1: y"));
         assert!(text.contains("[C4] f.rs, line 1 (modified)\n    fn x() {}\nComment: nit: rename\n"));
         assert!(text.contains("the comments are suggestions and don't block\nthe approval."));
         assert!(!text.contains("Address each comment."));
-        assert!(text.ends_with("[REVIEW REPLY]\nC4: ...\n[/REVIEW REPLY]\nWrite anything else before the block.\n"));
+        assert!(text.contains("\nAnswer each comment (C4) with the reply_to_review tool;"), "{text}");
     }
 
     #[test]
@@ -925,7 +816,8 @@ C1: y"));
              Reviewing the working tree of branch b against main (merge base abc).\n\
              \n[C1] f.rs, line 1 (modified)\n\n    fn x() {}\nComment: b\n"
         ));
-        assert!(text.ends_with("[REVIEW REPLY]\nC1: ...\n[/REVIEW REPLY]\nWrite anything else before the block.\n"));
+        assert!(text.ends_with("If the tool isn't\navailable, answer in the chat instead.\n"), "{text}");
+        assert!(!text.contains("[REVIEW REPLY]"));
         assert!(!text.contains("Overall") && !text.contains("(original) means"));
     }
 
@@ -1019,7 +911,7 @@ C1: y"));
         let names: Vec<_> = events.lock().unwrap().iter().map(|e| (e.name, e.payload.clone())).collect();
         assert_eq!(names, [("review-reply", json!({ "sessionId": sid }))]);
 
-        turn_ended(&store.lock().unwrap(), &sid, None).unwrap();
+        turn_ended(&store.lock().unwrap(), &sid).unwrap();
         let state = |id: &str| (get(id).status, get(id).missed_reply);
         assert_eq!(state(&ids[0]), ("addressed".to_string(), false));
         assert_eq!(state(&ids[1]), ("addressed".to_string(), false));
@@ -1028,7 +920,7 @@ C1: y"));
         // A later reply clears the mark, and the next turn's end addresses it.
         (tool.call)(&json!({ "replies": [{ "id": "C3", "body": "Late." }] })).unwrap();
         assert_eq!(state(&ids[2]), ("submitted".to_string(), false));
-        turn_ended(&store.lock().unwrap(), &sid, Some("no block")).unwrap();
+        turn_ended(&store.lock().unwrap(), &sid).unwrap();
         assert_eq!(state(&ids[2]), ("addressed".to_string(), false));
         // A second reply is added to the thread.
         (tool.call)(&json!({ "replies": [{ "id": "C1", "body": "And more." }] })).unwrap();
@@ -1040,7 +932,7 @@ C1: y"));
         let (_repo, store, sid, ids, tool, _events) = replying();
         (tool.call)(&json!({ "replies": [{ "id": "C1", "body": "Done." }] })).unwrap();
         store.lock().unwrap().add_thread_message(&ids[0], "user", "Not quite.").unwrap();
-        turn_ended(&store.lock().unwrap(), &sid, None).unwrap();
+        turn_ended(&store.lock().unwrap(), &sid).unwrap();
         assert_eq!(store.lock().unwrap().get_comment(&ids[0]).unwrap().status, "submitted");
     }
 
