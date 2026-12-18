@@ -150,9 +150,10 @@ impl HookReceiver {
         Ok(path)
     }
 
-    /// Writes the session's `--settings` file and returns its path.
-    pub fn settings_file(&self, session_id: &str) -> AppResult<PathBuf> {
-        self.write_file(&format!("{session_id}.json"), &settings(&self.url(session_id)))
+    /// Writes the session's `--settings` file, allowing the tools in `allow` (permission
+    /// rules such as `mcp__agent-studio__reply_to_review`), and returns its path.
+    pub fn settings_file(&self, session_id: &str, allow: &[&str]) -> AppResult<PathBuf> {
+        self.write_file(&format!("{session_id}.json"), &settings(&self.url(session_id), allow))
     }
 
     /// Writes the session's `--mcp-config` file, for the app's tools, and returns its path.
@@ -190,8 +191,9 @@ fn answer_mcp(mut request: tiny_http::Request, tools: Option<Arc<Vec<Tool>>>) {
     };
 }
 
-/// The settings that send each of [`EVENTS`] to `url`. They add to the user's own hooks.
-fn settings(url: &str) -> Value {
+/// The settings that send each of [`EVENTS`] to `url`, and allow the tools in `allow`
+/// without a prompt. They add to the user's own hooks and permission rules.
+fn settings(url: &str, allow: &[&str]) -> Value {
     let hook = json!([{ "hooks": [{ "type": "http", "url": url, "timeout": TIMEOUT_SECS }] }]);
     let mut hooks: serde_json::Map<String, Value> =
         EVENTS.iter().map(|e| (e.to_string(), hook.clone())).collect();
@@ -203,7 +205,11 @@ fn settings(url: &str) -> Value {
         "SessionStart".into(),
         json!([{ "hooks": [{ "type": "command", "command": post, "timeout": TIMEOUT_SECS }] }]),
     );
-    json!({ "hooks": hooks })
+    let mut settings = json!({ "hooks": hooks });
+    if !allow.is_empty() {
+        settings["permissions"] = json!({ "allow": allow });
+    }
+    settings
 }
 
 /// A prompt as the user's message: a terminal reports pasted text inside
@@ -725,7 +731,7 @@ mod tests {
 
     #[test]
     fn settings_send_every_event_to_the_app_without_a_shell() {
-        let s = settings("http://127.0.0.1:1/t/s");
+        let s = settings("http://127.0.0.1:1/t/s", &[]);
         for e in EVENTS {
             let h = &s["hooks"][e][0]["hooks"][0];
             assert_eq!(h["type"], "http");
@@ -737,6 +743,14 @@ mod tests {
         let command = start["command"].as_str().unwrap();
         assert!(command.starts_with("curl ") && command.contains("@- 'http://127.0.0.1:1/t/s'"));
         assert!(command.contains("-o /dev/null"), "its output would reach Claude");
+        assert!(s.get("permissions").is_none(), "nothing allowed unless asked");
+    }
+
+    #[test]
+    fn settings_allow_the_tools_they_are_given() {
+        let s = settings("http://127.0.0.1:1/t/s", &["mcp__agent-studio__reply_to_review"]);
+        assert_eq!(s["permissions"], json!({ "allow": ["mcp__agent-studio__reply_to_review"] }));
+        assert!(s["hooks"]["Stop"].is_array(), "the hooks are still there");
     }
 
     #[test]
@@ -882,7 +896,7 @@ x
         r.register("s1", move |v| {
             let _ = tx.lock().unwrap().send(v.clone());
         });
-        let path = r.settings_file("s1").unwrap();
+        let path = r.settings_file("s1", &[]).unwrap();
         let written: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let url = written["hooks"]["Stop"][0]["hooks"][0]["url"].as_str().unwrap().to_string();
 

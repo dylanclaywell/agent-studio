@@ -943,9 +943,34 @@ impl Store {
         Ok(())
     }
 
-    /// A turn ended: the comments it was asked about and didn't answer are marked as
-    /// missed, so their threads don't wait for ever. Returns how many were missed.
+    /// Adds the agent's replies (comment ID, body) to their threads, all or none. The
+    /// comments stay as they are until the turn ends (`finish_turn`), but a reply clears a
+    /// missed one's mark.
+    pub fn add_agent_replies(&self, replies: &[(String, String)]) -> AppResult<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (comment_id, body) in replies {
+            tx.execute(
+                "INSERT INTO comment_messages (id, comment_id, author, body) VALUES (?1, ?2, 'agent', ?3)",
+                params![uuid::Uuid::new_v4().to_string(), comment_id, body],
+            )?;
+            tx.execute("UPDATE review_comments SET missed_reply = 0 WHERE id = ?1", [comment_id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A turn ended: comments waiting for a reply that the agent has since answered
+    /// (`add_agent_replies`) are addressed, and the ones the turn was asked about and
+    /// didn't answer are marked as missed, so their threads don't wait for ever. Returns
+    /// how many were missed.
     pub fn finish_turn(&self, session_id: &str) -> AppResult<usize> {
+        self.conn.execute(
+            "UPDATE review_comments SET status = 'addressed'
+             WHERE session_id = ?1 AND status = 'submitted'
+               AND (SELECT author FROM comment_messages m WHERE m.comment_id = review_comments.id
+                    ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) = 'agent'",
+            [session_id],
+        )?;
         let missed = self.conn.execute(
             "UPDATE review_comments SET missed_reply = 1
              WHERE session_id = ?1 AND in_turn = 1 AND status = 'submitted'",

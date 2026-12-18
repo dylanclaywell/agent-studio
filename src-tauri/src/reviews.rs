@@ -4,13 +4,17 @@
 //! or without comments (which then don't block it).
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::comments::{self, Anchor, ReviewComment, Side};
 use crate::error::{AppError, AppResult};
 use crate::git;
-use crate::store::Store;
+use crate::mcp::Tool;
+use crate::sessions::{AppEvent, Emitter};
+use crate::store::{Store, guard};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -428,6 +432,94 @@ pub fn turn_ended(store: &Store, session_id: &str, text: Option<&str>) -> AppRes
     }
     store.finish_turn(session_id)?;
     Ok(())
+}
+
+/// The reply tool's name in the CLI's permission rules: `mcp__<server>__<tool>`.
+pub const REPLY_PERMISSION_NAME: &str = "mcp__agent-studio__reply_to_review";
+
+/// The tool a feature session's agent answers review comments with. Its description has
+/// to be enough to use it well: a resumed conversation keeps the system prompt it started
+/// with.
+pub fn reply_tool(store: Arc<Mutex<Store>>, emit: Emitter, session_id: &str) -> Tool {
+    let session_id = session_id.to_string();
+    Tool {
+        name: "reply_to_review",
+        description: "Answer review comments that Agent Studio sent you (in messages headed [CODE REVIEW], \
+            [REVIEW APPROVED] or [REVIEW THREAD] from Agent Studio), by their IDs: C1, C2, and so on. Each \
+            reply goes into that comment's thread in the review view, where the user reads it, not in the \
+            chat: put your whole answer to a comment in its reply, a question back to the reviewer included. \
+            Answer several comments in one call, one reply per comment. Markdown is fine. If an ID isn't a \
+            comment waiting for an answer, or a reply is empty, the call is rejected and nothing is saved.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "replies": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string", "description": "The comment's ID, such as C3." },
+                            "body": {
+                                "type": "string",
+                                "description": "Your answer: what you changed and why, or why you didn't, or your answer to the question."
+                            }
+                        },
+                        "required": ["id", "body"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["replies"],
+            "additionalProperties": false
+        }),
+        call: Box::new(move |args| {
+            let saved = guard(&store)
+                .map_err(|e| e.to_string())
+                .and_then(|store| save_replies(&store, &session_id, args))
+                .map_err(|e| format!("Nothing was saved. Fix this and call again with every reply:\n{e}"))?;
+            emit(AppEvent { name: "review-reply", payload: json!({ "sessionId": session_id }) });
+            Ok(format!("Saved your replies to {}. The user reads them in the comments' threads.", saved.join(", ")))
+        }),
+    }
+}
+
+/// Checks every reply in the tool's `args`, then saves them all, or none if any is wrong.
+/// Returns the IDs answered, or every problem found, one per line.
+fn save_replies(store: &Store, session_id: &str, args: &Value) -> Result<Vec<String>, String> {
+    let Some(entries) = args.get("replies").and_then(Value::as_array).filter(|r| !r.is_empty()) else {
+        return Err("replies must be a list with at least one reply".into());
+    };
+    let mut problems = Vec::new();
+    let (mut labels, mut replies) = (Vec::new(), Vec::new());
+    for (i, entry) in entries.iter().enumerate() {
+        let id = entry.get("id").and_then(Value::as_str).map(|id| id.trim().trim_matches(['[', ']']).to_uppercase());
+        let Some(label) = id.filter(|id| !id.is_empty()) else {
+            problems.push(format!("reply {} has no id", i + 1));
+            continue;
+        };
+        let body = entry.get("body").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if body.is_empty() {
+            problems.push(format!("{label}: the reply is empty"));
+        }
+        if labels.contains(&label) {
+            problems.push(format!("{label} appears more than once: put your whole answer in one reply"));
+            continue;
+        }
+        match store.reply_target(session_id, &label) {
+            Ok(Some(comment_id)) => replies.push((comment_id, body.to_string())),
+            Ok(None) => problems.push(format!(
+                "{label} isn't a review comment waiting for an answer in this session (no such ID, or it's resolved)"
+            )),
+            Err(e) => problems.push(format!("{label}: {e}")),
+        }
+        labels.push(label);
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    store.add_agent_replies(&replies).map_err(|e| e.to_string())?;
+    Ok(labels)
 }
 
 /// What `reply_to_comment` returns: the comment with its thread, and the message as
@@ -878,5 +970,105 @@ C1: y"));
         let thread = thread_prompt(&c, "still curious");
         assert!(thread.contains("More on review comment C3: f.rs, line 2 (original, as of commit 12345678)\n"));
         assert!(thread.contains("Comment: why remove this?\n\"as of commit X\" means"));
+    }
+
+    /// A session with comments C1–C3 sent in one review, whose turn has started; and the
+    /// reply tool for it, with the events it sends.
+    fn replying() -> (tempfile::TempDir, Arc<Mutex<Store>>, String, Vec<String>, Tool, Arc<Mutex<Vec<AppEvent>>>) {
+        let repo = temp_repo("main");
+        let p = repo.path();
+        std::fs::write(p.join("a.txt"), "one\n").unwrap();
+        git::test_support::commit_all(p, "a");
+        git::run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
+        std::fs::write(p.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let sid = session(&store, p);
+        let ids: Vec<String> = (1..=3)
+            .map(|line| {
+                let new = NewComment { file_path: "a.txt".into(), side: Side::Modified, start_line: line, end_line: line, body: "why?".into() };
+                comments::add(&store, &sid, p, "main", &new, &crate::review::Range::All).unwrap().id
+            })
+            .collect();
+        let prepared = prepare(&store, &sid, p, ("feat", "main"), None, false).unwrap();
+        mark_sent(&store, &prepared).unwrap();
+        record(&store, &sid, &prepared).unwrap();
+        turn_started(&store, &sid, &prepared.text).unwrap();
+        let store = Arc::new(Mutex::new(store));
+        let events: Arc<Mutex<Vec<AppEvent>>> = Arc::default();
+        let sink = events.clone();
+        let tool = reply_tool(store.clone(), Arc::new(move |e| sink.lock().unwrap().push(e)), &sid);
+        (repo, store, sid, ids, tool, events)
+    }
+
+    #[test]
+    fn the_reply_permission_name_matches_the_served_tool() {
+        let (_repo, _store, _sid, _ids, tool, _events) = replying();
+        assert_eq!(REPLY_PERMISSION_NAME, format!("mcp__{}__{}", crate::mcp::SERVER_NAME, tool.name));
+    }
+
+    #[test]
+    fn tool_replies_show_at_once_and_address_their_comments_when_the_turn_ends() {
+        let (_repo, store, sid, ids, tool, events) = replying();
+        let get = |id: &str| store.lock().unwrap().get_comment(id).unwrap();
+        let body = "Kept it.\n\n```rust\nlet x = 1;\n```";
+        let said = (tool.call)(&json!({ "replies": [{ "id": "C1", "body": body }, { "id": " c2 ", "body": "Done." }] }));
+        assert_eq!(said.unwrap(), "Saved your replies to C1, C2. The user reads them in the comments' threads.");
+        // In the thread as written, but the comment isn't addressed until the turn ends.
+        assert_eq!(get(&ids[0]).thread.iter().map(|m| (m.author.as_str(), m.body.as_str())).collect::<Vec<_>>(), [("agent", body)]);
+        assert_eq!(get(&ids[0]).status, "submitted");
+        let names: Vec<_> = events.lock().unwrap().iter().map(|e| (e.name, e.payload.clone())).collect();
+        assert_eq!(names, [("review-reply", json!({ "sessionId": sid }))]);
+
+        turn_ended(&store.lock().unwrap(), &sid, None).unwrap();
+        let state = |id: &str| (get(id).status, get(id).missed_reply);
+        assert_eq!(state(&ids[0]), ("addressed".to_string(), false));
+        assert_eq!(state(&ids[1]), ("addressed".to_string(), false));
+        assert_eq!(state(&ids[2]), ("submitted".to_string(), true), "asked about and not answered");
+
+        // A later reply clears the mark, and the next turn's end addresses it.
+        (tool.call)(&json!({ "replies": [{ "id": "C3", "body": "Late." }] })).unwrap();
+        assert_eq!(state(&ids[2]), ("submitted".to_string(), false));
+        turn_ended(&store.lock().unwrap(), &sid, Some("no block")).unwrap();
+        assert_eq!(state(&ids[2]), ("addressed".to_string(), false));
+        // A second reply is added to the thread.
+        (tool.call)(&json!({ "replies": [{ "id": "C1", "body": "And more." }] })).unwrap();
+        assert_eq!(get(&ids[0]).thread.len(), 2);
+    }
+
+    #[test]
+    fn a_user_message_after_the_agents_reply_waits_for_a_new_one() {
+        let (_repo, store, sid, ids, tool, _events) = replying();
+        (tool.call)(&json!({ "replies": [{ "id": "C1", "body": "Done." }] })).unwrap();
+        store.lock().unwrap().add_thread_message(&ids[0], "user", "Not quite.").unwrap();
+        turn_ended(&store.lock().unwrap(), &sid, None).unwrap();
+        assert_eq!(store.lock().unwrap().get_comment(&ids[0]).unwrap().status, "submitted");
+    }
+
+    #[test]
+    fn a_bad_reply_call_saves_nothing_and_says_what_to_fix() {
+        let (_repo, store, _sid, ids, tool, events) = replying();
+        store.lock().unwrap().resolve_comment(&ids[2]).unwrap();
+        let problem = |args: Value| (tool.call)(&args).unwrap_err();
+        let said = problem(json!({ "replies": [
+            { "id": "C1", "body": "Fine." },
+            { "id": "C2", "body": "  " },
+            { "id": "C3", "body": "Resolved already." },
+            { "id": "C9", "body": "No such comment." },
+            { "id": "C1", "body": "Twice." },
+            { "body": "No ID." }
+        ] }));
+        assert_eq!(
+            said,
+            "Nothing was saved. Fix this and call again with every reply:\n\
+             C2: the reply is empty\n\
+             C3 isn't a review comment waiting for an answer in this session (no such ID, or it's resolved)\n\
+             C9 isn't a review comment waiting for an answer in this session (no such ID, or it's resolved)\n\
+             C1 appears more than once: put your whole answer in one reply\n\
+             reply 6 has no id"
+        );
+        assert!(problem(json!({ "replies": [] })).ends_with("replies must be a list with at least one reply"));
+        assert!(problem(json!({})).ends_with("replies must be a list with at least one reply"));
+        assert!(ids.iter().all(|id| store.lock().unwrap().get_comment(id).unwrap().thread.is_empty()));
+        assert!(events.lock().unwrap().is_empty());
     }
 }

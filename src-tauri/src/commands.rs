@@ -11,6 +11,7 @@ use tauri::State;
 
 use crate::attention::{self, AttentionItem};
 use crate::hooks::{HookReceiver, HookTracker, TranscriptTail};
+use crate::mcp::Tool;
 use crate::outbox::{Courier, Outgoing};
 use crate::error::{AppError, AppResult};
 use crate::sessions::{self, AppEvent, Update, status};
@@ -933,6 +934,17 @@ fn system_prompt(is_pm: bool, scratch: &Path) -> String {
     parts.join("\n\n")
 }
 
+/// The app's tools for a session, and the permission rules that let it call them without
+/// a prompt. Only the project manager stages sessions, and the user approves each one;
+/// feature sessions answer reviews, which shouldn't stop for a prompt per reply.
+fn app_tools(session: &Session, store: &Arc<Mutex<Store>>, emit: &sessions::Emitter) -> (Vec<Tool>, &'static [&'static str]) {
+    if pm::is_pm(session) {
+        (vec![staged::tool(store.clone(), emit.clone(), &session.repo_id)], &[])
+    } else {
+        (vec![reviews::reply_tool(store.clone(), emit.clone(), &session.id)], &[reviews::REPLY_PERMISSION_NAME])
+    }
+}
+
 /// Runs the session's agent interactively in a terminal of `cols` x `rows`, resuming
 /// its conversation if it has one. One terminal per session, so only one process talks
 /// to the conversation.
@@ -966,21 +978,21 @@ pub fn open_terminal(
     };
     let is_pm = pm::is_pm(&session);
     let scratch = scratchpad::ensure(Path::new(&session.worktree_path))?;
-    let settings = hooks.settings_file(&session_id)?;
+    let (tools, allow) = app_tools(&session, store.inner(), emitter.inner());
+    let settings = hooks.settings_file(&session_id, allow)?;
     let prompt_file = settings.with_file_name(format!("{session_id}.prompt.md"));
     std::fs::write(&prompt_file, system_prompt(is_pm, &scratch))?;
     // The project manager plans in the backlog, so only feature sessions get the planning
     // skills; and only if they were installed.
     let plugin_dir = Some(plugin.dir.as_path()).filter(|dir| !is_pm && dir.is_dir());
-    // Only the project manager stages sessions, so only it gets the app's tools.
-    let mcp_config = if is_pm { Some(hooks.mcp_config_file(&session_id)?) } else { None };
+    let mcp_config = hooks.mcp_config_file(&session_id)?;
     let spec = launch::LaunchSpec {
         claude_session_id: &session.claude_session_id,
         permission_mode: &session.working_mode,
         resume: session.conversation_started || has_conversation(&session.claude_session_id),
         system_prompt_file: &prompt_file,
         plugin_dir,
-        mcp_config: mcp_config.as_deref(),
+        mcp_config: Some(&mcp_config),
         first_message: session.first_message.as_deref(),
         config_dir: chosen.as_deref(),
     };
@@ -1048,10 +1060,7 @@ pub fn open_terminal(
             relay(updates, ready, busy);
         });
     }
-    if is_pm {
-        let stage = staged::tool(store.inner().clone(), emitter.inner().clone(), &session.repo_id);
-        hooks.serve_tools(&session_id, vec![stage]);
-    }
+    hooks.serve_tools(&session_id, tools);
 
     let store = store.inner().clone();
     let receiver = hooks.inner().clone();
@@ -1200,6 +1209,33 @@ mod tests {
         assert!(pm_text.starts_with(pm::SYSTEM_PROMPT), "{pm_text}");
         assert!(!pm_text.contains("agent-studio:plan") && !pm_text.contains("[CODE REVIEW"));
         assert!(pm_text.contains(r"C:\repo\wt\.claude\scratchpad"));
+    }
+
+    #[test]
+    fn feature_sessions_reply_to_reviews_without_a_prompt_and_the_project_manager_stages() {
+        let store = new_store();
+        let emit: sessions::Emitter = Arc::new(|_| {});
+        let (feature, pm_session) = {
+            let s = store.lock().unwrap();
+            let repo = s.insert_repository("C:\\r", "r", "main").unwrap();
+            let new = |branch, worktree_path| NewSession {
+                repo_id: &repo.id,
+                title: "t",
+                branch_name: branch,
+                base_branch: "main",
+                worktree_path,
+                status: "IDLE",
+                working_mode: "auto",
+                copied_files: &[],
+            };
+            (s.insert_session(&new("feat", "C:\\r-feat")).unwrap(), s.insert_pm_session(&new("main", "C:\\r")).unwrap())
+        };
+        let names = |tools: &[Tool]| tools.iter().map(|t| t.name).collect::<Vec<_>>();
+        let (tools, allow) = app_tools(&feature, &store, &emit);
+        assert_eq!((names(&tools), allow), (vec!["reply_to_review"], &["mcp__agent-studio__reply_to_review"][..]));
+        // The user approves each staged session, so its tool still asks.
+        let (tools, allow) = app_tools(&pm_session, &store, &emit);
+        assert_eq!((names(&tools), allow), (vec!["stage_session"], &[][..]));
     }
 
     /// A command without `async` runs on the main thread, and the window stops
