@@ -38,6 +38,7 @@
 - [ ] [#50: Let the agent annotate its changes for review through MCP tools](#task-50)
 - [ ] [#51: Theming pass: a modern, rounded look](#task-51)
 - [ ] [#52: Make the review screen fast](#task-52)
+- [ ] [#53: Merge a session's branch into main from the app](#task-53)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -159,7 +160,7 @@ To verify first: that `ask` rules still prompt in `auto` mode, and whether a `pr
 * **Status:** TODO
 * **Created:** 2026-12-09
 * **Epic:** #4
-* **Description:** From design doc §10: choose squash or a merge commit per repository when merging a session.
+* **Description:** From design doc §10: choose squash or a merge commit per repository when merging a session. Depends on #53 (the Merge action itself).
 
 <a id="task-13"></a>
 ### #13: Sync .claude changes from a worktree back to the main checkout
@@ -717,6 +718,21 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 **Measure before changing anything.** Ask the user which part is slow: opening a review, switching files, scrolling a large diff, typing or saving a comment, or something else. Then profile that path (browser devtools performance trace in the dev app, run by the user; Rust-side timings for the git calls behind it).
 **Known so far:** `ReviewView.vue` uses a single `DiffView.vue` (one Monaco diff editor) and swaps models in per file, so it isn't the one-editor-per-file problem. Candidates to check, not conclusions: git calls per file switch (diff and file contents fetched on demand?), model creation and disposal per switch, inline comment view zones being rebuilt, Vue reactivity over large diff data, and the file tree with many files.
 **Done when** the slow path the user named feels comparable to VS Code's, with a before/after measurement recorded in the task.
+
+<a id="task-53"></a>
+### #53: Merge a session's branch into main from the app
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Epic:** #4
+* **Description:** A Merge action on a session, as design doc §5.7 describes. It was never built, but CLAUDE.md:63, the ship-slice skill and backlog.md's skills note already point agents and the user to it.
+Steps:
+1. **Pre-checks:** the session is idle (no turn running), its worktree has no uncommitted changes, and the main checkout is clean and has the base branch checked out. A failed check says which one failed and changes nothing.
+2. **Update the branch:** rebase it onto the current base in its worktree. If that conflicts, abort the rebase, create an ERROR attention item, and offer "Ask agent to rebase and resolve", which goes into the session's terminal through the outbox and is labelled as coming from the app.
+3. **Merge:** `git merge --ff-only <branch>` in the main checkout.
+4. **Teardown:** reuse remove_session (worktree remove + prune, with the option to delete the branch). Keep the session record with status MERGED (the type already has that status) instead of deleting it.
+Out of scope: updating main from origin first (step 1 of CLAUDE.md's branching flow), pushing, rerunning tests after the rebase, and squash or merge-commit strategies (#12). Discard already exists as Remove session.
+Tests: Rust tests on throwaway repos (git::test_support::temp_repo) for the happy path, each failed pre-check, and a rebase conflict that leaves the branch and worktree as they were.
+Once this ships, check that the wording in CLAUDE.md:63 and ship-slice/SKILL.md:37 matches what was built.
 
 ## Epics
 
