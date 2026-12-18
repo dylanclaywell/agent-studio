@@ -41,6 +41,7 @@
 - [ ] [#56: Quick-ask assistant panel on the review screen](#task-56)
 - [ ] [#57: Ask threads on diff lines, with Turn into comment](#task-57)
 - [ ] [#58: Unread replies: attention item when a turn ends without changes](#task-58)
+- [ ] [#60: Theme customizer](#task-60)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -878,6 +879,14 @@ Tests: Rust tests for create on IDLE, no create on NEEDS_REVIEW, resolve on new 
 - Other threads on the file keep their scroll positions.
 - A Vitest test covers the save-and-restore logic. Pull it into a small helper if that makes it testable outside Monaco.
 - The user checks it in the running app with a long thread while the agent replies.
+
+<a id="task-60"></a>
+### #60: Theme customizer
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Description:** A full theme customizer in Settings: let the user adjust the app's colors (surfaces, text, accent, status colors) and possibly radius and density, beyond today's light/dark mode and accent setting.
+**Depends on:** #51, which defines the design values as named CSS variables in `src/style.css`, grouped so a customizer can override them at runtime on `:root` without touching components. The Monaco and terminal themes are built from `src/palette.ts`, so a customizer must also feed those.
+**Open questions:** presets vs free editing; import/export of themes; whether radius and density are part of it.
 
 ## Epics
 
