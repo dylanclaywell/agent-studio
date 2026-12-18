@@ -598,18 +598,23 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 **Decided:**
 - A configuration is a name and any number of run commands, started together. One of the repository's configurations is the default.
 - Named configurations were chosen over a "Starts with Run" checkbox on each command: more to build, but each set of commands starts with one click.
+- Each configuration owns its commands: there is no shared list to pick from. A command wanted in two configurations is typed in both.
+- A running command is identified by its configuration and its name, so "API" in two configurations is two separate runs, each with its own tab. Tabs read "API (Dev)", show a tooltip with the configuration, command, folder and status, and shrink to a minimum width with an ellipsis.
+- Starting a configuration leaves running commands alone, including other configurations', and starts only what isn't running. Two configurations that use the same port need the first one stopped by hand.
+- Removing the default makes the first remaining configuration the default.
+- Configuration names are unique within a repository, ignoring case (#47 has agents choose one by name).
+- The Run commands dialog has a section per configuration, with its name and its own commands, and a dropdown choosing the default.
+- With no configurations or an empty default, Run starts nothing and says what to set up. Empty configurations can be saved.
+- The Run panel lists only commands that were started. Starting a configuration selects its first command that wasn't running.
+- The chevron is hidden with fewer than two configurations.
+- Existing repositories' commands become one configuration named "Dev", the default.
 **Wanted:**
 - Clicking Run starts the default configuration in the Run panel below the terminal. Its tooltip names the configuration and lists its commands.
 - The chevron opens a menu of all the repository's configurations, the default marked; choosing one starts it. It doesn't change the default.
 - Configurations are added, renamed, reordered and removed in the Run commands dialog on the repository's page, which also sets the default.
-- Existing repositories behave as before: their current commands become one configuration, the default.
-- The Run panel shows and starts only what was asked for. Stop, Restart and Stop all otherwise work as now.
-**To decide when planning:**
-- Whether configurations share commands. Recommended: the repository keeps one list of commands and a configuration picks from it, so a command used in two configurations is defined once and is the same tab in the panel. If each configuration had its own commands, two could use the same name for different things, and running commands are identified by session and name.
-- What starting a configuration does to commands already running from another one. Recommended: leave them running, as Run does today, and start only what isn't running. Two configurations that use the same port would then need the first one stopped by hand.
-- What happens when the default is removed. Recommended: the first remaining configuration becomes the default.
-**Where it is now:** `start_runs` in `commands.rs` starts every command of the repository, and would take a configuration; `restart_run` starts a single one by name. Commands are stored in the `run_commands` table and replaced as a whole on save (`set_run_commands` in `store.rs`). The button is in `TerminalView.vue`, the panel in `RunPanel.vue` (`startAll`), the editor in `RunCommandsDialog.vue`. `OpenMenu.vue` has the menu behavior to reuse. Needs a migration, so watch for another branch adding the same migration number.
-**Tests:** Rust tests for the migration (existing commands end up in one default configuration), for storing configurations, and for starting only the chosen one's commands; Vitest for the menu and the dialog's editing logic.
+- Stop, Restart and Stop all otherwise work as now.
+**Plan:** .claude/specs/45-run-configurations.md in the feat/45-run-configurations worktree, in four slices: storage and starting the default (done), runs keyed by configuration with only started ones in the panel, the dialog, the split button.
+**Tests:** Rust tests for the migration, for storing configurations, and for starting only the chosen one's commands; Vitest for the menu and the dialog's editing logic.
 Relates to #46 (header buttons colliding): the split button makes the terminal header slightly wider.
 
 <a id="task-46"></a>
