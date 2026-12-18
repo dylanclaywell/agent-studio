@@ -61,6 +61,20 @@ it("marks what is on", async () => {
   ]);
 });
 
+it("notes an item without marking it as on", async () => {
+  const items = [{ label: "Dev", title: "Start Dev", icon: Info, note: "default", run }];
+  await mount({ items });
+  expect(entries()[0].getAttribute("role")).toBe("menuitem");
+  expect(entries()[0].textContent?.replace(/\s+/g, " ").trim()).toBe("Dev default");
+});
+
+it("shows only a chevron as the second half of a split button, keeping its name for screen readers", async () => {
+  await mount({ split: true, label: "Run configurations" });
+  expect(button().querySelector(".sr-only")?.textContent).toBe("Run configurations");
+  expect(button().querySelectorAll("svg")).toHaveLength(1);
+  expect(entries()).toHaveLength(3);
+});
+
 it("keeps its name when it shows only the icon, and shows a badge", async () => {
   await mount({ iconOnly: true, badge: { text: "3", title: "3 unanswered" } });
   expect(button().textContent).toContain("More");

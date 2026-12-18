@@ -27,24 +27,38 @@ export function defaultConfiguration(configurations: RunConfiguration[]): RunCon
   return configurations.find((c) => c.isDefault) ?? configurations[0] ?? null;
 }
 
+/** Why starting `config` would start nothing, or null when it has commands. */
+export function nothingToStart(config: RunConfiguration): string | null {
+  if (config.commands.length) return null;
+  return `The run configuration ${config.name} has no commands yet: add them with Run commands on the repository's page`;
+}
+
 /** Why Run would start nothing, or null when it has commands to start. Run never falls
  *  back to other commands than the default configuration's. */
 export function nothingToRun(configurations: RunConfiguration[]): string | null {
   const config = defaultConfiguration(configurations);
   if (!config) return "No run commands yet: set them up with Run commands on the repository's page";
-  if (!config.commands.length) {
-    return `The run configuration ${config.name} has no commands yet: add them with Run commands on the repository's page`;
-  }
-  return null;
+  return nothingToStart(config);
+}
+
+/** What starting `config` does: its commands, or why there's nothing to start. */
+export function startTitle(config: RunConfiguration, folderName: string): string {
+  const nothing = nothingToStart(config);
+  if (nothing) return nothing;
+  const lines = config.commands.map((c) => `${c.name}: ${c.command}${c.folder ? ` (in ${c.folder})` : ""}`);
+  return [`Start ${config.name} in the ${folderName}, each command in its own tab below the agent:`, ...lines].join("\n");
 }
 
 /** The Run button's tooltip: the configuration it will start and its commands, or why
  *  there's nothing to start. */
 export function runButtonTitle(configurations: RunConfiguration[], folderName: string): string {
   const config = defaultConfiguration(configurations);
-  if (!config || !config.commands.length) return nothingToRun(configurations)!;
-  const lines = config.commands.map((c) => `${c.name}: ${c.command}${c.folder ? ` (in ${c.folder})` : ""}`);
-  return [`Start ${config.name} in the ${folderName}, each command in its own tab below the agent:`, ...lines].join("\n");
+  return config ? startTitle(config, folderName) : nothingToRun(configurations)!;
+}
+
+/** Whether Run gets a chevron with a menu of configurations: only when there is a choice. */
+export function hasRunMenu(configurations: RunConfiguration[]): boolean {
+  return configurations.length >= 2;
 }
 
 /** What the Run commands dialog edits: copies of the repository's configurations, the

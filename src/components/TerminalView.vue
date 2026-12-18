@@ -13,7 +13,7 @@ import OutboxBanner from "./OutboxBanner.vue";
 import { ArrowLeft, Ban, Code, Ellipsis, ExternalLink, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
 import HeaderMenu, { type HeaderMenuItem } from "./HeaderMenu.vue";
-import { defaultConfiguration, nothingToRun, runButtonTitle } from "../runCommands";
+import { defaultConfiguration, hasRunMenu, nothingToRun, nothingToStart, runButtonTitle, startTitle } from "../runCommands";
 import { loadRuns, runStates } from "../runs";
 import { attention } from "../attention";
 import type { RunConfiguration } from "../types";
@@ -96,14 +96,21 @@ watch(
   { immediate: true },
 );
 // Their output is in a panel below the terminal (backlog #27). Run opens it and starts the
-// default configuration's commands that aren't running; it stays, collapsible, once any
-// has started.
+// default configuration's commands that aren't running, its chevron any other
+// configuration's; the panel stays, collapsible, once any has started.
 const runPanelOpen = ref(false);
 const runPanel = ref<InstanceType<typeof RunPanel> | null>(null);
 async function runDev() {
   const config = defaultConfiguration(runConfigurations.value);
-  const nothing = nothingToRun(runConfigurations.value);
-  if (!config || nothing) {
+  if (!config) {
+    error.value = nothingToRun(runConfigurations.value);
+    return;
+  }
+  await startConfiguration(config);
+}
+async function startConfiguration(config: RunConfiguration) {
+  const nothing = nothingToStart(config);
+  if (nothing) {
     error.value = nothing;
     return;
   }
@@ -128,6 +135,18 @@ watch(
 );
 
 const folderName = computed(() => (props.session.kind === "pm" ? "checkout" : "worktree"));
+
+// The chevron's menu: every configuration, in order; choosing one starts it and leaves
+// the default alone.
+const runMenuItems = computed<HeaderMenuItem[]>(() =>
+  runConfigurations.value.map((config) => ({
+    label: config.name,
+    title: startTitle(config, folderName.value),
+    icon: Rocket,
+    note: config.isDefault ? "default" : undefined,
+    run: () => void startConfiguration(config),
+  })),
+);
 const openItems = computed<HeaderMenuItem[]>(() => [
   {
     label: "Shell",
@@ -284,13 +303,24 @@ onUnmounted(() => {
       >
         <Play class="size-3.5" /> Start agent
       </button>
-      <button
-        class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
-        :title="runButtonTitle(runConfigurations, folderName)"
-        @click="runDev"
-      >
-        <Rocket class="size-3.5" /> Run
-      </button>
+      <div class="flex shrink-0">
+        <button
+          class="inline-flex items-center gap-1 border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
+          :class="hasRunMenu(runConfigurations) ? 'rounded-l' : 'rounded'"
+          :title="runButtonTitle(runConfigurations, folderName)"
+          @click="runDev"
+        >
+          <Rocket class="size-3.5" /> Run
+        </button>
+        <HeaderMenu
+          v-if="hasRunMenu(runConfigurations)"
+          split
+          label="Run configurations"
+          title="Start another run configuration"
+          :icon="Rocket"
+          :items="runMenuItems"
+        />
+      </div>
       <HeaderMenu
         class="@max-[660px]/header:hidden"
         label="Open"

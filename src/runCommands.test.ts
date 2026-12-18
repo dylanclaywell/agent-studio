@@ -4,9 +4,11 @@ import {
   defaultConfiguration,
   draftConfigurations,
   forSaving,
+  hasRunMenu,
   moved,
   notRunning,
   nothingToRun,
+  nothingToStart,
   relativeFolder,
   repoRuns,
   runButtonTitle,
@@ -18,6 +20,7 @@ import {
   runTabs,
   runTabTitle,
   sameRun,
+  startTitle,
   withConfigurationAdded,
   withDefault,
   withoutBlankRows,
@@ -61,6 +64,17 @@ describe("run commands", () => {
       "Start Dev in the worktree, each command in its own tab below the agent:\nAPI: dotnet watch run (in src/Server)\nClient: pnpm dev",
     );
     expect(runButtonTitle([], "checkout")).toMatch(/^No run commands yet/);
+  });
+
+  it("describe starting any configuration, and offer a menu only when there is a choice", () => {
+    expect(startTitle(unit, "checkout")).toBe(
+      "Start Unit in the checkout, each command in its own tab below the agent:\nTests: pnpm vitest (in web)",
+    );
+    const empty = { name: "Later", isDefault: false, commands: [] };
+    expect(nothingToStart(unit)).toBeNull();
+    expect(startTitle(empty, "worktree")).toBe(nothingToStart(empty));
+    expect(nothingToStart(empty)).toMatch(/^The run configuration Later has no commands yet/);
+    expect([[], [dev], [dev, unit]].map(hasRunMenu)).toEqual([false, false, true]);
   });
 
   it("start the default configuration, or the first when none is marked", () => {

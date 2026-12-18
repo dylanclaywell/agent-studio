@@ -15,12 +15,22 @@ vi.mock("../terminals", () => ({
   }),
 }));
 const called = vi.fn();
+/** What an API call returns, by name; an empty list otherwise. */
+const results = new Map<string, unknown>();
 vi.mock("../api", () => ({
-  api: new Proxy({}, { get: (_, name) => async () => (called(name), []) }),
+  api: new Proxy({}, { get: (_, name) => async () => (called(name), results.get(name as string) ?? []) }),
   errorMessage: (e: unknown) => String(e),
 }));
 vi.mock("./OutboxBanner.vue", () => ({ default: { render: () => null } }));
-vi.mock("./RunPanel.vue", () => ({ default: { render: () => null } }));
+const startRuns = vi.fn();
+vi.mock("./RunPanel.vue", () => ({
+  default: {
+    setup(_: unknown, { expose }: { expose: (e: object) => void }) {
+      expose({ start: startRuns });
+      return () => null;
+    },
+  },
+}));
 
 const { default: TerminalView } = await import("./TerminalView.vue");
 const session = { id: "s", repoId: "r", kind: "feature", branchName: "b", status: "IDLE" } as Session;
@@ -32,6 +42,8 @@ function mount() {
 }
 beforeEach(() => focus.mockClear());
 afterEach(() => {
+  results.clear();
+  startRuns.mockClear();
   app.unmount();
   document.body.innerHTML = "";
 });
@@ -86,4 +98,30 @@ it("names every header button and explains it in a tooltip", () => {
     "Sessions", "Agent", "Review", "End agent", "Run", "Open", "Plan", "Info", "More",
   ]);
   expect(buttons.filter((b) => !b.title)).toEqual([]);
+});
+
+const dev = { name: "Dev", isDefault: true, commands: [{ name: "API", folder: "", command: "dotnet run" }] };
+const install = { name: "Install", isDefault: false, commands: [{ name: "Restore", folder: "", command: "pnpm i" }] };
+const settle = () => new Promise((r) => setTimeout(r));
+
+it("lists the run configurations beside Run, the default marked, and starts the one chosen", async () => {
+  results.set("listRunConfigurations", [install, dev]);
+  mount();
+  await settle();
+  const items = await openMenu("Run configurations");
+  expect(items.map((e) => e.textContent?.replace(/\s+/g, " ").trim())).toEqual(["Install", "Dev default"]);
+  expect(items[0].title).toMatch(/^Start Install in the worktree/);
+  items[0].click();
+  await settle();
+  expect(startRuns).toHaveBeenCalledWith(install);
+});
+
+it("has no chevron beside Run with fewer than two configurations", async () => {
+  results.set("listRunConfigurations", [dev]);
+  mount();
+  await settle();
+  expect(document.querySelector("header [aria-haspopup=menu][title^='Start another']")).toBeNull();
+  [...document.querySelectorAll<HTMLElement>("header button")].find((b) => b.textContent?.trim() === "Run")!.click();
+  await settle();
+  expect(startRuns).toHaveBeenCalledWith(dev);
 });
