@@ -149,15 +149,15 @@ onUnmounted(() => {
 
 function dot(t: RunTab): string {
   const state = t.state;
-  if (state?.status === "running") return "bg-green-500";
-  if (runFailed(state)) return "bg-red-500";
-  return "bg-ink-400";
+  if (state?.status === "running") return "bg-ok";
+  if (runFailed(state)) return "bg-danger";
+  return "bg-fg-3";
 }
 </script>
 
 <template>
   <div
-    class="flex min-h-0 shrink-0 flex-col border-t border-ink-200 dark:border-ink-800"
+    class="flex min-h-0 shrink-0 flex-col border-t border-line"
     :class="runPanelExpanded ? 'max-h-[75%]' : ''"
     :style="runPanelExpanded ? { height: `${height.width.value}px` } : undefined"
   >
@@ -169,14 +169,14 @@ function dot(t: RunTab): string {
       @commit="height.save"
     />
     <section class="flex min-h-0 flex-1 flex-col">
-      <div class="flex items-center gap-1 px-2 py-1" :class="runPanelExpanded ? 'border-b border-ink-200 dark:border-ink-800' : ''">
+      <div class="flex items-center gap-1 px-2.5 py-1.5">
         <!-- The tabs give way first: each shrinks to its minimum, its label cut short (the tooltip has it whole). -->
         <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           <button
             v-for="t in tabs"
             :key="runKey(t)"
-            class="inline-flex min-w-16 items-center gap-1.5 rounded px-2 py-0.5 text-xs"
-            :class="runPanelExpanded && runKey(t) === (tab && runKey(tab)) ? 'bg-ink-100 dark:bg-ink-800' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+            class="inline-flex h-6 min-w-16 items-center gap-1.5 rounded-chip px-2 text-xs"
+            :class="runPanelExpanded && runKey(t) === (tab && runKey(tab)) ? 'bg-selected font-medium text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg'"
             :title="runTabTitle(t)"
             @click="select(t)"
           >
@@ -185,12 +185,12 @@ function dot(t: RunTab): string {
           </button>
         </div>
         <template v-if="tab">
-          <span class="shrink-0 text-xs text-ink-500" :class="runFailed(tab.state) ? 'text-red-600 dark:text-red-400' : ''">
+          <span class="mr-1 shrink-0 text-xs" :class="runFailed(tab.state) ? 'text-danger' : 'text-fg-3'">
             {{ tab.state ? runStatusLabel(tab.state) : "Starting…" }}
           </span>
           <button
             v-if="tab.state?.status === 'running'"
-            class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+            class="btn btn-sm btn-outline"
             :disabled="busy.has(runKey(tab))"
             title="Ctrl+C, then end whatever is still running after a few seconds"
             @click="stop(tab)"
@@ -199,7 +199,7 @@ function dot(t: RunTab): string {
           </button>
           <button
             v-if="tab.command && tab.state"
-            class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+            class="btn btn-sm btn-outline"
             :disabled="busy.has(runKey(tab))"
             :title="tab.state.status === 'running' ? 'Stop it and start it again' : 'Start it'"
             @click="restart(tab)"
@@ -209,7 +209,7 @@ function dot(t: RunTab): string {
         </template>
         <button
           v-if="running.length"
-          class="inline-flex shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-0.5 text-xs hover:bg-ink-100 disabled:opacity-40 dark:border-ink-700 dark:hover:bg-ink-800"
+          class="btn btn-sm btn-outline"
           :disabled="running.every((t) => busy.has(runKey(t)))"
           :title="`Stop every running command of this session (${running.map(runLabel).join(', ')}): Ctrl+C, then end whatever is still running after a few seconds`"
           @click="stopAll"
@@ -217,7 +217,7 @@ function dot(t: RunTab): string {
           <Square class="size-3" /> Stop all
         </button>
         <button
-          class="shrink-0 rounded p-1 hover:bg-ink-100 dark:hover:bg-ink-800"
+          class="btn btn-sm btn-icon"
           :title="runPanelExpanded ? 'Collapse to the tabs; the commands keep running' : 'Show the output'"
           @click="runPanelExpanded = !runPanelExpanded"
         >
@@ -225,12 +225,12 @@ function dot(t: RunTab): string {
           <ChevronUp v-else class="size-3.5" />
         </button>
       </div>
-      <p v-if="error" class="px-3 py-1 text-xs text-red-600 dark:text-red-400">{{ error }}</p>
-      <p v-if="runPanelExpanded && !tabs.length" class="px-3 py-2 text-xs text-ink-500">
+      <p v-if="error" class="px-3 py-1 text-xs text-danger">{{ error }}</p>
+      <p v-if="runPanelExpanded && !tabs.length" class="px-3 py-2 text-xs text-fg-3">
         Nothing has started in this session yet.
       </p>
       <!-- Hidden, not removed, when collapsed: the terminal stays attached and keeps its size. -->
-      <div v-show="runPanelExpanded" class="min-h-0 flex-1 bg-term p-2">
+      <div v-show="runPanelExpanded" class="mx-2.5 mb-2.5 min-h-0 flex-1 overflow-hidden rounded-card bg-term p-2 dark:m-0 dark:rounded-none">
         <div ref="container" class="h-full w-full" />
       </div>
     </section>

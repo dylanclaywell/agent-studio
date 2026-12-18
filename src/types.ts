@@ -75,6 +75,11 @@ export interface Session {
   firstMessage: string | null;
 }
 
+/** A status as words: "NEEDS_REVIEW" shows as "needs review". */
+export function statusWords(status: SessionStatus): string {
+  return status.toLowerCase().replace(/_/g, " ");
+}
+
 /** What a session is called: its branch, or "Project manager". */
 export function sessionName(s: Session): string {
   return s.kind === "pm" ? "Project manager" : s.branchName;

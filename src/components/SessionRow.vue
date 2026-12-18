@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { progressLine, progressPercent } from "../plan";
-import { modeLabel, sessionName, type Session, type SessionStatus, type SliceProgress } from "../types";
+import { modeLabel, sessionName, statusWords, type Session, type SessionStatus, type SliceProgress } from "../types";
 import type { AttentionItem, AttentionKind } from "../events";
 import { Bot, FolderOpen, GitCompare, SquareTerminal, Trash2 } from "@lucide/vue";
 
@@ -53,8 +53,7 @@ const reviewReady = computed(() => props.items.some((i) => i.kind === "REVIEW_RE
 const working = computed(() => props.session.status === "RUNNING" || props.session.status === "PLANNING");
 /** The pill's colour: the most urgent item waiting, or else the status's own. */
 const pillTone = computed(() => urgent.value?.tone ?? STATUS_TONES[props.session.status]);
-/** The status as words: "NEEDS_REVIEW" shows as "needs review". */
-const statusLabel = computed(() => props.session.status.toLowerCase().replace(/_/g, " "));
+const statusLabel = computed(() => statusWords(props.session.status));
 </script>
 
 <template>

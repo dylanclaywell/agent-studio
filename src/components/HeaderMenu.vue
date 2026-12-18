@@ -16,7 +16,7 @@ export interface HeaderMenuItem {
   run: () => void;
 }
 
-/** Items of which exactly one is on, shown together under a heading. */
+/** Items of which at most one is on, shown together under a heading as radio items. */
 export interface HeaderMenuChoice {
   label: string;
   items: HeaderMenuItem[];
@@ -31,6 +31,8 @@ defineProps<{
   items: HeaderMenuItem[];
   /** Shown above the items. */
   choices?: HeaderMenuChoice[];
+  /** A heading over the items, for a menu that also has choices. */
+  itemsLabel?: string;
   /** Classes for the label, such as when to hide it. */
   labelClass?: string;
   /** Shows only the icon, without the label or the chevron. */
@@ -133,6 +135,7 @@ function choose(item: HeaderMenuItem) {
           {{ item.label }}
         </button>
       </div>
+      <p v-if="itemsLabel" class="px-2.5 py-1 text-[11px] text-fg-3" aria-hidden="true">{{ itemsLabel }}</p>
       <button
         v-for="item in items"
         :key="item.label"

@@ -124,34 +124,34 @@ function where(c: ReviewComment): string {
 </script>
 
 <template>
-  <div class="conversation min-h-0 flex-1 overflow-y-auto px-6 py-4">
+  <div class="conversation min-h-0 flex-1 overflow-y-auto px-5 py-4">
     <div class="mb-4 flex max-w-5xl items-center gap-3">
-      <div class="flex shrink-0 overflow-hidden rounded border border-ink-300 text-xs dark:border-ink-700">
+      <div class="seg shrink-0">
         <button
           v-for="f in (['open', 'all'] as const)"
           :key="f"
-          class="px-2 py-1"
-          :class="filter === f ? 'bg-ink-200 dark:bg-ink-700' : 'hover:bg-ink-100 dark:hover:bg-ink-800'"
+          class="hover:text-fg"
+          :aria-pressed="filter === f"
           :title="f === 'open' ? 'Hide resolved threads' : 'Show resolved threads too'"
           @click="filter = f"
         >
           {{ f === "open" ? "Open" : "All" }}
         </button>
       </div>
-      <p v-if="missed.length" class="text-xs text-amber-700 dark:text-amber-400">
+      <p v-if="missed.length" class="text-xs text-warn">
         {{ missed.length }} thread{{ missed.length === 1 ? "" : "s" }} the agent's turn ended without answering.
         <button class="underline" @click="emit('openTerminal')">Look in the Agent tab</button>
       </p>
     </div>
-    <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-    <p v-if="!sections.length" class="py-6 text-center text-xs text-ink-500">
+    <p v-if="error" class="mb-3 text-sm text-danger">{{ error }}</p>
+    <p v-if="!sections.length" class="py-6 text-center text-xs text-fg-3">
       No reviews or comments yet. Comment on lines in Files, then submit a review.
     </p>
     <section v-for="s in sections" :key="s.key" class="mb-8 max-w-5xl">
-      <header class="flex items-baseline gap-2 border-b border-ink-200 pb-1 dark:border-ink-800">
-        <h2 class="text-sm font-semibold">{{ s.title }}</h2>
-        <span v-if="s.at" class="text-xs text-ink-500" :title="new Date(s.at).toLocaleString()">{{ timeAgo(s.at) }}</span>
-        <span class="text-xs text-ink-500">
+      <header class="flex items-baseline gap-2 border-b border-line pb-1.5">
+        <h2 class="font-display text-sm font-semibold">{{ s.title }}</h2>
+        <span v-if="s.at" class="text-xs text-fg-3" :title="new Date(s.at).toLocaleString()">{{ timeAgo(s.at) }}</span>
+        <span class="text-xs text-fg-3">
           · {{ s.threads.length + s.hidden }} comment{{ s.threads.length + s.hidden === 1 ? "" : "s" }}
           <template v-if="s.hidden">({{ s.hidden }} resolved, hidden)</template>
         </span>
@@ -160,26 +160,26 @@ function where(c: ReviewComment): string {
 
       <div v-for="c in s.threads" :key="c.id" class="mt-4">
         <div class="mb-1 flex items-center gap-2 text-xs">
-          <span v-if="c.label" class="font-mono text-ink-500">{{ c.label }}</span>
+          <span v-if="c.label" class="font-mono text-fg-3">{{ c.label }}</span>
           <span class="min-w-0 truncate font-mono" :title="c.filePath">{{ c.filePath }}</span>
-          <span class="shrink-0 text-ink-500">{{ c.outdated ? `was ${where(c)}` : where(c) }}</span>
+          <span class="shrink-0 text-fg-3">{{ c.outdated ? `was ${where(c)}` : where(c) }}</span>
           <span
             v-if="c.outdated"
-            class="shrink-0 rounded bg-ink-100 px-1 text-[10px] text-ink-600 dark:bg-ink-800 dark:text-ink-300"
+            class="pill shrink-0"
             title="Its code isn't in the file any more"
           >
             outdated
           </span>
           <span
             v-if="c.status === 'submitted' && c.missedReply"
-            class="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+            class="pill shrink-0 [--tone:var(--color-warn)]"
             title="The agent's turn ended without replying here; its answer may be in the terminal"
           >
             no reply
           </span>
           <button
             v-if="c.status === 'resolved'"
-            class="ml-auto shrink-0 rounded px-1.5 py-0.5 hover:bg-ink-100 dark:hover:bg-ink-800"
+            class="btn btn-sm ml-auto"
             title="Open this thread again"
             @click="act(() => api.reopenComment(c.id))"
           >
@@ -188,7 +188,7 @@ function where(c: ReviewComment): string {
           <button
             v-if="!c.outdated"
             :class="c.status === 'resolved' ? '' : 'ml-auto'"
-            class="shrink-0 rounded px-1.5 py-0.5 hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800"
+            class="btn btn-sm"
             :disabled="!c.viewLines"
             :title="c.viewLines ? 'Open its file in Files at these lines' : 'Not in the changes shown; pick All changes to see it'"
             @click="emit('showInDiff', c)"
@@ -197,7 +197,7 @@ function where(c: ReviewComment): string {
           </button>
         </div>
         <pre
-          class="mb-1 max-h-40 overflow-auto rounded border border-ink-200 bg-ink-50 px-2 py-1 font-mono text-xs dark:border-ink-800 dark:bg-ink-950"
+          class="mb-1.5 max-h-40 overflow-auto rounded-control border border-line bg-raised px-2.5 py-1.5 font-mono text-xs"
         >{{ c.codeSnippet }}</pre>
         <InlineComposer
           v-if="composer && isComposing(c, 'edit')"
@@ -230,22 +230,23 @@ function where(c: ReviewComment): string {
 
 <style>
 /*
- * The thread cards take their colours from Monaco's theme variables, which are only set
- * inside the editor; out here they'd fall back to light colours. These stand in for them.
+ * The thread cards and the composer take their colours from Monaco's theme variables, which
+ * are only set inside the editor. These stand in for them out here, with the same theme roles
+ * the editor's theme uses (palette.ts), in both modes.
  */
-.dark .conversation {
-  --vscode-editorWidget-background: var(--color-ink-900);
-  --vscode-editorWidget-border: var(--color-ink-700);
-  --vscode-editor-foreground: var(--color-ink-100);
-  --vscode-editor-background: var(--color-ink-950);
-  --vscode-descriptionForeground: var(--color-ink-400);
-  --vscode-input-background: var(--color-ink-950);
-  --vscode-input-border: var(--color-ink-700);
-  --vscode-input-foreground: var(--color-ink-100);
-  --vscode-input-placeholderForeground: var(--color-ink-500);
-  --vscode-focusBorder: rgb(68 147 248);
-  --vscode-textLink-foreground: rgb(68 147 248);
-  --vscode-editorWarning-foreground: rgb(210 153 34);
-  --vscode-errorForeground: rgb(248 113 113);
+.conversation {
+  --vscode-editorWidget-background: var(--color-overlay);
+  --vscode-editorWidget-border: var(--color-line-strong);
+  --vscode-editor-foreground: var(--color-fg);
+  --vscode-editor-background: var(--color-panel);
+  --vscode-descriptionForeground: var(--color-fg-2);
+  --vscode-input-background: var(--color-raised);
+  --vscode-input-border: var(--color-line-strong);
+  --vscode-input-foreground: var(--color-fg);
+  --vscode-input-placeholderForeground: var(--color-fg-3);
+  --vscode-focusBorder: var(--color-accent);
+  --vscode-textLink-foreground: var(--color-run);
+  --vscode-editorWarning-foreground: var(--color-warn);
+  --vscode-errorForeground: var(--color-danger);
 }
 </style>

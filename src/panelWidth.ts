@@ -48,8 +48,8 @@ export function usePanelWidth(spec: PanelWidthSpec): { width: Ref<number>; save:
 }
 
 export const PANEL_WIDTHS = {
-  plan: { key: "agent-studio.width.plan", default: 560, min: 280, max: 1600 },
-  info: { key: "agent-studio.width.info", default: 420, min: 280, max: 1000 },
+  // The agent's side pane, plan or info. Its key is the plan's from before they shared one.
+  side: { key: "agent-studio.width.plan", default: 560, min: 280, max: 1600 },
   backlogDetail: { key: "agent-studio.width.backlogDetail", default: 480, min: 280, max: 1200 },
   reviewFiles: { key: "agent-studio.width.reviewFiles", default: 288, min: 160, max: 800 },
   sidebar: { key: "agent-studio.width.sidebar", default: 256, min: 180, max: 600 },

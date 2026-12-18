@@ -302,7 +302,8 @@ onMounted(async () => {
     <!-- The gap between the sidebar and the pane, which the resize handle straddles. -->
     <div v-if="!sidebarCollapsed" class="w-2 shrink-0" />
 
-    <main v-if="openSession" class="pane flex min-w-0 flex-1 flex-col">
+    <!-- The agent's view draws its own panes, its side panel floating beside it. -->
+    <main v-if="openSession" class="flex min-w-0 flex-1 flex-col" :class="screen.show === 'review' && 'pane'">
       <ReviewView
         v-if="screen.show === 'review'"
         :key="`review-${openSession.id}`"

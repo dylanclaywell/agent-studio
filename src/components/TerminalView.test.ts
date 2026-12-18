@@ -73,18 +73,21 @@ it("offers in More everything that leaves a narrow header", async () => {
   const open = (await openMenu("Open")).map((e) => e.textContent?.trim());
   const more = (await openMenu("More")).map((e) => e.textContent?.trim());
   expect(open).toEqual(["Shell", "VS Code", "Worktree folder", "Scratchpad"]);
-  expect(more).toEqual([...open, "Info"]);
+  expect(more).toEqual(["Plan", "Info", ...open]);
+  const groups = [...document.querySelectorAll("header [role=menu] [role=group]")].map((g) => g.getAttribute("aria-label"));
+  expect(groups).toEqual(["Side panel"]);
 });
 
 it("does from More what the buttons do", async () => {
   mount();
   for (const [i, command] of ["openShell", "openFolderInVsCode", "openSessionFolder", "openScratchpad"].entries()) {
     called.mockClear();
-    (await openMenu("More"))[i].click();
+    (await openMenu("More"))[i + 2].click();
     expect(called).toHaveBeenCalledWith(command);
     await nextTick();
   }
-  const info = async () => (await openMenu("More"))[4];
+  const info = async () => (await openMenu("More"))[1];
+  expect((await info()).getAttribute("role")).toBe("menuitemradio");
   expect((await info()).getAttribute("aria-checked")).toBe("false");
   (await info()).click();
   await nextTick();
@@ -124,4 +127,54 @@ it("has no chevron beside Run with fewer than two configurations", async () => {
   [...document.querySelectorAll<HTMLElement>("header button")].find((b) => b.textContent?.trim() === "Run")!.click();
   await settle();
   expect(startRuns).toHaveBeenCalledWith(dev);
+});
+
+it("marks the open side panel in the Plan and Info switch", async () => {
+  mount();
+  const button = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>("header .seg button")].find((b) => b.textContent?.includes(name))!;
+  expect(button("Info").getAttribute("aria-pressed")).toBe("false");
+  button("Info").click();
+  await nextTick();
+  expect(button("Info").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Plan").getAttribute("aria-pressed")).toBe("false");
+  button("Info").click();
+  await nextTick();
+  expect(button("Info").getAttribute("aria-pressed")).toBe("false");
+});
+
+it("shows the plan and info in one side pane of one width, which Esc closes", async () => {
+  localStorage.setItem("agent-studio.width.plan", "640");
+  mount();
+  const seg = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>("header .seg button")].find((b) => b.textContent?.includes(name))!;
+  const pane = () => document.querySelector<HTMLElement>(".pane.ml-2");
+  seg("Plan").click();
+  await nextTick();
+  expect(pane()!.style.width).toBe("640px");
+  seg("Info").click();
+  await nextTick();
+  expect(pane()!.style.width).toBe("640px");
+  expect(pane()!.textContent).toContain("Info");
+
+  focus.mockClear();
+  const input = document.createElement("input");
+  pane()!.appendChild(input);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await nextTick();
+  expect(pane()).toBeNull();
+  expect(focus).toHaveBeenCalled();
+  localStorage.clear();
+});
+
+it("leaves Esc to a field in the side pane that uses it", async () => {
+  mount();
+  [...document.querySelectorAll<HTMLElement>("header .seg button")].find((b) => b.textContent?.includes("Info"))!.click();
+  await nextTick();
+  const input = document.createElement("input");
+  input.addEventListener("keydown", (e) => e.preventDefault());
+  document.querySelector(".pane.ml-2")!.appendChild(input);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await nextTick();
+  expect(document.querySelector(".pane.ml-2")).not.toBeNull();
 });

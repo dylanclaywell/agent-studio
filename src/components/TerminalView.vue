@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, errorMessage } from "../api";
-import { modeLabel, sessionName, type Session } from "../types";
+import { modeLabel, sessionName, statusWords, type Session } from "../types";
 import { useSpecs } from "../useSpecs";
 import PlanPanel from "./PlanPanel.vue";
 import InfoPanel from "./InfoPanel.vue";
@@ -12,7 +12,7 @@ import { running, sessionTerminal, startTerminal } from "../terminals";
 import OutboxBanner from "./OutboxBanner.vue";
 import { ArrowLeft, Ban, Code, Ellipsis, ExternalLink, FileText, FolderOpen, Info, NotebookPen, Play, Rocket, SquareTerminal } from "@lucide/vue";
 import SessionTabs from "./SessionTabs.vue";
-import HeaderMenu, { type HeaderMenuItem } from "./HeaderMenu.vue";
+import HeaderMenu, { type HeaderMenuChoice, type HeaderMenuItem } from "./HeaderMenu.vue";
 import { defaultConfiguration, hasRunMenu, nothingToRun, nothingToStart, runButtonTitle, startTitle } from "../runCommands";
 import { loadRuns, runStates } from "../runs";
 import { attention } from "../attention";
@@ -50,9 +50,8 @@ function togglePanel(which: "plan" | "info") {
   if (which === "plan") planToggled = true;
   panel.value = panel.value === which ? null : which;
 }
-// Each side panel keeps its own width; the terminal always keeps at least 20rem.
-const planWidth = usePanelWidth(PANEL_WIDTHS.plan);
-const infoWidth = usePanelWidth(PANEL_WIDTHS.info);
+// The plan and info share one side pane and its width; the terminal always keeps at least 20rem.
+const sideWidth = usePanelWidth(PANEL_WIDTHS.side);
 function sidePanelStyle(width: number) {
   return { width: `${width}px`, maxWidth: "calc(100% - 20rem)" };
 }
@@ -68,10 +67,19 @@ watch(panel, (p) => {
   if (p !== "plan" && planFull.value) setPlanFull(false);
 });
 
-function panelButton(which: "plan" | "info") {
-  return panel.value === which
-    ? "border-ink-400 bg-ink-100 dark:border-ink-600 dark:bg-ink-800"
-    : "border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800";
+/** Hides the side pane and gives the keyboard back to the agent. */
+function closePanel() {
+  panel.value = null;
+  sessionTerminal(props.session.id).term.focus();
+}
+// Esc in the side pane steps back: from full size to beside the terminal, then closed. Only
+// keys pressed in the pane: Esc in the terminal is the agent's. A field that uses Esc itself
+// (a rename box) stops it first.
+function onSideKey(e: KeyboardEvent) {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  e.preventDefault();
+  if (planFull.value) setPlanFull(false);
+  else closePanel();
 }
 
 async function report(action: Promise<void>) {
@@ -180,14 +188,17 @@ const openItems = computed<HeaderMenuItem[]>(() => [
 // fit the longest labels with room for the title; adding a button means working them out again.
 const ICON_ONLY = "@max-[890px]/header:sr-only";
 const INFO_TITLE = "Session details and settings files";
-const moreItems = computed<HeaderMenuItem[]>(() => [
-  ...openItems.value,
+const PLAN_TITLE = "Show the spec the agent is working from (.claude/specs/ in the worktree)";
+// A narrow header moves Open and the Plan and Info switch into More, which groups them like
+// the review's: the side pane as a choice (choosing the one shown
+// hides it), then the places to open the folder.
+const moreChoices = computed<HeaderMenuChoice[]>(() => [
   {
-    label: "Info",
-    title: INFO_TITLE,
-    icon: Info,
-    checked: panel.value === "info",
-    run: () => togglePanel("info"),
+    label: "Side panel",
+    items: [
+      { label: "Plan", title: PLAN_TITLE, icon: FileText, checked: panel.value === "plan", run: () => togglePanel("plan") },
+      { label: "Info", title: INFO_TITLE, icon: Info, checked: panel.value === "info", run: () => togglePanel("info") },
+    ],
   },
 ]);
 
@@ -263,148 +274,162 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
-    <!-- Above the content below (isolated, for xterm's own z-indexes), so the menus cover it. -->
-    <div class="@container/header relative z-1 shrink-0">
-    <header
-      class="flex items-center gap-3 border-b border-ink-200 px-6 py-3 @max-[830px]/header:gap-2 @max-[830px]/header:px-3 dark:border-ink-800"
-    >
-      <button
-        class="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-2 py-1 text-sm hover:bg-ink-100 dark:hover:bg-ink-800"
-        title="Back to the sessions list"
-        @click="emit('back')"
+  <!-- Two floating panes: the agent (header, terminal, run commands) and, beside it, the
+       side panel. The plan at full size covers both, keeping the terminal's size. -->
+  <div class="relative flex min-h-0 min-w-0 flex-1">
+    <div class="pane flex min-w-0 flex-1 flex-col">
+      <!-- Above the content below (isolated, for xterm's own z-indexes), so the menus cover it. -->
+      <div class="@container/header relative z-1 shrink-0">
+      <header
+        class="flex items-center gap-2.5 border-b border-line px-4 py-2.5 @max-[830px]/header:gap-2 @max-[830px]/header:px-3"
       >
-        <ArrowLeft class="size-3.5" /> <span :class="ICON_ONLY">Sessions</span>
-      </button>
-      <SessionTabs v-if="session.kind !== 'pm'" current="agent" @review="emit('review')" />
-      <div class="min-w-0 flex-1">
-        <h1 class="truncate text-base font-semibold">{{ sessionName(session) }}</h1>
-        <p class="truncate text-xs text-ink-500">
-          <template v-if="starting">Starting…</template>
-          <template v-else-if="isRunning">
-            {{ session.status }} · {{ mode === "plan" ? "Planning" : modeLabel(mode) }}
-          </template>
-          <template v-else>Agent not running</template>
-        </p>
-      </div>
-      <button
-        v-if="isRunning"
-        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
-        title="End the agent's process. Its conversation is kept and resumes next time."
-        @click="stop"
-      >
-        <Ban class="size-3.5" /> <span :class="ICON_ONLY">End agent</span>
-      </button>
-      <button
-        v-else
-        class="inline-flex shrink-0 items-center gap-1 rounded bg-accent font-medium hover:bg-accent-strong px-2 py-1 text-xs text-accent-ink disabled:opacity-40"
-        :disabled="starting"
-        @click="start"
-      >
-        <Play class="size-3.5" /> Start agent
-      </button>
-      <div class="flex shrink-0">
-        <button
-          class="inline-flex items-center gap-1 border border-ink-300 px-2 py-1 text-xs hover:bg-ink-100 dark:border-ink-700 dark:hover:bg-ink-800"
-          :class="hasRunMenu(runConfigurations) ? 'rounded-l' : 'rounded'"
-          :title="runButtonTitle(runConfigurations, folderName)"
-          @click="runDev"
-        >
-          <Rocket class="size-3.5" /> Run
+        <button class="btn" title="Back to the sessions list" @click="emit('back')">
+          <ArrowLeft class="size-3.5" /> <span :class="ICON_ONLY">Sessions</span>
         </button>
-        <HeaderMenu
-          v-if="hasRunMenu(runConfigurations)"
-          split
-          label="Run configurations"
-          title="Start another run configuration"
-          :icon="Rocket"
-          :items="runMenuItems"
-        />
-      </div>
-      <HeaderMenu
-        class="@max-[660px]/header:hidden"
-        label="Open"
-        :title="`Open the ${folderName} in a shell, VS Code or File Explorer`"
-        :icon="ExternalLink"
-        :label-class="ICON_ONLY"
-        :items="openItems"
-      />
-      <button
-        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs"
-        :class="panelButton('plan')"
-        title="Show the spec the agent is working from (.claude/specs/ in the worktree)"
-        @click="togglePanel('plan')"
-      >
-        <FileText class="size-3.5" /> <span :class="ICON_ONLY">Plan</span><template v-if="spec.specs.value.length"> ({{ spec.specs.value.length }})</template>
-      </button>
-      <button
-        class="inline-flex min-h-6.5 shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs @max-[660px]/header:hidden"
-        :class="panelButton('info')"
-        :title="INFO_TITLE"
-        @click="togglePanel('info')"
-      >
-        <Info class="size-3.5" /> <span :class="ICON_ONLY">Info</span>
-      </button>
-      <HeaderMenu
-        class="@min-[660px]/header:hidden"
-        label="More"
-        title="More: open the folder elsewhere, session info"
-        :icon="Ellipsis"
-        icon-only
-        :items="moreItems"
-      />
-    </header>
-    </div>
-    <p v-if="error" class="px-6 py-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-    <OutboxBanner :session-id="session.id" />
-    <div class="relative isolate flex min-h-0 flex-1">
-      <div class="relative min-h-0 min-w-0 flex-1 bg-term p-2">
-        <div ref="container" class="h-full w-full" />
-        <div
-          v-if="foreign"
-          class="absolute inset-0 z-30 flex items-center justify-center bg-ink-950/80 p-6"
-          role="alertdialog"
-          aria-labelledby="foreign-title"
+        <SessionTabs v-if="session.kind !== 'pm'" current="agent" @review="emit('review')" />
+        <div class="min-w-0 flex-1">
+          <h1 class="truncate font-display text-[15px] leading-tight font-semibold">{{ sessionName(session) }}</h1>
+          <p class="mt-px flex items-center gap-1.5 truncate text-[11.5px] text-fg-3">
+            <template v-if="starting">Starting…</template>
+            <template v-else-if="isRunning">
+              <span
+                v-if="session.status === 'RUNNING' || session.status === 'PLANNING'"
+                class="size-1.5 shrink-0 animate-pulse rounded-full bg-run motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              {{ statusWords(session.status) }} · {{ mode === "plan" ? "Planning" : modeLabel(mode) }}
+            </template>
+            <template v-else>Agent not running</template>
+          </p>
+        </div>
+        <button
+          v-if="isRunning"
+          class="btn btn-sm btn-outline"
+          title="End the agent's process. Its conversation is kept and resumes next time."
+          @click="stop"
         >
-          <div class="max-w-md rounded border border-red-300 bg-white p-4 text-sm dark:border-red-800 dark:bg-ink-900">
-            <h2 id="foreign-title" class="font-semibold text-red-700 dark:text-red-400">
-              This terminal is in another session's conversation
-            </h2>
-            <p class="mt-2">
-              /resume here opened the conversation that belongs to {{ owner }}. Two sessions writing to one
-              conversation can corrupt it, so this terminal takes no input. Restarting this session brings back its
-              own conversation. The other session isn't affected.
-            </p>
-            <button
-              class="mt-3 rounded bg-accent px-3 py-1 text-xs font-medium text-accent-ink hover:bg-accent-strong disabled:opacity-40"
-              :disabled="restarting"
-              @click="restartOwn"
-            >
-              {{ restarting ? "Restarting…" : "Restart this session" }}
-            </button>
+          <Ban class="size-3.5" /> <span :class="ICON_ONLY">End agent</span>
+        </button>
+        <button v-else class="btn btn-sm btn-primary" :disabled="starting" @click="start">
+          <Play class="size-3.5" /> Start agent
+        </button>
+        <!-- Run, with a chevron for the other run configurations when there are any. -->
+        <div class="flex shrink-0">
+          <button
+            class="btn btn-outline [--btn-h:24px] [--btn-px:8px] [--btn-text:11.5px]"
+            :class="hasRunMenu(runConfigurations) ? '[--btn-radius:var(--radius-chip)_0_0_var(--radius-chip)]' : '[--btn-radius:var(--radius-chip)]'"
+            :title="runButtonTitle(runConfigurations, folderName)"
+            @click="runDev"
+          >
+            <Rocket class="size-3.5" /> Run
+          </button>
+          <HeaderMenu
+            v-if="hasRunMenu(runConfigurations)"
+            split
+            label="Run configurations"
+            title="Start another run configuration"
+            :icon="Rocket"
+            :items="runMenuItems"
+          />
+        </div>
+        <HeaderMenu
+          class="@max-[660px]/header:hidden"
+          label="Open"
+          :title="`Open the ${folderName} in a shell, VS Code or File Explorer`"
+          :icon="ExternalLink"
+          :label-class="ICON_ONLY"
+          :items="openItems"
+        />
+        <div class="seg shrink-0 @max-[660px]/header:hidden">
+          <button
+            class="inline-flex items-center gap-1.5 hover:text-fg"
+            :aria-pressed="panel === 'plan'"
+            :title="PLAN_TITLE"
+            @click="togglePanel('plan')"
+          >
+            <FileText class="size-3.5" /> <span :class="ICON_ONLY">Plan</span><template v-if="spec.specs.value.length"> ({{ spec.specs.value.length }})</template>
+          </button>
+          <button
+            class="inline-flex items-center gap-1.5 hover:text-fg"
+            :aria-pressed="panel === 'info'"
+            :title="INFO_TITLE"
+            @click="togglePanel('info')"
+          >
+            <Info class="size-3.5" /> <span :class="ICON_ONLY">Info</span>
+          </button>
+        </div>
+        <HeaderMenu
+          class="@min-[660px]/header:hidden"
+          label="More"
+          title="More: the plan or session info, open the folder elsewhere"
+          :icon="Ellipsis"
+          icon-only
+          :choices="moreChoices"
+          items-label="Open"
+          :items="openItems"
+        />
+      </header>
+      </div>
+      <p v-if="error" class="px-4 py-2 text-sm text-danger">{{ error }}</p>
+      <OutboxBanner :session-id="session.id" />
+      <div class="relative isolate flex min-h-0 flex-1 flex-col">
+        <!-- Full-bleed in dark mode; in light mode an inset rounded block, staying dark. -->
+        <div
+          class="relative m-2.5 min-h-0 flex-1 overflow-hidden rounded-card bg-term p-2 dark:m-0 dark:rounded-none"
+        >
+          <div ref="container" class="h-full w-full" />
+          <div
+            v-if="foreign"
+            class="absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-6 backdrop-blur-[2px]"
+            role="alertdialog"
+            aria-labelledby="foreign-title"
+          >
+            <div class="max-w-md rounded-pane border border-danger/40 bg-overlay p-4 text-sm text-fg shadow-pop">
+              <h2 id="foreign-title" class="font-display font-semibold text-danger">
+                This terminal is in another session's conversation
+              </h2>
+              <p class="mt-2 text-fg-2">
+                /resume here opened the conversation that belongs to {{ owner }}. Two sessions writing to one
+                conversation can corrupt it, so this terminal takes no input. Restarting this session brings back its
+                own conversation. The other session isn't affected.
+              </p>
+              <button class="btn btn-primary mt-3" :disabled="restarting" @click="restartOwn">
+                {{ restarting ? "Restarting…" : "Restart this session" }}
+              </button>
+            </div>
           </div>
         </div>
       </div>
-      <!-- Full size lays the plan over the terminal; this keeps the terminal's size, so the agent isn't resized. -->
-      <div v-if="panel === 'plan' && planFull" class="shrink-0" :style="sidePanelStyle(planWidth.width.value)" />
-      <ResizeHandle
-        v-else-if="panel === 'plan'"
-        v-model="planWidth.width.value"
-        :spec="PANEL_WIDTHS.plan"
-        panel="right"
-        @commit="planWidth.save"
+      <RunPanel
+        v-if="runPanelOpen"
+        ref="runPanel"
+        class="isolate"
+        :session-id="session.id"
+        :configurations="runConfigurations"
       />
-      <ResizeHandle
-        v-else-if="panel === 'info'"
-        v-model="infoWidth.width.value"
-        :spec="PANEL_WIDTHS.info"
-        panel="right"
-        @commit="infoWidth.save"
-      />
+    </div>
+
+    <!-- One side pane, showing the plan or info; they share its width. Full size lays the plan
+         over both panes, and this spacer keeps the terminal's size, so the agent isn't resized. -->
+    <div v-if="panel && planFull" class="ml-2 shrink-0" :style="sidePanelStyle(sideWidth.width.value)" />
+    <ResizeHandle
+      v-else-if="panel"
+      v-model="sideWidth.width.value"
+      class="ml-1 -mr-1"
+      :spec="PANEL_WIDTHS.side"
+      panel="right"
+      @commit="sideWidth.save"
+    />
+    <div
+      v-if="panel"
+      class="pane flex min-h-0 flex-col"
+      :class="planFull ? 'absolute inset-0 z-20' : 'ml-2 shrink-0'"
+      :style="planFull ? undefined : sidePanelStyle(sideWidth.width.value)"
+      @keydown="onSideKey"
+    >
       <PlanPanel
         v-if="panel === 'plan'"
-        :class="planFull ? 'absolute inset-0 z-20' : 'shrink-0'"
-        :style="planFull ? undefined : sidePanelStyle(planWidth.width.value)"
+        class="flex-1"
         :full="planFull"
         :specs="spec.specs.value"
         :selected="spec.selected.value"
@@ -412,23 +437,10 @@ onUnmounted(() => {
         :error="spec.error.value"
         @select="spec.select"
         @refresh="spec.reload"
-        @close="togglePanel('plan')"
+        @close="closePanel"
         @toggle-full="setPlanFull(!planFull)"
       />
-      <InfoPanel
-        v-else-if="panel === 'info'"
-        class="shrink-0"
-        :style="sidePanelStyle(infoWidth.width.value)"
-        :session="session"
-        @close="togglePanel('info')"
-      />
+      <InfoPanel v-else class="flex-1" :session="session" @close="closePanel" />
     </div>
-    <RunPanel
-      v-if="runPanelOpen"
-      ref="runPanel"
-      class="isolate"
-      :session-id="session.id"
-      :configurations="runConfigurations"
-    />
   </div>
 </template>

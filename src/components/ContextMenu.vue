@@ -60,7 +60,7 @@ function choose(item: MenuItem) {
     <div
       ref="root"
       role="menu"
-      class="fixed z-50 min-w-40 rounded border border-ink-200 bg-white py-1 shadow-md dark:border-ink-700 dark:bg-ink-900"
+      class="fixed z-50 min-w-40 rounded-card border border-line-strong bg-overlay p-1 text-fg shadow-pop"
       :style="{ left: `${at.left}px`, top: `${at.top}px` }"
       @contextmenu.prevent
     >
@@ -68,8 +68,8 @@ function choose(item: MenuItem) {
         v-for="item in items"
         :key="item.label"
         role="menuitem"
-        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-ink-100 focus:bg-ink-100 focus:outline-none dark:hover:bg-ink-800 dark:focus:bg-ink-800"
-        :class="item.danger ? 'text-red-600 dark:text-red-400' : ''"
+        class="flex w-full items-center gap-2 rounded-chip px-2.5 py-1.5 text-left text-[12.5px] hover:bg-hover focus:bg-hover focus:outline-none"
+        :class="item.danger ? 'text-danger' : ''"
         @click="choose(item)"
       >
         <component :is="item.icon" v-if="item.icon" class="size-3.5" /> {{ item.label }}
