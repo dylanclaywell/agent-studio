@@ -42,7 +42,6 @@
 - [ ] [#56: Quick-ask assistant panel on the review screen](#task-56)
 - [ ] [#57: Ask threads on diff lines, with Turn into comment](#task-57)
 - [ ] [#58: Unread replies: attention item when a turn ends without changes](#task-58)
-- [ ] [#59: Keep a review thread's scroll position when its comments are redrawn](#task-59)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -62,6 +61,7 @@
 - [x] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [x] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
 - [x] [#52: Make the review screen fast](#task-52)
+- [x] [#59: Keep a review thread's scroll position when its comments are redrawn](#task-59)
 
 ## CLOSED
 
@@ -856,7 +856,7 @@ Tests: Rust tests for create on IDLE, no create on NEEDS_REVIEW, resolve on new 
 
 <a id="task-59"></a>
 ### #59: Keep a review thread's scroll position when its comments are redrawn
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-18
 * **Description:** When a new comment or reply comes in from the agent while a review is open, every thread card scrolls back to the top. If you'd scrolled down a long thread to read it, you lose your place.
 **Cause.** `renderComments()` in `src/components/DiffView.vue` removes every overlay widget and view zone and builds the cards again from `threadCard()`. A card scrolls inside itself (`max-height: 360px; overflow: auto` in `src/threadCard.css`), so each new node starts at `scrollTop = 0`. Any change to `props.comments` triggers this, so an update to one thread resets the scroll in all of them.
