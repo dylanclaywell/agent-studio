@@ -568,14 +568,19 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 **Decided**
 - The tool replaces the block and its parser; they don't run side by side.
 - Replies show in their threads as they arrive, but comments are marked addressed, and the user notified, only when the turn ends.
+- An allow rule for `mcp__agent-studio__reply_to_review` in the per-launch settings file stops the prompt in manual, auto, acceptEdits, dontAsk and bypassPermissions (checked with CLI 2.1.352). Plan mode refuses the tool even with the rule; reviews don't happen while planning, so it's left that way (no `readOnlyHint`), and a review sent in plan mode shows as missing a reply.
+- An interrupt ends the turn like any other: replies already made are kept and their comments addressed, and the comments it was asked about with no reply are marked as missing one. A later reply still lands and clears the mark.
+- A second reply to the same comment is added to the thread after the first, not replacing it.
+- A call with any bad entry (unknown or resolved ID, empty reply, an ID twice) is rejected whole and saves nothing.
+- A comment counts as replied when its thread's last message is the agent's, so no migration is needed.
+- Replies reach the review view through a `review-reply` session event.
+- If the tool can't be called, the agent answers in the chat, and the missing-reply note points the user there.
+**Plan:** .claude/specs/43-review-reply-mcp-tool.md in the feat/43-review-reply-mcp-tool worktree, in three slices: serve the tool to feature sessions (done), show replies as they arrive, ask for the tool and remove the block.
 **Scope**
-1. Check first, with the installed CLI: an allow rule for this one tool in the per-launch settings file stops permission prompts in each permission mode the app offers, plan mode included. The user's allow rules for other MCP servers already hold on this machine, so this is expected to work. If it doesn't, stop and discuss: a prompt per reply is worse than the block.
-2. Serve the tool to feature sessions, e.g. `reply_to_review({ replies: [{ id: "C1", body: "..." }] })`. The app's MCP server (`mcp.rs`) is only given to the project manager today (`commands.rs`), for `stage_session`; feature sessions shouldn't get that one.
+1. Check first, with the installed CLI: an allow rule for this one tool in the per-launch settings file stops permission prompts in each permission mode the app offers. Done; see Decided.
+2. Serve the tool to feature sessions, e.g. `reply_to_review({ replies: [{ id: "C1", body: "..." }] })`. The project manager keeps `stage_session` alone; feature sessions don't get it.
 3. Change the review, approval-with-comments and thread messages (`reviews.rs`) to ask for the tool, and remove the block and `parse_reply`. Update section 7 of draft-design.md to match.
-4. When a turn ends and comments it was asked about have no reply, show that on their threads, so a missing reply (tool unavailable, call denied) isn't silent.
-**To settle when planning**
-- What happens to comments left without a reply after an interrupt.
-- Whether a second reply to the same comment in one turn replaces the first or adds to the thread.
+4. When a turn ends and comments it was asked about have no reply, show that on their threads, so a missing reply (tool unavailable, call denied) isn't silent. This already exists (`missed_reply`); it carries over to the tool.
 
 <a id="task-44"></a>
 ### #44: Remember each repository's open screen when switching between repositories
