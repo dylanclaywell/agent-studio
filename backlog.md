@@ -42,6 +42,7 @@
 - [ ] [#56: Quick-ask assistant panel on the review screen](#task-56)
 - [ ] [#57: Ask threads on diff lines, with Turn into comment](#task-57)
 - [ ] [#58: Unread replies: attention item when a turn ends without changes](#task-58)
+- [ ] [#59: Keep a review thread's scroll position when its comments are redrawn](#task-59)
 
 ## DONE
 - [x] [#1: Let the project manager start feature sessions](#task-1)
@@ -852,6 +853,25 @@ Decisions (2026-12-18):
 - Same mechanism for PM and feature sessions; no PM special case.
 Optional: show the start of the Stop hook's `last_assistant_message` as the item's summary, so the dashboard shows what the agent said.
 Tests: Rust tests for create on IDLE, no create on NEEDS_REVIEW, resolve on new turn, resolve on view, no create while viewed.
+
+<a id="task-59"></a>
+### #59: Keep a review thread's scroll position when its comments are redrawn
+* **Status:** TODO
+* **Created:** 2026-12-18
+* **Description:** When a new comment or reply comes in from the agent while a review is open, every thread card scrolls back to the top. If you'd scrolled down a long thread to read it, you lose your place.
+**Cause.** `renderComments()` in `src/components/DiffView.vue` removes every overlay widget and view zone and builds the cards again from `threadCard()`. A card scrolls inside itself (`max-height: 360px; overflow: auto` in `src/threadCard.css`), so each new node starts at `scrollTop = 0`. Any change to `props.comments` triggers this, so an update to one thread resets the scroll in all of them.
+**Fix.**
+- Before tearing down a side's cards, record each card's `scrollTop` by comment id, and put it back on the new node once it's laid out. That's after the height is measured, and before or in `onDomNodeTop` when it's shown, so it doesn't flash at the top.
+- If the card was scrolled to the bottom (or near it) when a new reply arrived, keep it at the bottom so the new reply is in view, the way a chat does. Otherwise keep the exact offset.
+- Keep the cards that didn't change exactly where they were. Updating only the changed card instead of rebuilding them all would also work, but only if it stays small. Keeping the scroll positions is enough for this task.
+- Check whether the editor's own scroll position moves when the zones are rebuilt (a card above the viewport changing height). If it does, say so in the session rather than fixing it here. This task is about the card's inner scroll.
+- An open reply composer's text and caret must survive the redraw too. Check that they do today, and keep it that way.
+**Done when**
+- A reply arriving in a thread you've scrolled partway through leaves that thread where it was.
+- A thread scrolled to the bottom shows the new reply.
+- Other threads on the file keep their scroll positions.
+- A Vitest test covers the save-and-restore logic. Pull it into a small helper if that makes it testable outside Monaco.
+- The user checks it in the running app with a long thread while the agent replies.
 
 ## Epics
 
