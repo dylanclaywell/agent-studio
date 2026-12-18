@@ -32,7 +32,6 @@
 - [ ] [#41: Edit a repository's default permission mode](#task-41)
 - [ ] [#42: Make separate reviews easy to tell apart](#task-42)
 - [ ] [#43: Take review replies through an MCP tool instead of parsing them from text](#task-43)
-- [ ] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [ ] [#47: Let agents run the repository's run configurations through the app](#task-47)
 - [ ] [#49: Let a server started with pnpm finish shutting down when its run command is stopped](#task-49)
 - [ ] [#50: Let the agent annotate its changes for review through MCP tools](#task-50)
@@ -54,6 +53,7 @@
 - [x] [#32: Show slice progress from the session's spec on its dashboard card](#task-32)
 - [x] [#40: Open the matching view when a desktop notification is clicked](#task-40)
 - [x] [#44: Remember each repository's open screen when switching between repositories](#task-44)
+- [x] [#45: Named run configurations, with a split Run button to choose one](#task-45)
 - [x] [#46: Keep header buttons from colliding when the window is narrow](#task-46)
 - [x] [#48: Stop a run command promptly when its shell asks "Terminate batch job (Y/N)?"](#task-48)
 
@@ -592,7 +592,7 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 
 <a id="task-45"></a>
 ### #45: Named run configurations, with a split Run button to choose one
-* **Status:** TODO
+* **Status:** DONE
 * **Created:** 2026-12-17
 * **Description:** Run starts every one of the repository's run commands at once, so a command that is only wanted sometimes (tests, Storybook, the API against another environment) can't be added without starting it every time. Let a repository have several named run configurations, and make Run a split button: the main part starts the default configuration, and a connected chevron opens a menu of the others.
 **Decided:**
@@ -616,6 +616,7 @@ Tests: numbering and "Latest" with approvals mixed in, numbers unchanged by the 
 **Plan:** .claude/specs/45-run-configurations.md in the feat/45-run-configurations worktree, in four slices: storage and starting the default (done), runs keyed by configuration with only started ones in the panel, the dialog, the split button.
 **Tests:** Rust tests for the migration, for storing configurations, and for starting only the chosen one's commands; Vitest for the menu and the dialog's editing logic.
 Relates to #46 (header buttons colliding): the split button makes the terminal header slightly wider.
+* **Resolution:** Each repository has named run configurations, each with its own commands, one of them the default; existing commands became a default configuration named "Dev" (migration 18). Runs are identified by session, configuration and name, so the Run panel shows only started commands, labelled "API (Dev)" with a tooltip. The Run commands dialog has a section per configuration and a dropdown for the default. A chevron joined to Run (shown from two configurations, 21px of the 24px #46 reserved) opens a menu to start any configuration without changing the default; HeaderMenu.vue gained a split variant and item notes for it. Built in four slices from .claude/specs/45-run-configurations.md in the feat/45-run-configurations worktree.
 
 <a id="task-46"></a>
 ### #46: Keep header buttons from colliding when the window is narrow
