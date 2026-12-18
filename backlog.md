@@ -754,6 +754,11 @@ This is separate from an agent leaving Vite running (#47): there the agent ends 
 - `open_review` takes 176–191 ms for 6 git runs, which add up to ~480 ms, so the runs do overlap on this machine. Opening was ~470 ms after slice 2 and ~700 ms at the baseline.
 - With no commits on the branch and nothing uncommitted, the fallback is skipped: 6 runs, not 10.
 - `list_comments` builds its change sets side by side too: 361 ms for 9 runs (was 610–660 ms). One run with comments took 670 ms for 12 runs. Slice 5 takes it off the opening path.
+**After slice 5 (comments placed in `open_review`, 2026-12-18):**
+- No `list_comments` call at open.
+- Without comments, `open_review` takes 147–224 ms for 6 runs, the same as slice 4.
+- With comments, it takes 312 ms for 8 runs: two more for the all-changes diff, which the comments' own text is in. The comments arrive with the file list at ~312 ms, instead of from a `list_comments` that only started after opening finished (~550–850 ms). The file list itself waits ~130 ms longer than in slice 4.
+- Every run in that sample was slower than usual (100–165 ms each, against ~70 ms), the first wave's 3 included. So it doesn't show whether 5 processes at once cost more than 3. If reviews with comments feel slower to open, the option is to return the file list first and the comments right after, reusing the same change sets.
 
 <a id="task-53"></a>
 ### #53: Merge a session's branch into main from the app

@@ -106,9 +106,16 @@ export const api = {
 
   /** What a review opens on: the branch's commits, newest first, and the changes of the range
    * shown. That's `picked` while it's on the branch, or else `held` while it is, or else the
-   * uncommitted changes, falling back to all of them when there are none (unless picked). */
+   * uncommitted changes, falling back to all of them when there are none (unless picked).
+   * With them, the session's comments placed on that range's diff, and its reviews. */
   openReview: (sessionId: string, picked: ReviewRange | null, held: ReviewRange | null) =>
-    invoke<{ commits: BranchCommit[]; range: ReviewRange; changes: ChangeSet }>("open_review", {
+    invoke<{
+      commits: BranchCommit[];
+      range: ReviewRange;
+      changes: ChangeSet;
+      comments: ReviewComment[];
+      reviews: Review[];
+    }>("open_review", {
       sessionId,
       picked,
       held,

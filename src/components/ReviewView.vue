@@ -91,6 +91,8 @@ async function reload() {
   const run = ++latest;
   loading.value = true;
   const start = now();
+  // The comments come with the changes; a load of them started meanwhile is newer.
+  const commentsRun = ++latestComments;
   try {
     // A comment being written holds the range it's on, which the default might leave. The
     // backend keeps the picked range, or else that one, while they're on the branch, and
@@ -112,9 +114,12 @@ async function reload() {
     selected.value = keepSelection(set.files, selected.value);
     version.value += 1;
     error.value = null;
+    // Placed on the range's diff by the backend, with the change sets it read for it.
+    if (commentsRun === latestComments) {
+      comments.value = opened.comments;
+      reviews.value = opened.reviews;
+    }
     span("review:open", start);
-    // Comments are placed on the range's diff, so they're loaded once it's known.
-    loadComments();
   } catch (e) {
     if (run === latest) error.value = errorMessage(e);
   } finally {

@@ -242,6 +242,9 @@ pub struct Opened {
     /// The range shown: the one asked for, or the one it fell back to.
     pub range: Range,
     pub changes: ChangeSet,
+    /// All the changes, when asked for (to place comments) and the range shown is another.
+    #[serde(skip)]
+    pub all: Option<ChangeSet>,
 }
 
 /// The commits and the change set a review opens on, in one go: git runs that don't
@@ -253,7 +256,16 @@ pub struct Opened {
 /// being written is on) if it is, or else the uncommitted changes. With nothing picked, an
 /// empty range other than all of them falls back to all of them. That needs no git when
 /// HEAD is the merge base, since all the changes are then the same diff.
-pub fn open(worktree: &Path, base_branch: &str, picked: Option<Range>, held: Option<Range>) -> AppResult<Opened> {
+///
+/// `with_all` reads all the changes as well, beside the range's diff, for placing the
+/// session's comments (their own text is in all the changes); a fallback then reuses them.
+pub fn open(
+    worktree: &Path,
+    base_branch: &str,
+    picked: Option<Range>,
+    held: Option<Range>,
+    with_all: bool,
+) -> AppResult<Opened> {
     let (merge_base, (head, untracked)) = git::both(
         || git::run(worktree, &["merge-base", base_branch, "HEAD"]),
         || git::both(|| git::run(worktree, &["rev-parse", "HEAD"]), || untracked_changes(worktree)),
@@ -267,14 +279,20 @@ pub fn open(worktree: &Path, base_branch: &str, picked: Option<Range>, held: Opt
         (Some(r), _) | (None, Some(r)) => Some(r.clone()),
         (None, None) => Some(Range::Uncommitted),
     };
-    let (commits, early_tracked) = git::both(
-        || commits_since(worktree, &merge_base),
+    let read_all = with_all && early != Some(Range::All);
+    let ((commits, early_tracked), mut all_tracked) = git::both(
         || {
-            early.as_ref().map(|r| {
-                let (from, to) = known_sides(r, &merge_base, &head, &[])?;
-                tracked_changes(worktree, &from, to.as_deref())
-            })
+            git::both(
+                || commits_since(worktree, &merge_base),
+                || {
+                    early.as_ref().map(|r| {
+                        let (from, to) = known_sides(r, &merge_base, &head, &[])?;
+                        tracked_changes(worktree, &from, to.as_deref())
+                    })
+                },
+            )
         },
+        || read_all.then(|| tracked_changes(worktree, &merge_base, None)),
     );
     let commits = commits?;
     let on_branch = |r: Option<Range>| {
@@ -297,12 +315,23 @@ pub fn open(worktree: &Path, base_branch: &str, picked: Option<Range>, held: Opt
     if picked.is_none() && range != Range::All && empty {
         // HEAD at the merge base leaves all the changes the same diff as the uncommitted ones.
         if !(range == Range::Uncommitted && head == merge_base) {
-            tracked = tracked_changes(worktree, &merge_base, None)?;
+            tracked = match all_tracked.take() {
+                Some(all) => all?,
+                None => tracked_changes(worktree, &merge_base, None)?,
+            };
         }
         (range, from, to) = (Range::All, merge_base.clone(), None);
     }
+    // A failure here only costs the comments a read of their own.
+    let all = match (range != Range::All, all_tracked, &untracked) {
+        (true, Some(Ok(tracked)), Ok(untracked)) => {
+            let (merge_base, untracked) = (merge_base.clone(), Ok(untracked.clone()));
+            Some(assemble(base_branch, merge_base.clone(), merge_base, None, tracked, untracked)?)
+        }
+        _ => None,
+    };
     let changes = assemble(base_branch, merge_base, from, to, tracked, untracked)?;
-    Ok(Opened { commits, range, changes })
+    Ok(Opened { commits, range, changes, all })
 }
 
 /// Both sides of one changed file. Only files in the range's changes can be read.
@@ -745,7 +774,7 @@ mod tests {
         use crate::git::test_support::git_runs;
         let (repo, first, second) = two_commit_repo();
         let p = repo.path();
-        let (opened, runs) = git_runs(|| open(p, "main", None, None).unwrap());
+        let (opened, runs) = git_runs(|| open(p, "main", None, None, false).unwrap());
         assert_eq!(opened.range, Range::Uncommitted);
         assert_eq!(opened.changes, change_set(p, "main", &Range::Uncommitted).unwrap());
         assert_eq!(opened.commits, commits(p, "main").unwrap());
@@ -754,10 +783,31 @@ mod tests {
 
         // A picked commit is read against its parent, with no git beyond the log.
         let in_second = Range::Commit { sha: second };
-        let (opened, runs) = git_runs(|| open(p, "main", Some(in_second.clone()), None).unwrap());
+        let (opened, runs) = git_runs(|| open(p, "main", Some(in_second.clone()), None, false).unwrap());
         assert_eq!(opened.range, in_second);
         assert_eq!(opened.changes, change_set(p, "main", &in_second).unwrap());
         assert_eq!(runs, 6);
+    }
+
+    /// For comments, all the changes are read beside the range's diff, and a fallback to
+    /// them reuses that read.
+    #[test]
+    fn open_reads_all_the_changes_as_well_when_asked() {
+        use crate::git::test_support::git_runs;
+        let (repo, _, _) = two_commit_repo();
+        let p = repo.path();
+        let (opened, runs) = git_runs(|| open(p, "main", None, None, true).unwrap());
+        assert_eq!(opened.range, Range::Uncommitted);
+        assert_eq!(opened.all, Some(change_set(p, "main", &Range::All).unwrap()));
+        assert_eq!(runs, 8);
+
+        commit_all(p, "the rest");
+        let (opened, runs) = git_runs(|| open(p, "main", None, None, true).unwrap());
+        assert_eq!(opened.range, Range::All);
+        assert_eq!(opened.changes, change_set(p, "main", &Range::All).unwrap());
+        // The shown set is all the changes; there's no other to send.
+        assert_eq!(opened.all, None);
+        assert_eq!(runs, 8);
     }
 
     /// With nothing uncommitted, the review falls back to all the changes, as it did when
@@ -768,14 +818,14 @@ mod tests {
         let (repo, _, _) = two_commit_repo();
         let p = repo.path();
         commit_all(p, "the rest");
-        let (opened, runs) = git_runs(|| open(p, "main", None, None).unwrap());
+        let (opened, runs) = git_runs(|| open(p, "main", None, None, false).unwrap());
         assert_eq!(opened.range, Range::All);
         assert_eq!(opened.changes, change_set(p, "main", &Range::All).unwrap());
         assert!(!opened.changes.files.is_empty());
         assert_eq!(runs, 8);
 
         // A range the user picked is kept, empty or not.
-        let opened = open(p, "main", Some(Range::Uncommitted), None).unwrap();
+        let opened = open(p, "main", Some(Range::Uncommitted), None, false).unwrap();
         assert_eq!(opened.range, Range::Uncommitted);
         assert!(opened.changes.files.is_empty());
     }
@@ -788,7 +838,7 @@ mod tests {
         let repo = temp_repo("main");
         let p = repo.path();
         git::run(p, &["checkout", "-q", "-b", "feat"]).unwrap();
-        let (opened, runs) = git_runs(|| open(p, "main", None, None).unwrap());
+        let (opened, runs) = git_runs(|| open(p, "main", None, None, false).unwrap());
         assert_eq!(opened.range, Range::All);
         assert_eq!(opened.changes, change_set(p, "main", &Range::All).unwrap());
         assert_eq!(runs, 6);
@@ -803,11 +853,11 @@ mod tests {
         let gone = Some(Range::Commit { sha: git::run(p, &["rev-parse", "main"]).unwrap() });
         let in_first = Range::Commit { sha: first };
 
-        let opened = open(p, "main", gone.clone(), Some(in_first.clone())).unwrap();
+        let opened = open(p, "main", gone.clone(), Some(in_first.clone()), false).unwrap();
         assert_eq!(opened.range, in_first);
         assert_eq!(opened.changes, change_set(p, "main", &in_first).unwrap());
 
-        let opened = open(p, "main", gone.clone(), gone).unwrap();
+        let opened = open(p, "main", gone.clone(), gone, false).unwrap();
         assert_eq!(opened.range, Range::Uncommitted);
         assert_eq!(opened.changes, change_set(p, "main", &Range::Uncommitted).unwrap());
     }

@@ -397,11 +397,38 @@ pub fn open_review(
     session_id: String,
     picked: Option<Range>,
     held: Option<Range>,
-) -> AppResult<review::Opened> {
-    git::timed("open_review", || {
-        let session = lock(&store)?.get_session(&session_id)?;
-        review::open(Path::new(&session.worktree_path), &session.base_branch, picked, held)
-    })
+) -> AppResult<OpenedReview> {
+    git::timed("open_review", || open_review_impl(&store, &session_id, picked, held))
+}
+
+/// A review as it opens: its commits and changes, and the session's comments, placed on
+/// the range's diff with the change sets read for it, and its reviews.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedReview {
+    #[serde(flatten)]
+    pub opened: review::Opened,
+    pub comments: Vec<ReviewComment>,
+    pub reviews: Vec<Review>,
+}
+
+pub fn open_review_impl(
+    store: &Mutex<Store>,
+    session_id: &str,
+    picked: Option<Range>,
+    held: Option<Range>,
+) -> AppResult<OpenedReview> {
+    // As with the comment commands below, git never runs with the store's lock held.
+    let (session, stored, reviews) = {
+        let store = guard(store)?;
+        (store.get_session(session_id)?, store.list_comments(session_id)?, store.list_reviews(session_id)?)
+    };
+    let worktree = Path::new(&session.worktree_path);
+    let mut opened = review::open(worktree, &session.base_branch, picked, held, !stored.is_empty())?;
+    let known = [Some((opened.range.clone(), opened.changes.clone())), opened.all.take().map(|all| (Range::All, all))];
+    let comments =
+        comments::place_in(stored, worktree, &session.base_branch, Some(&opened.range), known.into_iter().flatten());
+    Ok(OpenedReview { opened, comments, reviews })
 }
 
 /// Both sides of one changed file, for the diff view, from the change set the view holds
@@ -1427,6 +1454,8 @@ mod tests {
             body: "why?".into(),
         };
         let c = unlocked(&store, || add_comment_impl(&store, &s.id, &new, &Range::All).unwrap());
+        let opened = unlocked(&store, || open_review_impl(&store, &s.id, None, None).unwrap());
+        assert_eq!(opened.comments.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [c.id.as_str()]);
         let listed = unlocked(&store, || list_comments_impl(&store, &s.id, &Range::All).unwrap());
         assert_eq!(listed.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [c.id.as_str()]);
         let sent = unlocked(&store, || submit_review_impl(&store, &s.id, None, false).unwrap());
@@ -1435,6 +1464,40 @@ mod tests {
         assert!(submit_review_impl(&store, &s.id, None, false).is_err());
         let replied = unlocked(&store, || reply_to_comment_impl(&store, &s.id, &c.id, "and?").unwrap());
         assert_eq!(replied.comment.id, c.id);
+    }
+
+    /// Opening places the comments as listing them does, with the change sets it read for
+    /// the review rather than reading them again: only each commented file is read (task 52).
+    #[test]
+    fn opening_a_review_places_its_comments_without_reading_the_changes_again() {
+        use crate::comments::Side;
+        use crate::git::test_support::git_runs;
+        let store = new_store();
+        let repo = temp_repo("main");
+        let r = add_repository_impl(&store, repo.path()).unwrap();
+        let s = create_session_impl(&store, &r.id, "feat/x", None, None, None, None).unwrap();
+        let worktree = Path::new(&s.worktree_path);
+        std::fs::write(worktree.join("README.md"), "changed\n").unwrap();
+        for side in [Side::Original, Side::Modified] {
+            let new = NewComment { file_path: "README.md".into(), side, start_line: 1, end_line: 1, body: "why?".into() };
+            add_comment_impl(&store, &s.id, &new, &Range::Uncommitted).unwrap();
+        }
+
+        let (opened, runs) = git_runs(|| open_review_impl(&store, &s.id, None, None).unwrap());
+        assert_eq!(opened.opened.range, Range::Uncommitted);
+        assert_eq!(opened.comments, list_comments_impl(&store, &s.id, &Range::Uncommitted).unwrap());
+        assert_eq!(opened.reviews, store.lock().unwrap().list_reviews(&s.id).unwrap());
+
+        // Opening the changes, then what listing the comments takes beyond reading the
+        // two change sets: the commented file's sides and the comments' own text.
+        let (_, open_runs) = git_runs(|| review::open(worktree, &s.base_branch, None, None, true).unwrap());
+        let (_, list_runs) = git_runs(|| list_comments_impl(&store, &s.id, &Range::Uncommitted).unwrap());
+        let (_, set_runs) = git_runs(|| {
+            for range in [Range::Uncommitted, Range::All] {
+                review::change_set(worktree, &s.base_branch, &range).unwrap();
+            }
+        });
+        assert_eq!(runs, open_runs + list_runs - set_runs);
     }
 
     /// Creating a session copies files and runs git several times; nothing else should

@@ -351,12 +351,26 @@ pub fn list(
 /// `list` for comments already read from the store. It only runs git, so the caller
 /// needn't hold the store's lock meanwhile: with many comments that takes seconds.
 pub fn place(
-    mut comments: Vec<ReviewComment>,
+    comments: Vec<ReviewComment>,
     worktree: &Path,
     base_branch: &str,
     view: Option<&Range>,
 ) -> Vec<ReviewComment> {
+    place_in(comments, worktree, base_branch, view, [])
+}
+
+/// `place` with change sets already read (a review opening reads them anyway), so they
+/// aren't read again: each costs several git runs (task 52). A range not among them is
+/// read as `place` reads it.
+pub fn place_in(
+    mut comments: Vec<ReviewComment>,
+    worktree: &Path,
+    base_branch: &str,
+    view: Option<&Range>,
+    known: impl IntoIterator<Item = (Range, review::ChangeSet)>,
+) -> Vec<ReviewComment> {
     let mut texts = Texts::new(worktree, base_branch);
+    texts.sets.extend(known.into_iter().map(|(range, set)| (range, Some(set))));
     for c in &mut comments {
         let stored = c.clone();
         if let Some(range) = view {

@@ -40,9 +40,10 @@ const api = {
     const keep = onBranch(picked);
     let range: ReviewRange = keep ?? onBranch(holding) ?? { kind: "uncommitted" };
     if (!keep && range.kind !== "all" && listed(range).length === 0) range = { kind: "all" };
-    return { commits, range, changes: { mergeBase: "0123456789", from: "f", to: null, files: listed(range) } };
+    const changes = { mergeBase: "0123456789", from: "f", to: null, files: listed(range) };
+    return { commits, range, changes, comments, reviews: await api.listReviews() };
   },
-  listComments: async () => comments,
+  listComments: vi.fn(async () => comments),
   addComment: vi.fn(async (..._: unknown[]) => {}),
   editComment: vi.fn(async (..._: unknown[]) => {}),
   replyToComment: vi.fn(async (..._: unknown[]) => {}),
@@ -130,6 +131,19 @@ afterEach(() => {
   close();
   dropReviewPlace("s");
   dropReviewPlace("other");
+});
+
+// Listing them again would read the changes again: several git runs (task 52).
+it("gets its comments with the changes, without listing them", async () => {
+  close();
+  api.listComments.mockClear();
+  comments = [{ ...comment, status: "submitted", missedReply: true }];
+  open();
+  await shows("uncommitted c.ts");
+  // The header's count of unanswered threads, which comes from the comments.
+  const more = () => root.querySelector<HTMLElement>("header [aria-haspopup=menu]")?.textContent ?? "";
+  await vi.waitFor(() => expect(more()).toMatch(/More\s*1/));
+  expect(api.listComments).not.toHaveBeenCalled();
 });
 
 it("reopens on the file and commit it was left on", async () => {
